@@ -3353,7 +3353,10 @@ until it exits, the app closes the stream, its request goes, the stream is colle
 stops - or, with `idle_ms`, once it has written nothing to stdout or stderr for that long: the
 broker kills it and the result has `timed_out` and `idle_timed_out` set. Unlike `timeout_ms`,
 the idle clock stands still while a pipe waits on the app (its 256 KiB window is full): a slow
-reader never makes a busy command look idle, and the clock starts again when the app reads. So
+reader never makes a busy command look idle, and the clock starts again when the app reads.
+Waiting for stdin does not stop it: a command blocked reading input the app has not sent yet is
+silent, and is ended at its `idle_ms` like any other - keep `idle_ms` above the longest gap
+between the app's writes, or close stdin (`close_write`) once the input is done. So
 `idle_ms` is the bound for a long-lived stream whose reader has no client behind it - a timer, a
 task, `app.main` - where nothing else would end a command that has hung. A command BROKER that
 hangs (alive, not answering) is found by Hull's heartbeat whatever the command declares: after

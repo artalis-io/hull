@@ -420,7 +420,7 @@ static void lx_cmd(lua_State *L, int t, const char *name, HlExecBuf *b)
     else
         hl_exec_b_cmd(b, name, strlen(name), path, pl, timeout, so, se, conc,
                       unix_sockets, stdin_max, pin, hl);
-    if (idle != -1 && !stream && !b->failed)
+    if (idle != -1 && idle != 0 && !stream && !b->failed)   /* 0 = none */
         hl_exec_b_fail(b, "%s: idle_ms needs stream = true", where);
     hl_exec_b_stream_idle(b, idle);   /* ends a stream silent for idle_ms */
     lua_settop(L, base);
