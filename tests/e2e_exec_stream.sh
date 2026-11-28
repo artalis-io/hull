@@ -1146,6 +1146,72 @@ $(grep 'exec' "$SLOG" | tail -5)"
     fi
     stop_wedged "$rt"
     retry_after_crash "$rt"
+    loop_stall "$rt"
+}
+
+# loop_stall <rt> (exec_audit55.loop_stall): app.main holds the event loop in
+# one native call past the heartbeat wait while a call is in flight and a
+# PING is out: main's stall builds the silence and leaves two timers overdue -
+# the heartbeat's (150 ms) and a task's 200 ms sleep - so one timer step sends
+# the PING, then resumes the task, whose stall starts before that tick reaches
+# its watchers. The broker's PONG arrives during it, unread;
+# the next tick runs its timers before its watchers, and the heartbeat used to
+# drop the healthy broker there. It reads what the broker sent first now, so
+# the call ends on its own timeout.
+loop_stall() {
+    rt=$1
+    d="$FIX/stall_$rt"
+    rm -rf "$d"; mkdir -p "$d"
+    if [ "$rt" = lua ]; then
+        cat > "$d/app.lua" <<LUA
+app.manifest({ modules = { "hull/exec@1" },
+  exec = { slow = { path = "$P", argv = { "silent" }, timeout_ms = 3000 } } })
+local exec = require("hull.exec")
+app.main(function(ctx)
+  local t = hull.async(function() return exec.run("slow") end)
+  local b = hull.async(function() hull.sleep(200); hull._test_native_sleep(1500) end)
+  hull._test_native_sleep(1000)
+  b:wait()
+  local ok, r = pcall(function() return t:wait() end)
+  ctx.stdout:write("ok=" .. tostring(ok) .. " timed_out="
+    .. tostring(ok and r.timed_out) .. " " .. (ok and "" or tostring(r)) .. "\n")
+  return 0
+end)
+LUA
+        entry=app.lua
+    else
+        cat > "$d/app.js" <<JS
+import { app } from "hull:app";
+import { exec } from "hull:exec";
+app.manifest({ modules: ["hull/exec@1"],
+  exec: { slow: { path: "$P", argv: ["silent"], timeoutMs: 3000 } } });
+app.main(async (ctx) => {
+  const p = exec.run("slow");
+  const b = (async () => { await hull.sleep(200); hull._testNativeSleep(1500); })();
+  hull._testNativeSleep(1000);
+  await b;
+  let ok = true, to = false, e = "";
+  try { const r = await p; to = r.timedOut; } catch (x) { ok = false; e = String(x && x.message); }
+  ctx.stdout.write("ok=" + ok + " timed_out=" + to + " " + e + "\n");
+  return 0;
+});
+JS
+        entry=app.js
+    fi
+    st=0
+    (cd "$d" && HULL_TEST_EXEC_HEARTBEAT_MS=300 HULL_TEST_NATIVE_SLEEP=1 \
+        exec "$HULL" $DEGRADED "$entry" > "$d/out" 2> "$d/log") || st=$?
+    out=$(cat "$d/out")
+    case "$st:$out" in
+        "0:ok=true timed_out=true "*)
+            if grep -q "stopped answering\|stopped reading" "$d/log"; then
+                fail "$rt: exec_audit55.loop_stall" "dropped: $(grep exec "$d/log" | tail -3)"
+            else
+                pass "$rt: exec_audit55.loop_stall: a loop held past the heartbeat wait keeps a healthy broker"
+            fi ;;
+        *) fail "$rt: exec_audit55.loop_stall" "status=$st out=$out
+$(tail -3 "$d/log")" ;;
+    esac
 }
 
 # retry_after_crash <rt> (exec_audit54.retry_after_crash): the broker dies
