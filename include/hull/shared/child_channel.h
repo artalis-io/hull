@@ -83,6 +83,10 @@ int hl_chan_ms_left(uint64_t deadline);
 void hl_chan_set_nonblock(int fd);
 void hl_chan_set_nosigpipe(int fd);
 
+/* One send() on a non-blocking socket that never raises SIGPIPE: the bytes
+ * sent, or -1 with errno (EAGAIN when it takes nothing now). */
+ssize_t hl_chan_send(int fd, const void *p, size_t n);
+
 /* Write @p n bytes to a non-blocking socket, waiting for room at most until
  * @p deadline (0 = none). 0, or -1 (error, peer gone, deadline). */
 int hl_chan_write_all(int fd, const void *buf, size_t n, uint64_t deadline);
