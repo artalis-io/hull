@@ -531,6 +531,24 @@ refuse "an unknown command key" "unknown key 'timeout'" \
 refuse "an unknown slot key" "unknown key 'max_len'" \
     'exec = { a = { path = "/bin/true", argv = { { max_len = 5 } } } }' \
     'exec: { a: { path: "/bin/true", argv: [{ max_len: 5 }] } }'
+refuse "idle_ms on a command without stream" "needs stream" \
+    'exec = { a = { path = "/bin/true", idle_ms = 400 } }' \
+    'exec: { a: { path: "/bin/true", idleMs: 400 } }'
+# idle_ms = 0 means none, on any command (exec_audit54.idle_zero).
+for rt in lua js; do
+    d="$TMPDIR/idle_zero_$rt"
+    rm -rf "$d"; mkdir -p "$d"
+    if [ "$rt" = lua ]; then
+        printf 'app.manifest({ modules = { "hull/exec@1" }, exec = { a = { path = "/bin/echo", idle_ms = 0 } } })\napp.main(function() return 0 end)\n' > "$d/app.lua"
+        entry=app.lua
+    else
+        printf 'import { app } from "hull:app";\napp.manifest({ modules: ["hull/exec@1"], exec: { a: { path: "/bin/echo", idleMs: 0 } } });\napp.main(() => 0);\n' > "$d/app.js"
+        entry=app.js
+    fi
+    out=$(cd "$d" && "$HULL" "$entry" 2>&1) && rc=0 || rc=$?
+    [ "$rc" = 0 ] && pass "$rt: exec_audit54.idle_zero: idle_ms = 0 on a command without stream loads" \
+        || fail "$rt: exec_audit54.idle_zero (rc=$rc)" "$out"
+done
 refuse "a non-integer limit" "must be an integer" \
     'exec = { a = { path = "/bin/true", timeout_ms = "5000" } }' \
     'exec: { a: { path: "/bin/true", timeoutMs: 5000.5 } }'

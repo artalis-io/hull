@@ -581,7 +581,7 @@ static void mx_cmd(JSContext *ctx, JSValueConst t, const char *name, HlExecBuf *
     else
         hl_exec_b_cmd(b, name, strlen(name), path, pl, timeout, so, se, conc,
                       unix_sockets, stdin_max, pin, hl);
-    if (idle != -1 && !stream && !b->failed)
+    if (idle != -1 && idle != 0 && !stream && !b->failed)   /* 0 = none */
         hl_exec_b_fail(b, "%s: idleMs needs stream: true", where);
     hl_exec_b_stream_idle(b, idle);   /* ends a stream silent for idleMs */
     if (pin) JS_FreeCString(ctx, pin);

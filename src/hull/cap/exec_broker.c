@@ -2760,12 +2760,22 @@ static void on_readable(int fd, unsigned ready, void *user)
         if (rc != HL_CHAN_DONE) {
             log_error("[hull:c] exec: the command broker is gone; exec.run fails "
                       "from now on");
-            /* Lost while serving: the calls waiting on it fail now. */
-            HlAsyncBackendCtx *loop = g_loop;
-            hl_async_backend()->watcher_del(loop, fd);
+            /* Lost while serving: the calls waiting on it fail now. The
+             * channel is closed first: a failed call resumes its run at once
+             * (a timer, app.main), and a call it makes from there must be
+             * refused, not take a slot the stop below would clear with no
+             * answer - the run would wait for ever. */
+            if (g_hb_timer) hl_async_backend()->timer_cancel(g_loop, g_hb_timer);
+            g_hb_timer = 0;
+            g_ping_ms = 0;
+            hl_async_backend()->watcher_del(g_loop, fd);
             g_loop = NULL;
+            close(g_fd);
+            g_fd = -1;
+            g_ready = 0;
+            hl_chan_frame_reset(&g_rd);
             fail_all("exec: the command broker is gone");
-            hl_exec_broker_stop();
+            hl_exec_broker_stop();         /* reaps it: it has exited */
             return;
         }
         g_rx_ms = hl_chan_mono_ms();
@@ -2802,11 +2812,29 @@ static void hb_arm(void)
     g_hb_timer = hl_async_backend()->timer_add(g_loop, tick, hb_fire, NULL);
 }
 
+/* Drop the broker: channel closed first (nothing new reaches it, and a call a
+ * failed run makes at once is refused), then every call failed as lost. */
+static void hb_drop(const char *why)
+{
+    log_error("[hull:c] %s; it is dropped and exec.run fails from now on", why);
+    hl_async_backend()->watcher_del(g_loop, g_fd);
+    g_loop = NULL;
+    close(g_fd);
+    g_fd = -1;
+    g_ready = 0;
+    g_dropped_pid = g_pid;
+    g_pid = -1;
+    g_ping_ms = 0;
+    hl_chan_frame_reset(&g_rd);
+    fail_all(why);
+}
+
 /* The broker has sent nothing for hb_ms() while calls are in flight: PING
  * it; nothing for hb_wait_ms() after that and it is wedged (alive, its loop
- * stuck): kill it and fail every call, as for a broker that died. It
- * enforces each command's limits itself, so silence past these is never a
- * command's doing. */
+ * stuck): drop it (never killed) and fail every call, as for a broker that
+ * died. A PING that cannot be written whole drops it too: a part-written
+ * frame would desync the channel. It enforces each command's limits itself,
+ * so silence past these is never a command's doing. */
 static void hb_fire(void *user)
 {
     (void)user;
@@ -2819,28 +2847,20 @@ static void hb_fire(void *user)
          * kill-the-process penalty). With its channel closed, a broker that
          * moves again reads EOF, kills its commands and exits; one that never
          * does dies with the server (its death-with-the-server setup), as do
-         * its commands. It is not reaped either (that waits, then kills). */
-        log_error("[hull:c] exec: the command broker stopped answering; it is "
-                  "dropped and exec.run fails from now on");
-        hl_async_backend()->watcher_del(g_loop, g_fd);
-        g_loop = NULL;
-        close(g_fd);                       /* first: nothing new reaches it */
-        g_fd = -1;
-        g_ready = 0;
-        g_dropped_pid = g_pid;
-        g_pid = -1;
-        g_ping_ms = 0;
-        hl_chan_frame_reset(&g_rd);
-        fail_all("exec: the command broker stopped answering");
+         * its commands. Stop reaps it only if it has exited, never waiting. */
+        hb_drop("exec: the command broker stopped answering");
         return;
     }
     if (!g_ping_ms && now - g_rx_ms >= hb_ms()) {
         uint8_t pl[8];
         hl_chan_put32(pl, hb_ms());
         hl_chan_put32(pl + 4, hb_wait_ms());
-        g_ping_ms = now;   /* a write that does not go through is not an answer */
-        (void)hl_chan_write_frame(g_fd, HX_MAGIC, HX_PING, 0, pl, sizeof pl, NULL, 0,
-                                  now + 200);
+        g_ping_ms = now;
+        if (hl_chan_write_frame(g_fd, HX_MAGIC, HX_PING, 0, pl, sizeof pl, NULL, 0,
+                                now + 200) != 0) {
+            hb_drop("exec: the command broker stopped reading");
+            return;
+        }
     }
     hb_arm();
 }

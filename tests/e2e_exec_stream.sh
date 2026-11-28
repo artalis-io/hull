@@ -1145,6 +1145,75 @@ $(grep 'exec' "$SLOG" | tail -5)"
             "after=nil result=false err=*broker is gone* run=true"
     fi
     stop_wedged "$rt"
+    retry_after_crash "$rt"
+}
+
+# retry_after_crash <rt> (exec_audit54.retry_after_crash): the broker dies
+# (SIGKILL) under an app.main exec.run; main's retry from the failure is
+# refused at once and main exits. (The channel is closed before the calls are
+# failed, so a retry is refused even when the broker's end is still open - one
+# that sent a malformed frame - where the retry used to take a slot the stop
+# then cleared with no answer.)
+retry_after_crash() {
+    rt=$1
+    d="$FIX/retry_$rt"
+    rm -rf "$d"; mkdir -p "$d"
+    if [ "$rt" = lua ]; then
+        cat > "$d/app.lua" <<LUA
+app.manifest({ modules = { "hull/exec@1" },
+  exec = { slow = { path = "$P", argv = { "silent" }, timeout_ms = 30000 } } })
+local exec = require("hull.exec")
+app.main(function(ctx)
+  local ok, e1 = pcall(exec.run, "slow")
+  local ok2, e2 = pcall(exec.run, "slow")
+  ctx.stdout:write("first=" .. tostring(ok) .. " second=" .. tostring(ok2) .. " " .. tostring(e2) .. "\n")
+  return 3
+end)
+LUA
+        entry=app.lua
+    else
+        cat > "$d/app.js" <<JS
+import { app } from "hull:app";
+import { exec } from "hull:exec";
+app.manifest({ modules: ["hull/exec@1"],
+  exec: { slow: { path: "$P", argv: ["silent"], timeoutMs: 30000 } } });
+app.main(async (ctx) => {
+  let ok = true, ok2 = true, e2 = "";
+  try { await exec.run("slow"); } catch (e) { ok = false; }
+  try { await exec.run("slow"); } catch (e) { ok2 = false; e2 = String(e && e.message); }
+  ctx.stdout.write("first=" + ok + " second=" + ok2 + " " + e2 + "\n");
+  return 3;
+});
+JS
+        entry=app.js
+    fi
+    (cd "$d" && exec "$HULL" $DEGRADED "$entry" > "$d/out" 2> "$d/log") &
+    mpid=$!
+    PIDS="$PIDS $mpid"
+    bpid=
+    for i in $(seq 1 100); do
+        bpid=$(sed -n 's/.*exec broker pid \([0-9]*\).*/\1/p' "$d/log" | head -1)
+        [ -n "$bpid" ] && ps -A -o ppid=,pid= | awk -v b="$bpid" '$1 == b' | grep -q . && break
+        sleep 0.05
+    done
+    sleep 0.3
+    [ -n "$bpid" ] && kill -9 "$bpid" 2>/dev/null
+    st=0
+    for i in $(seq 1 100); do kill -0 "$mpid" 2>/dev/null || break; sleep 0.05; done
+    if kill -0 "$mpid" 2>/dev/null; then
+        kill -9 "$mpid" 2>/dev/null; wait "$mpid" 2>/dev/null
+        fail "$rt: exec_audit54.retry_after_crash: app.main still waiting 5 s after the broker died" \
+            "$(cat "$d/out") / $(tail -3 "$d/log")"
+        return
+    fi
+    wait "$mpid" || st=$?
+    out=$(cat "$d/out")
+    case "$st:$out" in
+        "3:first=false second=false "*)
+            pass "$rt: exec_audit54.retry_after_crash: a retry after the broker died is refused at once" ;;
+        *) fail "$rt: exec_audit54.retry_after_crash" "status=$st out=$out
+$(tail -3 "$d/log")" ;;
+    esac
 }
 
 # stop_wedged <rt>: a broker that does not exit on the channel's EOF (here

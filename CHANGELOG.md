@@ -35,6 +35,14 @@ release-artifact layout).
   died with `SIGKILL` instead of exiting with its own status. The broker is now left: it exits on
   the channel's EOF once it runs again, and otherwise dies with the server (`PR_SET_PDEATHSIG` on
   Linux, its exit watch on macOS), with its commands.
+- **`hull/exec`: broker-loss and heartbeat hardening (pre-release audit).**
+  - **Broker lost:** the server now closes the broker's channel before it fails the waiting calls. A call
+    a failed run makes at once (a retry from a timer or `app.main`) is refused, never left waiting
+    for an answer that cannot come when the broker's end was still open (a malformed frame).
+  - **Ping write:** a heartbeat PING that cannot be written whole drops the broker, instead of
+    leaving a part-written frame on the channel.
+  - **`idle_ms = 0`** (none) is accepted on a command without `stream`, as documented.
+  - **Docs:** say that a command blocked reading stdin the app has not sent is silent for `idle_ms`.
 
 ## [0.29.0] - 2026-11-28
 

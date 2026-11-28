@@ -278,7 +278,9 @@ nearly full.
   `timed_out` and `idle_timed_out`. While any open output pipe is held by the app (no credit,
   or a full part-chunk) the clock does not run: `idle_last` follows the wall clock, and is set
   to now again when the hold ends, so back pressure is never read as silence. Writing stdin
-  does not count as activity (it is the app's, not the command's). Under the macOS router the
+  does not count as activity (it is the app's, not the command's), and a command blocked
+  reading stdin the app has not sent is silent like any other: the app keeps `idle_ms` above
+  its own gaps between writes. Under the macOS router the
   command's own broker enforces it (the router's copy of the job has no idle limit). This ends
   a hung COMMAND; a broker that is alive but wedged is the heartbeat's (above).
 
