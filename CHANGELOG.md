@@ -8,6 +8,15 @@ release-artifact layout).
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-11-28
+
+`hull/exec` completes its liveness story: a stream command may declare `idle_ms`, ending it
+once it has gone silent, and a heartbeat finds a command broker that is alive but wedged and
+drops it, failing its calls instead of leaving them waiting for ever. A broker slow to exit no
+longer kills the server at shutdown, and two pre-release audits hardened the broker channel:
+frames to the broker are queued whole instead of written with a deadline that could leave one
+half-written, and a long event-loop stall no longer drops a healthy broker.
+
 ### Added
 
 - **`hull/exec`: an idle limit for stream commands.** A command declared `stream = true` may set
