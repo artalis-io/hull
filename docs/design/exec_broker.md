@@ -790,6 +790,15 @@ The broker in turn dies with the app in three ways:
   sandbox phase 1, and the server has no `kill(2)` of another process (on Linux pledge kills the
   CALLER for one). It dies with the server, by the first fact (Linux) or its exit watch (macOS).
 
+Once the server's loop runs, every frame it sends a broker (RUN, KILL, STDIN, CREDIT, PING)
+goes through one outbound queue (`out_frame` in `cap/exec_broker.c`): queued whole, sent as far
+as the socket takes it, the rest when it is writable, in order, so the channel never holds a
+part-written frame (a blocking write with a deadline left one when it timed out, and every later
+frame was read out of step). A failed channel or a queue past `HL_EXEC_OUT_MAX` (32 MiB, far past
+what the stream windows and the in-flight cap allow) drops the broker from a 0 ms timer, as one
+that stopped reading; only the startup POLICY frame, sent before there is a loop, is written
+with a deadline (a failure stops the broker).
+
 On EOF or a stop the broker also SIGKILLs every live child's process group before it exits;
 on its own abrupt death the children's PDEATHSIG does the same. Teardown order: the broker
 stops in step (1), next to the thread pool. Each in-flight op's cancel_fn releases its

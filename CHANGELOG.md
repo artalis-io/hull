@@ -39,8 +39,18 @@ release-artifact layout).
   - **Broker lost:** the server now closes the broker's channel before it fails the waiting calls. A call
     a failed run makes at once (a retry from a timer or `app.main`) is refused, never left waiting
     for an answer that cannot come when the broker's end was still open (a malformed frame).
-  - **Ping write:** a heartbeat PING that cannot be written whole drops the broker, instead of
-    leaving a part-written frame on the channel.
+  - **Frames to the broker are queued, never part-written:** the server wrote each RUN, KILL,
+    stdin, read-window and heartbeat frame with a blocking deadline (1 s, 200 ms for a ping and a
+    kill). A broker briefly not reading (busy starting a call, the channel full of stdin) failed
+    the call, and the frame left half-written on the channel made the broker read every later
+    frame out of step. Frames are now queued whole and sent in order as the channel takes them,
+    so a slow broker only delays them. A broker that reads nothing for the 45 s heartbeat wait is
+    dropped (`exec: the command broker stopped reading`).
+  - **Event-loop stall:** a healthy broker is no longer dropped after app code held the event loop
+    past the 45 s wait (a long synchronous `compute.call`, a task, a handler with a raised
+    `request_ms`) while a call was in flight. The loop ran its timers before reading the broker's
+    answer, which had arrived during the stall; the heartbeat now reads what the broker sent
+    before it decides.
   - **`idle_ms = 0`** (none) is accepted on a command without `stream`, as documented.
   - **Docs:** say that a command blocked reading stdin the app has not sent is silent for `idle_ms`.
 

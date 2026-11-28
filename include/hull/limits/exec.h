@@ -79,6 +79,13 @@
 #define HL_EXEC_HEARTBEAT_MS        15000u
 #define HL_EXEC_HEARTBEAT_WAIT_MS   45000u
 
+/* What the server queues for the broker's channel when the socket cannot take
+ * a frame at once (frames go out whole and in order, the rest when it is
+ * writable). STDIN and CREDIT frames are bounded by the stream windows and RUN
+ * frames by the in-flight cap, so a broker that reads never comes near; past
+ * it the broker is taken as not reading and dropped. */
+#define HL_EXEC_OUT_MAX             (32u * 1024u * 1024u)
+
 /* Admission, held by the broker (PR 2) and mirrored by the binding. */
 #define HL_EXEC_MAX_INFLIGHT        8
 #define HL_EXEC_MAX_BUFFERED        (32u * 1024u * 1024u)

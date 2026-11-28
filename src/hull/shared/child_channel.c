@@ -149,6 +149,11 @@ int hl_chan_ms_left(uint64_t deadline)
     return left > INT_MAX ? INT_MAX : (int)left;
 }
 
+ssize_t hl_chan_send(int fd, const void *p, size_t n)
+{
+    return chan_send(fd, p, n);
+}
+
 int hl_chan_write_all(int fd, const void *buf, size_t n, uint64_t deadline)
 {
     const uint8_t *p = buf;

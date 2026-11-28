@@ -2407,6 +2407,7 @@ static Pending   g_pend[HL_EXEC_MAX_INFLIGHT];
 static uint64_t  g_hb_timer;
 static uint64_t  g_rx_ms;
 static uint64_t  g_ping_ms;
+static void      out_reset(void);   /* the outbound queue (below) */
 static pid_t     g_dropped_pid = -1;   /* a broker the heartbeat dropped, unreaped */
 
 /* ── --audit (docs/design/exec_broker.md §12) ──────────────────────────
@@ -2571,6 +2572,7 @@ void hl_exec_broker_stop(void)
 {
     if (g_loop && g_hb_timer) hl_async_backend()->timer_cancel(g_loop, g_hb_timer);
     g_hb_timer = 0;
+    out_reset();
     g_ping_ms = 0;
     if (g_dropped_pid > 0) {               /* reaped if it has gone; never waited for */
         (void)waitpid(g_dropped_pid, NULL, WNOHANG);
@@ -2751,9 +2753,113 @@ static void deliver(uint32_t type, uint32_t id, const uint8_t *p, size_t len)
     fn(ud, r);
 }
 
-static void on_readable(int fd, unsigned ready, void *user)
+/* ── The channel's outbound queue ───────────────────────────────────
+ * Every frame the server sends a running broker (RUN, KILL, STDIN, CREDIT,
+ * PING) goes through here: queued whole, sent as far as the socket takes it
+ * now, the rest when it is writable (WRITE added to the watcher's mask), in
+ * order. A blocking write with a deadline left a part-written frame on the
+ * channel when it timed out, and every later frame was read out of step. A
+ * channel that fails, or a queue past HL_EXEC_OUT_MAX, marks the broker
+ * broken: nothing more is queued, and it is dropped from a 0 ms timer - never
+ * inline, since dropping fails every call and may resume a run from inside
+ * the binding that was writing. */
+static uint8_t  *g_out;
+static size_t    g_out_len, g_out_off, g_out_cap;
+static int       g_out_watch;      /* WRITE is in the watcher's mask */
+static int       g_out_broken;
+static uint64_t  g_drop_timer;
+
+static void hb_drop(const char *why);
+
+static void out_reset(void)
 {
-    (void)ready; (void)user;
+    if (g_loop && g_drop_timer) hl_async_backend()->timer_cancel(g_loop, g_drop_timer);
+    g_drop_timer = 0;
+    free(g_out);
+    g_out = NULL;
+    g_out_len = g_out_off = g_out_cap = 0;
+    g_out_watch = 0;
+    g_out_broken = 0;
+}
+
+static int out_pending(void) { return g_out_len > g_out_off; }
+
+static void out_drop_fire(void *user)
+{
+    (void)user;
+    g_drop_timer = 0;
+    if (g_fd >= 0) hb_drop("exec: the command broker stopped reading");
+}
+
+static void out_break(void)
+{
+    if (g_out_broken) return;
+    g_out_broken = 1;
+    if (g_loop)
+        g_drop_timer = hl_async_backend()->timer_add(g_loop, 0, out_drop_fire, NULL);
+}
+
+/* Send what is queued; 0, or -1 (the channel failed). */
+static int out_flush(void)
+{
+    while (out_pending()) {
+        ssize_t w = hl_chan_send(g_fd, g_out + g_out_off, g_out_len - g_out_off);
+        if (w > 0) { g_out_off += (size_t)w; continue; }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+        return -1;
+    }
+    if (!out_pending()) g_out_off = g_out_len = 0;
+    int want = out_pending();
+    if (want != g_out_watch && g_loop) {
+        unsigned mask = HL_ASYNC_READ | (want ? HL_ASYNC_WRITE : 0u);
+        if (hl_async_backend()->watcher_mod(g_loop, g_fd, mask) != 0) return -1;
+        g_out_watch = want;
+    }
+    return 0;
+}
+
+/* Queue one frame (the header, @p a, then @p b) and send what the socket
+ * takes now. 0, or -1: the channel is broken (and the broker on its way to
+ * being dropped) - the caller fails its own call. */
+static int out_frame(uint32_t type, uint32_t id, const void *a, size_t alen,
+                     const void *b, size_t blen)
+{
+    if (g_fd < 0 || g_out_broken) return -1;
+    size_t live = g_out_len - g_out_off;
+    if (alen > HL_EXEC_OUT_MAX || blen > HL_EXEC_OUT_MAX - alen ||
+        HL_CHAN_HDR + alen + blen > HL_EXEC_OUT_MAX - live) {
+        out_break();
+        return -1;
+    }
+    size_t need = HL_CHAN_HDR + alen + blen;
+    if (g_out_off && g_out_off >= live) {            /* compact once half is sent */
+        memmove(g_out, g_out + g_out_off, live);
+        g_out_off = 0;
+        g_out_len = live;
+    }
+    if (g_out_len + need > g_out_cap) {
+        size_t cap = g_out_cap ? g_out_cap : 4096;
+        while (cap < g_out_len + need) cap *= 2;
+        uint8_t *nb = realloc(g_out, cap);
+        if (!nb) { out_break(); return -1; }
+        g_out = nb;
+        g_out_cap = cap;
+    }
+    uint8_t *h = g_out + g_out_len;
+    hl_chan_put32(h, HX_MAGIC);
+    hl_chan_put32(h + 4, type);
+    hl_chan_put32(h + 8, id);
+    hl_chan_put32(h + 12, (uint32_t)(alen + blen));
+    if (alen) memcpy(h + HL_CHAN_HDR, a, alen);
+    if (blen) memcpy(h + HL_CHAN_HDR + alen, b, blen);
+    g_out_len += need;
+    if (out_flush() != 0) { out_break(); return -1; }
+    return 0;
+}
+
+static void rx_drain(int fd)
+{
     for (;;) {
         int rc = hl_chan_frame_read_some(fd, &g_rd);
         if (rc == HL_CHAN_MORE) return;
@@ -2768,6 +2874,7 @@ static void on_readable(int fd, unsigned ready, void *user)
             if (g_hb_timer) hl_async_backend()->timer_cancel(g_loop, g_hb_timer);
             g_hb_timer = 0;
             g_ping_ms = 0;
+            out_reset();
             hl_async_backend()->watcher_del(g_loop, fd);
             g_loop = NULL;
             close(g_fd);
@@ -2779,10 +2886,18 @@ static void on_readable(int fd, unsigned ready, void *user)
             return;
         }
         g_rx_ms = hl_chan_mono_ms();
-        g_ping_ms = 0;                     /* any frame answers a PING */
+        g_ping_ms = 0;  /* any frame answers a PING */
         if (g_rd.type != HX_PONG) deliver(g_rd.type, g_rd.id, g_rd.buf, g_rd.len);
         hl_chan_frame_reset(&g_rd);
     }
+}
+
+static void on_ready(int fd, unsigned ready, void *user)
+{
+    (void)user;
+    if ((ready & HL_ASYNC_WRITE) && g_fd >= 0 && !g_out_broken && out_flush() != 0)
+        out_break();
+    if (g_fd >= 0) rx_drain(fd);
 }
 
 #ifdef HL_EXEC_TEST_HOOKS
@@ -2817,6 +2932,9 @@ static void hb_arm(void)
 static void hb_drop(const char *why)
 {
     log_error("[hull:c] %s; it is dropped and exec.run fails from now on", why);
+    if (g_hb_timer) hl_async_backend()->timer_cancel(g_loop, g_hb_timer);
+    g_hb_timer = 0;
+    out_reset();
     hl_async_backend()->watcher_del(g_loop, g_fd);
     g_loop = NULL;
     close(g_fd);
@@ -2832,14 +2950,21 @@ static void hb_drop(const char *why)
 /* The broker has sent nothing for hb_ms() while calls are in flight: PING
  * it; nothing for hb_wait_ms() after that and it is wedged (alive, its loop
  * stuck): drop it (never killed) and fail every call, as for a broker that
- * died. A PING that cannot be written whole drops it too: a part-written
- * frame would desync the channel. It enforces each command's limits itself,
- * so silence past these is never a command's doing. */
+ * died. It enforces each command's limits itself, so silence past these is
+ * never a command's doing.
+ *
+ * What the broker already sent is read first: a loop held past the wait by
+ * app code (a long synchronous call) runs its timers before the frames that
+ * arrived meanwhile, and its PONG would otherwise be found only after the
+ * drop. The PING goes through the outbound queue like every frame; a broker
+ * whose channel still holds unsent bytes at the wait stopped reading. */
 static void hb_fire(void *user)
 {
     (void)user;
     g_hb_timer = 0;
-    if (g_fd < 0 || !g_loop || hl_exec_inflight() == 0) return;
+    if (g_fd < 0 || !g_loop) return;
+    rx_drain(g_fd);                         /* may deliver, or find it gone */
+    if (g_fd < 0 || !g_loop || g_out_broken || hl_exec_inflight() == 0) return;
     uint64_t now = hl_chan_mono_ms();
     if (g_ping_ms && now - g_ping_ms >= hb_wait_ms()) {
         /* Dropped, not killed: the sandbox gives the server no kill(2) of
@@ -2848,7 +2973,8 @@ static void hb_fire(void *user)
          * moves again reads EOF, kills its commands and exits; one that never
          * does dies with the server (its death-with-the-server setup), as do
          * its commands. Stop reaps it only if it has exited, never waiting. */
-        hb_drop("exec: the command broker stopped answering");
+        hb_drop(out_pending() ? "exec: the command broker stopped reading"
+                              : "exec: the command broker stopped answering");
         return;
     }
     if (!g_ping_ms && now - g_rx_ms >= hb_ms()) {
@@ -2856,11 +2982,7 @@ static void hb_fire(void *user)
         hl_chan_put32(pl, hb_ms());
         hl_chan_put32(pl + 4, hb_wait_ms());
         g_ping_ms = now;
-        if (hl_chan_write_frame(g_fd, HX_MAGIC, HX_PING, 0, pl, sizeof pl, NULL, 0,
-                                now + 200) != 0) {
-            hb_drop("exec: the command broker stopped reading");
-            return;
-        }
+        if (out_frame(HX_PING, 0, pl, sizeof pl, NULL, 0) != 0) return;
     }
     hb_arm();
 }
@@ -2887,13 +3009,13 @@ static int submit_ex(HlAsyncBackendCtx *loop, const char *name, size_t name_len,
                      HlExecDoneFn fn, void *ud, HlExecStream *stream,
                      uint32_t *id_out, char *why, size_t why_size)
 {
-    if (g_fd < 0 || !g_ready) {
+    if (g_fd < 0 || !g_ready || g_out_broken) {
         snprintf(why, why_size, "exec: the command broker is not running");
         return -1;
     }
     if (!g_loop) {
         if (!loop || hl_async_backend()->watcher_add(loop, g_fd, HL_ASYNC_READ,
-                                                     on_readable, NULL) != 0) {
+                                                     on_ready, NULL) != 0) {
             snprintf(why, why_size, "exec: cannot watch the command broker");
             return -1;
         }
@@ -2935,8 +3057,7 @@ static int submit_ex(HlAsyncBackendCtx *loop, const char *name, size_t name_len,
     buf[off++] = (uint8_t)rflags;                 /* RUN flags */
     uint32_t id = g_next_id++;
     if (g_next_id == 0) g_next_id = 1;
-    int rc = hl_chan_write_frame(g_fd, HX_MAGIC, HX_RUN, id, buf, off, NULL, 0,
-                                 hl_chan_mono_ms() + 1000);
+    int rc = out_frame(HX_RUN, id, buf, off, NULL, 0);
     free(buf);
     if (rc != 0) {
         snprintf(why, why_size, "exec: the command broker is not answering");
@@ -2968,9 +3089,7 @@ static void exec_cancel_ex(uint32_t id, const char *outcome, const char *why)
     exec_audit_end(p, outcome, NULL, why);
     p->used = 0;
     p->stream = NULL;
-    if (g_fd >= 0)
-        (void)hl_chan_write_frame(g_fd, HX_MAGIC, HX_KILL, id, NULL, 0, NULL, 0,
-                                  hl_chan_mono_ms() + 200);
+    (void)out_frame(HX_KILL, id, NULL, 0, NULL, 0);
 }
 
 void hl_exec_cancel(uint32_t id) { exec_cancel_ex(id, "cancelled", NULL); }
@@ -3151,8 +3270,7 @@ static void stdin_flush(HlExecStream *s)
         if (n > HL_EXEC_STREAM_CHUNK_MAX) n = HL_EXEC_STREAM_CHUNK_MAX;
         uint8_t fl = (s->stdin_eof_want && s->woff + n == s->wlen) ? HX_STDIN_EOF : 0;
         if (stream_test_fail_write() ||
-            hl_chan_write_frame(g_fd, HX_MAGIC, HX_STDIN, s->id, &fl, 1, s->wbuf + s->woff,
-                                n, hl_chan_mono_ms() + 1000) != 0) {
+            out_frame(HX_STDIN, s->id, &fl, 1, s->wbuf + s->woff, n) != 0) {
             stream_lost(s, "exec: the command broker is not answering", 1);
             return;
         }
@@ -3164,8 +3282,7 @@ static void stdin_flush(HlExecStream *s)
         stream_wbuf_free(s);
         if (s->live && s->stdin_eof_want && !s->stdin_eof_sent) {
             uint8_t fl = HX_STDIN_EOF;
-            if (hl_chan_write_frame(g_fd, HX_MAGIC, HX_STDIN, s->id, &fl, 1, NULL, 0,
-                                    hl_chan_mono_ms() + 1000) != 0)
+            if (out_frame(HX_STDIN, s->id, &fl, 1, NULL, 0) != 0)
                 stream_lost(s, "exec: the command broker is not answering", 1);
             s->stdin_eof_sent = 1;
         }
@@ -3428,8 +3545,7 @@ HlExecChunk *hl_exec_stream_take(HlExecStream *s)
         pl[0] = c->fd;
         hl_chan_put32(pl + 1, (uint32_t)c->len);
         if (stream_test_fail_write() ||
-            hl_chan_write_frame(g_fd, HX_MAGIC, HX_CREDIT, s->id, pl, 5, NULL, 0,
-                                hl_chan_mono_ms() + 1000) != 0)
+            out_frame(HX_CREDIT, s->id, pl, 5, NULL, 0) != 0)
             stream_lost(s, "exec: the command broker is not answering", 1);
     }
     return c;

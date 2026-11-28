@@ -257,7 +257,12 @@ nearly full.
   by the **heartbeat** (2026-11-28): while any call is in flight and the broker has sent no
   frame for `HL_EXEC_HEARTBEAT_MS` (15 s), the server sends `PING` (payload: those two times);
   the broker answers `PONG` from its main loop - the loop the heartbeat checks. Any frame
-  counts as an answer. With nothing `HL_EXEC_HEARTBEAT_WAIT_MS` (45 s; a broker starting all 8
+  counts as an answer, and the heartbeat reads what the broker has sent before it decides: a
+  loop held by app code past the wait runs its timers before its watchers, so an answer that
+  arrived during the stall was otherwise found only after the drop. The PING goes through the
+  server's outbound queue like every frame (exec_broker.md §7: frames whole and in order); a
+  broker whose channel still holds unsent bytes at the wait is dropped as one that stopped
+  reading. With nothing `HL_EXEC_HEARTBEAT_WAIT_MS` (45 s; a broker starting all 8
   calls at once can take ~32 s) after the PING, the broker is **dropped**: its channel closed,
   every call failed as lost (`exec: the command broker stopped answering`; a stream's reads end
   and `result()` raises it), `exec.*` refused from then on. It is not killed: the sandbox gives
