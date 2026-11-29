@@ -8,6 +8,12 @@ release-artifact layout).
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-11-29
+
+A fix release for v0.30.0's command-broker frame queue, found by an independent audit: a stream
+opened and closed at once could fill the queue and drop the broker for the life of the
+process. New `exec` calls are now refused as `busy` once 4 MiB is queued for the broker.
+
 ### Fixed
 
 - **`hull/exec`: the frame queue to the broker is bounded by admission (audit of 0.30.0).** A
