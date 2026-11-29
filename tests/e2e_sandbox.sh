@@ -838,10 +838,23 @@ app.manifest({ modules = { "hull/log@1" } })
 local log = require("hull.log")
 app.main(function() log.info("t10 in main") return 0 end)
 LUA
+    t10_hour() {
+        printf '%s\n' "$1" | sed -n 's/^\([0-9][0-9]\):[0-9][0-9]:[0-9][0-9] INFO .*t10 in main.*/\1/p' | head -1
+    }
+    t10_local() {
+        [ -n "$1" ] && { [ "$1" = "$H10_TOKYO" ] || [ "$1" = "$H10_AFTER" ]; }
+    }
+    # Control: the same app with no sandbox. If hull's own libc cannot load
+    # the zone (a cosmo APE on Windows reads no zoneinfo that `date` there
+    # can), the sandbox is not what loses it, and the check means nothing.
+    OUT10C=$(cd "$WORKDIR/t10" && TZ=Asia/Tokyo "$HULL" --no-sandbox app.lua 2>&1)
     OUT10=$(cd "$WORKDIR/t10" && TZ=Asia/Tokyo "$HULL" app.lua 2>&1)
     H10_AFTER=$(TZ=Asia/Tokyo date +%H)
-    H10_LOG=$(printf '%s\n' "$OUT10" | sed -n 's/^\([0-9][0-9]\):[0-9][0-9]:[0-9][0-9] INFO .*t10 in main.*/\1/p' | head -1)
-    if [ -n "$H10_LOG" ] && { [ "$H10_LOG" = "$H10_TOKYO" ] || [ "$H10_LOG" = "$H10_AFTER" ]; }; then
+    H10_CTRL=$(t10_hour "$OUT10C")
+    H10_LOG=$(t10_hour "$OUT10")
+    if ! t10_local "$H10_CTRL"; then
+        skip "sandbox_logtime - hull cannot load Asia/Tokyo here even without the sandbox (got hour '${H10_CTRL:-none}')"
+    elif t10_local "$H10_LOG"; then
         pass "sandbox_logtime.app_main_line_local_zone"
     else
         fail "sandbox_logtime.app_main_line_local_zone - want hour $H10_TOKYO, got: $OUT10"
