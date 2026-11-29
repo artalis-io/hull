@@ -2411,7 +2411,7 @@ static void      out_reset(void);   /* the outbound queue (below) */
 static pid_t     g_dropped_pid = -1;   /* a broker the heartbeat dropped, unreaped */
 
 /* ── --audit (docs/design/exec_broker.md §12) ──────────────────────────
- * Two records per call: "start" once the broker has the RUN (name, id, the
+ * Two records per call: "start" once the RUN is queued for the broker (name, id, the
  * call's arguments escaped, the stdin bytes it carries) and "end" when its
  * slot goes (the outcome; for "done" the status, signal, timed_out,
  * duration and output byte counts; else the reason). Output and stdin are
@@ -2791,13 +2791,24 @@ static void out_drop_fire(void *user)
     if (g_fd >= 0) hb_drop("exec: the command broker stopped reading");
 }
 
+/* Nothing more is sent: WRITE interest off (the poll backend would report a
+ * writable socket on every tick), and the drop scheduled. With no timer (an
+ * allocation failure) the heartbeat drops it instead (hb_fire). */
 static void out_break(void)
 {
     if (g_out_broken) return;
     g_out_broken = 1;
+    if (g_loop && g_out_watch &&
+        hl_async_backend()->watcher_mod(g_loop, g_fd, HL_ASYNC_READ) == 0)
+        g_out_watch = 0;
     if (g_loop)
         g_drop_timer = hl_async_backend()->timer_add(g_loop, 0, out_drop_fire, NULL);
 }
+
+/* Bytes queued and not yet sent (calls are refused as busy past
+ * HL_EXEC_OUT_SOFT: hl_exec_queue_busy). */
+size_t hl_exec_queued_bytes(void) { return g_out_len - g_out_off; }
+int hl_exec_queue_busy(void) { return g_out_len - g_out_off >= HL_EXEC_OUT_SOFT; }
 
 /* Send what is queued; 0, or -1 (the channel failed). */
 static int out_flush(void)
@@ -2820,8 +2831,11 @@ static int out_flush(void)
 }
 
 /* Queue one frame (the header, @p a, then @p b) and send what the socket
- * takes now. 0, or -1: the channel is broken (and the broker on its way to
- * being dropped) - the caller fails its own call. */
+ * takes now. -1 only when the frame was NOT queued (the channel already
+ * broken, the queue full, out of memory): the caller fails its own call.
+ * Once queued it is 0 even when the send or the watcher update then fails:
+ * the frame may already be with the broker (a RUN it will run), so the call
+ * stays registered and the drop that follows fails it as lost. */
 static int out_frame(uint32_t type, uint32_t id, const void *a, size_t alen,
                      const void *b, size_t blen)
 {
@@ -2854,7 +2868,7 @@ static int out_frame(uint32_t type, uint32_t id, const void *a, size_t alen,
     if (alen) memcpy(h + HL_CHAN_HDR, a, alen);
     if (blen) memcpy(h + HL_CHAN_HDR + alen, b, blen);
     g_out_len += need;
-    if (out_flush() != 0) { out_break(); return -1; }
+    if (out_flush() != 0) out_break();
     return 0;
 }
 
@@ -2964,7 +2978,12 @@ static void hb_fire(void *user)
     g_hb_timer = 0;
     if (g_fd < 0 || !g_loop) return;
     rx_drain(g_fd);                         /* may deliver, or find it gone */
-    if (g_fd < 0 || !g_loop || g_out_broken || hl_exec_inflight() == 0) return;
+    if (g_fd < 0 || !g_loop) return;
+    if (g_out_broken) {                     /* its drop timer could not be made */
+        if (!g_drop_timer) hb_drop("exec: the command broker stopped reading");
+        return;
+    }
+    if (hl_exec_inflight() == 0) return;
     uint64_t now = hl_chan_mono_ms();
     if (g_ping_ms && now - g_ping_ms >= hb_wait_ms()) {
         /* Dropped, not killed: the sandbox gives the server no kill(2) of
@@ -3011,6 +3030,10 @@ static int submit_ex(HlAsyncBackendCtx *loop, const char *name, size_t name_len,
 {
     if (g_fd < 0 || !g_ready || g_out_broken) {
         snprintf(why, why_size, "exec: the command broker is not running");
+        return -1;
+    }
+    if (hl_exec_queue_busy()) {
+        snprintf(why, why_size, "exec: too many bytes queued for the command broker");
         return -1;
     }
     if (!g_loop) {
@@ -3901,6 +3924,8 @@ int hl_exec_op_start(HlAsyncCtx *ctx, HlAsyncBackendCtx *loop,
     return -1;
 }
 int hl_exec_inflight(void) { return 0; }
+size_t hl_exec_queued_bytes(void) { return 0; }
+int hl_exec_queue_busy(void) { return 0; }
 int hl_exec_inflight_cmd(const char *name, size_t name_len)
 {
     (void)name; (void)name_len;

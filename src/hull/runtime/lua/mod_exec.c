@@ -300,11 +300,11 @@ static int lua_exec_run(lua_State *L)
                           "(this host has none, or it was lost)", name);
     }
     /* The fast admission check; the broker decides (§5.2). */
-    if (hl_exec_inflight() >= HL_EXEC_MAX_INFLIGHT ||
+    if (hl_exec_inflight() >= HL_EXEC_MAX_INFLIGHT || hl_exec_queue_busy() ||
         hl_exec_inflight_cmd(name, name_len) >= cmd.concurrency) {
         free(block);
         return hl_lua_refuse(L, HL_LUA_REFUSAL_BUSY "exec.run('%s'): too many calls "
-                             "in flight", name);
+                             "in flight or queued", name);
     }
     if (!hl_lua_can_wait(L)) {
         free(block);                          /* before the raise below */
@@ -818,11 +818,11 @@ static int lua_exec_stream(lua_State *L)
         return luaL_error(L, "exec.stream('%s'): the command broker is not running "
                           "(this host has none, or it was lost)", name);
     }
-    if (hl_exec_inflight() >= HL_EXEC_MAX_INFLIGHT ||
+    if (hl_exec_inflight() >= HL_EXEC_MAX_INFLIGHT || hl_exec_queue_busy() ||
         hl_exec_inflight_cmd(name, name_len) >= cmd.concurrency) {
         free(block);
         return hl_lua_refuse(L, HL_LUA_REFUSAL_BUSY "exec.stream('%s'): too many "
-                             "calls in flight", name);
+                             "calls in flight or queued", name);
     }
     /* Its reads will wait: refused where a wait is (a transaction open, the
      * top level, middleware). */

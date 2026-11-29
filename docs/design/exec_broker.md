@@ -794,10 +794,15 @@ Once the server's loop runs, every frame it sends a broker (RUN, KILL, STDIN, CR
 goes through one outbound queue (`out_frame` in `cap/exec_broker.c`): queued whole, sent as far
 as the socket takes it, the rest when it is writable, in order, so the channel never holds a
 part-written frame (a blocking write with a deadline left one when it timed out, and every later
-frame was read out of step). A failed channel or a queue past `HL_EXEC_OUT_MAX` (32 MiB, far past
-what the stream windows and the in-flight cap allow) drops the broker from a 0 ms timer, as one
-that stopped reading; only the startup POLICY frame, sent before there is a loop, is written
-with a deadline (a failure stops the broker).
+frame was read out of step). The in-flight cap does not bound it: a RUN stays queued after
+its call is cancelled (a stream opened and closed at once frees its slot), so past
+`HL_EXEC_OUT_SOFT` (4 MiB queued and unsent) a new `exec.run` / `exec.stream` is refused as
+`busy`. A failed channel or a queue past `HL_EXEC_OUT_MAX` (32 MiB, reached only by a broker
+that has stopped reading) drops the broker from a 0 ms timer, as one that stopped reading (the
+heartbeat drops it when that timer cannot be made). A frame once queued is the broker's: a send
+that then fails leaves the call registered, and the drop fails it as lost. Only the startup
+POLICY frame, sent before there is a loop, is written with a deadline (a failure stops the
+broker).
 
 On EOF or a stop the broker also SIGKILLs every live child's process group before it exits;
 on its own abrupt death the children's PDEATHSIG does the same. Teardown order: the broker

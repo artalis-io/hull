@@ -3266,8 +3266,9 @@ one over 60 s, or no total on an output (below).
 / throws a TypeError synchronously (JS), naming the argument and the rule, before anything
 runs. A call waits like `hull.sleep`, so it is refused with code `wait_refused` where a wait is
 refused (inside a database transaction, in JS middleware, at the module top level, in a request
-`test.get` dispatches), and with code `busy` past 8 calls in flight or the command's
-`concurrency`. The command's output is charged to the run (1 unit per 8 bytes) when it arrives.
+`test.get` dispatches), and with code `busy` past 8 calls in flight, the command's
+`concurrency`, or 4 MiB the server has queued for the broker and not yet sent (a stream opened
+and closed at once frees its call slot but its stdin stays queued until sent). The command's output is charged to the run (1 unit per 8 bytes) when it arrives.
 
 **`--audit`.** Every `exec.run` and `exec.stream` call writes two JSON records (`cap`
 `exec.run` / `exec.stream`, the same `id` in both):
@@ -3393,7 +3394,8 @@ reads return nil / null and `result()` reports `SIGKILL` (unless the command had
 **Errors and refusals.** As for `exec.run`, an undeclared name or a bad argument raises at
 once. A read, write or result that would wait is refused `wait_refused` where a wait is refused
 (in a database transaction, in JS middleware, at the module top level); `exec.stream` itself
-is refused there too, and `busy` past 8 calls in flight or the command's `concurrency`. A write
+is refused there too, and `busy` past 8 calls in flight, the command's `concurrency` or 4 MiB
+queued for the broker. A write
 that would wait is refused BEFORE anything is sent. A write past `stdin_max` fails with
 `stdin_too_large`, a write after `close_write` or once the command closed its stdin with
 `stdin_closed`.
