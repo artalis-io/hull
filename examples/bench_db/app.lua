@@ -20,13 +20,17 @@ app.manifest({
     },
 })
 
--- Seed data for reads (1000 rows)
+-- Seed data for reads (1000 rows), in one transaction: 1000 autocommitted
+-- INSERTs are 1000 commits, each synced to disk, and on a slow disk their
+-- time alone exhausts the top level's instruction budget.
 local count = db.query("SELECT count(*) AS n FROM events")
 if count[1].n < 1000 then
-    for i = 1, 1000 do
-        db.exec("INSERT INTO events (kind, payload, ts) VALUES (?, ?, ?)",
-                {"seed", "payload-" .. i, 1700000000 + i})
-    end
+    db.batch(function()
+        for i = 1, 1000 do
+            db.exec("INSERT INTO events (kind, payload, ts) VALUES (?, ?, ?)",
+                    {"seed", "payload-" .. i, 1700000000 + i})
+        end
+    end)
 end
 
 -- GET /health - no DB baseline
