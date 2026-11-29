@@ -8,6 +8,17 @@ release-artifact layout).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`hull/exec`: the frame queue to the broker is bounded by admission (audit of 0.30.0).** A
+  stream opened and closed at once frees its call slot while its RUN, up to 1 MiB of stdin, is
+  still queued, so the in-flight cap did not bound the queue: about 35 such streams in one
+  synchronous loop passed its 32 MiB limit and the broker was dropped, every later `exec` call
+  failing until restart. Past 4 MiB queued and unsent, `exec.run` and `exec.stream` are now
+  refused with code `busy`. Also: a channel that breaks stops asking for write readiness (the
+  poll backend spun at full CPU), the heartbeat drops it if the drop timer could not be made, and
+  a call whose RUN was already queued is no longer reported as failed while the broker runs it.
+
 ## [0.30.0] - 2026-11-28
 
 `hull/exec` completes its liveness story: a stream command may declare `idle_ms`, ending it

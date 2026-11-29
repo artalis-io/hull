@@ -81,9 +81,12 @@
 
 /* What the server queues for the broker's channel when the socket cannot take
  * a frame at once (frames go out whole and in order, the rest when it is
- * writable). STDIN and CREDIT frames are bounded by the stream windows and RUN
- * frames by the in-flight cap, so a broker that reads never comes near; past
- * it the broker is taken as not reading and dropped. */
+ * writable). STDIN and CREDIT frames are bounded by the stream windows, but a
+ * RUN stays queued after its call is cancelled (a stream opened and closed at
+ * once frees its slot), so the in-flight cap does not bound the queue: past
+ * OUT_SOFT a new exec.run / exec.stream is refused as busy. Past OUT_MAX
+ * (reached only by a broker that has stopped reading) it is dropped. */
+#define HL_EXEC_OUT_SOFT            (4u * 1024u * 1024u)
 #define HL_EXEC_OUT_MAX             (32u * 1024u * 1024u)
 
 /* Admission, held by the broker (PR 2) and mirrored by the binding. */

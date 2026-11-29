@@ -1148,11 +1148,105 @@ $(grep 'exec' "$SLOG" | tail -5)"
     retry_after_crash "$rt"
     loop_stall "$rt"
     stdin_backlog "$rt"
+    queue_churn "$rt"
+}
+
+# queue_churn <rt> (exec_audit56.queue_churn): with the broker stopped,
+# app.main opens and at once closes 40 streams each carrying 1 MiB of stdin.
+# A close frees the call's slot, so the in-flight cap never refuses, but each
+# RUN stays queued for the broker. Past the soft limit (4 MiB) new calls are
+# refused as busy; before it the queue reached its 32 MiB hard limit and the
+# broker was dropped, every later exec call failing. Once the broker runs
+# again an exec.run works.
+queue_churn() {
+    rt=$1
+    d="$FIX/churn_$rt"
+    rm -rf "$d"; mkdir -p "$d"
+    if [ "$rt" = lua ]; then
+        cat > "$d/app.lua" <<LUA
+app.manifest({ modules = { "hull/exec@1" },
+  exec = { echo = { path = "$P", argv = { "echo" }, stream = true, timeout_ms = 30000,
+                    stdin_max = 1048576 },
+           hi = { path = "$P", argv = { "echo" }, timeout_ms = 30000, stdin_max = 16 } } })
+local exec = require("hull.exec")
+app.main(function(ctx)
+  hull.sleep(1500)
+  local big = string.rep("q", 1048576)
+  local busy = 0
+  for i = 1, 40 do
+    local ok, e = pcall(function()
+      local s = exec.stream("echo", {}, { stdin = big }); s:close()
+    end)
+    if not ok and tostring(e):find("[hull:busy]", 1, true) then busy = busy + 1 end
+  end
+  hull.sleep(2500)
+  local ok, r = pcall(exec.run, "hi", {}, { stdin = "hello" })
+  ctx.stdout:write("busy=" .. (busy > 0 and "yes" or "no") .. " run="
+    .. (ok and r.stdout or tostring(r)) .. "\n")
+  return 0
+end)
+LUA
+        entry=app.lua
+    else
+        cat > "$d/app.js" <<JS
+import { app } from "hull:app";
+import { exec } from "hull:exec";
+app.manifest({ modules: ["hull/exec@1"],
+  exec: { echo: { path: "$P", argv: ["echo"], stream: true, timeoutMs: 30000,
+                  stdinMax: 1048576 },
+          hi: { path: "$P", argv: ["echo"], timeoutMs: 30000, stdinMax: 16 } } });
+app.main(async (ctx) => {
+  await hull.sleep(1500);
+  const big = "q".repeat(1048576);
+  let busy = 0;
+  for (let i = 0; i < 40; i++) {
+    try { const s = exec.stream("echo", [], { stdin: big }); s.close(); }
+    catch (e) { if (e && e.code === "busy") busy++; }
+  }
+  await hull.sleep(2500);
+  let run = "";
+  try { run = (await exec.run("hi", [], { stdin: "hello" })).stdout; }
+  catch (e) { run = String(e && e.message); }
+  ctx.stdout.write("busy=" + (busy > 0 ? "yes" : "no") + " run=" + run + "\n");
+  return 0;
+});
+JS
+        entry=app.js
+    fi
+    (cd "$d" && exec "$HULL" $DEGRADED "$entry" > "$d/out" 2> "$d/log") &
+    mpid=$!
+    PIDS="$PIDS $mpid"
+    bpid=
+    for i in $(seq 1 100); do
+        bpid=$(sed -n 's/.*exec broker pid \([0-9]*\).*/\1/p' "$d/log" | head -1)
+        [ -n "$bpid" ] && break
+        sleep 0.05
+    done
+    sleep 0.7
+    [ -n "$bpid" ] && kill -STOP "$bpid" 2>/dev/null
+    sleep 2
+    [ -n "$bpid" ] && kill -CONT "$bpid" 2>/dev/null
+    for i in $(seq 1 200); do kill -0 "$mpid" 2>/dev/null || break; sleep 0.05; done
+    if kill -0 "$mpid" 2>/dev/null; then
+        kill -9 "$mpid" 2>/dev/null; wait "$mpid" 2>/dev/null
+        fail "$rt: exec_audit56.queue_churn: app.main did not finish" \
+            "$(cat "$d/out") / $(tail -3 "$d/log")"
+        return
+    fi
+    st=0; wait "$mpid" || st=$?
+    out=$(cat "$d/out")
+    case "$st:$out" in
+        "0:busy=yes run=hello")
+            pass "$rt: exec_audit56.queue_churn: calls past the queue's soft limit are refused busy, the broker stays" ;;
+        *) fail "$rt: exec_audit56.queue_churn" "status=$st out=$out
+$(grep exec "$d/log" | tail -3)" ;;
+    esac
 }
 
 # stdin_backlog <rt> (exec_audit55.stdin_backlog): the broker stops reading
-# (SIGSTOP) while app.main writes a whole stdin window to an echo stream, more
-# than the channel's socket buffer holds. The frames used to be written with a
+# (SIGSTOP) while app.main writes a whole stdin window to an echo stream and
+# starts an exec.run carrying 1 MiB of stdin (one RUN frame, far more than the
+# channel's socket buffer holds on any host). The frames used to be written with a
 # 1 s deadline: the write failed the stream and left a part-written frame on
 # the channel, which the broker then read out of step. They are queued now and
 # go out once it reads again, so every byte comes back.
@@ -1164,7 +1258,9 @@ stdin_backlog() {
         cat > "$d/app.lua" <<LUA
 app.manifest({ modules = { "hull/exec@1" },
   exec = { echo = { path = "$P", argv = { "echo" }, stream = true, timeout_ms = 30000,
-                    stdin_max = 1048576 } } })
+                    stdin_max = 1048576 },
+           echo1 = { path = "$P", argv = { "echo" }, timeout_ms = 30000, stdin_max = 1048576,
+                     stdout_max = 2097152 } } })
 local exec = require("hull.exec")
 app.main(function(ctx)
   local s = exec.stream("echo", {}, { stdin_open = true })
@@ -1177,11 +1273,16 @@ app.main(function(ctx)
     end
   end)
   hull.sleep(1500)
+  local rt = hull.async(function()
+    return exec.run("echo1", {}, { stdin = string.rep("y", 1048576) })
+  end)
   local ok, e = pcall(function() s:write(string.rep("z", 262144)); s:close_write() end)
   rd:wait()
   local r = s:result()
+  local rok, rr = pcall(function() return rt:wait() end)
   ctx.stdout:write("write=" .. tostring(ok) .. " got=" .. got .. " status="
-    .. tostring(r.status) .. " " .. (ok and "" or tostring(e)) .. "\n")
+    .. tostring(r.status) .. " run=" .. (rok and #rr.stdout or tostring(rr)) .. " "
+    .. (ok and "" or tostring(e)) .. "\n")
   return 0
 end)
 LUA
@@ -1192,7 +1293,9 @@ import { app } from "hull:app";
 import { exec } from "hull:exec";
 app.manifest({ modules: ["hull/exec@1"],
   exec: { echo: { path: "$P", argv: ["echo"], stream: true, timeoutMs: 30000,
-                  stdinMax: 1048576 } } });
+                  stdinMax: 1048576 },
+          echo1: { path: "$P", argv: ["echo"], timeoutMs: 30000, stdinMax: 1048576,
+                   stdoutMax: 2097152 } } });
 app.main(async (ctx) => {
   const s = exec.stream("echo", [], { stdinOpen: true });
   let got = 0;
@@ -1204,12 +1307,15 @@ app.main(async (ctx) => {
     }
   })();
   await hull.sleep(1500);
+  const pr = exec.run("echo1", [], { stdin: "y".repeat(1048576) });
   let ok = true, e = "";
   try { await s.write("z".repeat(262144)); s.closeWrite(); }
   catch (x) { ok = false; e = String(x && x.message); }
   let st = "none";
   try { await rd; st = String((await s.result()).status); } catch (x) { st = "err " + x.message; }
-  ctx.stdout.write("write=" + ok + " got=" + got + " status=" + st + " " + e + "\n");
+  let run = "";
+  try { const rr = await pr; run = String(rr.stdout.length); } catch (x) { run = String(x && x.message); }
+  ctx.stdout.write("write=" + ok + " got=" + got + " status=" + st + " run=" + run + " " + e + "\n");
   return 0;
 });
 JS
@@ -1238,7 +1344,7 @@ JS
     st=0; wait "$mpid" || st=$?
     out=$(cat "$d/out")
     case "$st:$out" in
-        "0:write=true got=262144 status=0 "*)
+        "0:write=true got=262144 status=0 run=1048576 "*)
             pass "$rt: exec_audit55.stdin_backlog: stdin written while the broker is stopped arrives whole" ;;
         *) fail "$rt: exec_audit55.stdin_backlog" "status=$st out=$out
 $(tail -3 "$d/log")" ;;

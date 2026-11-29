@@ -273,11 +273,11 @@ static JSValue exec_run_broker(JSContext *ctx, HlJS *js, const char *name,
         return JS_ThrowTypeError(ctx, "exec.run('%s'): the command broker is not "
                                  "running (this host has none, or it was lost)", name);
     /* The fast admission check; the broker decides (§5.2). */
-    if (hl_exec_inflight() >= HL_EXEC_MAX_INFLIGHT ||
+    if (hl_exec_inflight() >= HL_EXEC_MAX_INFLIGHT || hl_exec_queue_busy() ||
         hl_exec_inflight_cmd(name, name_len) >= cmd->concurrency)
         return hl_js_refuse(ctx, HL_REFUSAL_BUSY,
                             JS_ThrowTypeError(ctx, "exec.run('%s'): too many calls "
-                                              "in flight", name));
+                                              "in flight or queued", name));
     if (hl_js_async_gate(ctx, js, "exec.run") != 0) return JS_EXCEPTION;
 #ifdef HL_ENABLE_DB
     if (hl_js_db_refuse_wait(ctx, "exec.run") != 0) return JS_EXCEPTION;
@@ -1319,10 +1319,10 @@ static JSValue js_exec_stream(JSContext *ctx, JSValueConst this_val,
                           "(this host has none, or it was lost)", name);
         goto out;
     }
-    if (hl_exec_inflight() >= HL_EXEC_MAX_INFLIGHT ||
+    if (hl_exec_inflight() >= HL_EXEC_MAX_INFLIGHT || hl_exec_queue_busy() ||
         hl_exec_inflight_cmd(name, name_len) >= cmd.concurrency) {
         hl_js_refuse(ctx, HL_REFUSAL_BUSY, JS_ThrowTypeError(ctx, "exec.stream('%s'): "
-                     "too many calls in flight", name));
+                     "too many calls in flight or queued", name));
         goto out;
     }
     if (stream_register_class(ctx) != 0) goto out;

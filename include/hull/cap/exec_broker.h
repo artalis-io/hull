@@ -254,6 +254,10 @@ void *hl_exec_stream_wait_ud(void *driver);
 
 /* Calls in flight (the binding's fast admission check). */
 int hl_exec_inflight(void);
+/* Bytes the server has queued for the broker and not yet sent, and whether
+ * that is past HL_EXEC_OUT_SOFT: new calls are then refused as busy. */
+size_t hl_exec_queued_bytes(void);
+int hl_exec_queue_busy(void);
 int hl_exec_inflight_cmd(const char *name, size_t name_len);
 
 #endif /* HL_CAP_EXEC_BROKER_H */
