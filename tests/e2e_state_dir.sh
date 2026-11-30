@@ -85,9 +85,13 @@ for ext in lua js; do
     [ -f "$sdir/data.db" ] || fail "$ext db: data.db is not under the state dir"
     [ -f "$sdir/cache.db" ] || fail "$ext db: cache.db is not under the state dir"
     [ ! -e "$dbdir/data.db" ] || fail "$ext db: the implicit data.db was left in the app directory"
+    # The implicit default the manifest's replaced is not reported: a CLI
+    # printed "[hull:migrate] applied" lines about it on every run.
+    ! grep -q '\[hull:migrate\]' "$out" || fail "$ext db: migration notes about the replaced implicit default"
     rc=$(cd "$dbdir" && XDG_STATE_HOME="$xdg" hull_run "$out" "$HULL_BIN" "app.$ext")
     [ "$rc" = 0 ] || fail "$ext db: second run exit $rc"
     [ "$(line count)" = 2 ] || fail "$ext db: the state database did not persist (got $(line count))"
+    ! grep -q '\[hull:migrate\]' "$out" || fail "$ext db: migration notes on the second run"
     echo "PASS: $ext databases.named.default under @state/ is the migrated default, persistent, no stray data.db"
 
     rc=$(XDG_STATE_HOME="$xdg" hull_run "$out" "$HULL_BIN" migrate status "$dbdir")
