@@ -29,6 +29,7 @@
 #include "hull/vfs.h"
 #include "hull/stdlib_feature.h"
 #include "hull/cap/db.h"
+#include "hull/cap/self.h"
 #include "hull/cap/db_backend.h"
 #include "hull/cap/db_sqlite.h"
 #include "hull/cap/db_registry.h"
@@ -961,6 +962,56 @@ UTEST(js_runtime, app_main_registers)
     int has = eval_int("typeof globalThis.__hull_internals.__hull_main === 'function' ? 1 : 0");
     ASSERT_EQ(has, 1);
     ASSERT_TRUE(hl_js_vtable.has_main(&js.base));
+    cleanup_js();
+}
+
+/* app.process() / app.binary() (cap/self.h): the process's ids, and the
+ * running executable's hash - null with no descriptor (an app run from
+ * source), the file's SHA-256 once one is held, the same on a later call. */
+UTEST(js_runtime, app_process_and_binary)
+{
+    init_js();
+    hl_cap_self_binary_reset_for_test();
+    const char *code =
+        "import { app } from 'hull:app';\n"
+        "globalThis.__p = app.process();\n"
+        "globalThis.__b = app.binary();\n";
+    JSValue val = JS_Eval(js.ctx, code, strlen(code), "<test>",
+                          JS_EVAL_TYPE_MODULE);
+    if (JS_IsException(val)) hl_js_dump_error(&js);
+    JS_FreeValue(js.ctx, val);
+    hl_js_run_jobs(&js);
+
+    char expr[256];
+    snprintf(expr, sizeof expr,
+             "__p.uid === %u && __p.euid === %u && __p.gid === %u && "
+             "__p.egid === %u && Array.isArray(__p.groups) ? 1 : 0",
+             (unsigned)getuid(), (unsigned)geteuid(),
+             (unsigned)getgid(), (unsigned)getegid());
+    EXPECT_EQ(eval_int(expr), 1);
+    EXPECT_EQ(eval_int("__p.groups.every((g) => Number.isInteger(g) && g >= 0) ? 1 : 0"), 1);
+    EXPECT_EQ(eval_int("__b.sha256 === null && typeof __b.version === 'string' && "
+                       "__b.version.length > 0 ? 1 : 0"), 1);
+
+    char p[256];
+    hl_test_path(p, sizeof(p), "hull_js_self_%d", (int)getpid());
+    FILE *f = fopen(p, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("abc", f);
+    fclose(f);
+    ASSERT_EQ(hl_cap_self_binary_open_path_for_test(p), 0);
+    const char *code2 =
+        "import { app } from 'hull:app';\n"
+        "globalThis.__h1 = app.binary().sha256;\n"
+        "globalThis.__h2 = app.binary().sha256;\n";
+    val = JS_Eval(js.ctx, code2, strlen(code2), "<test>", JS_EVAL_TYPE_MODULE);
+    if (JS_IsException(val)) hl_js_dump_error(&js);
+    JS_FreeValue(js.ctx, val);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("__h1 === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'"
+                       " && __h2 === __h1 ? 1 : 0"), 1);
+    unlink(p);
+    hl_cap_self_binary_reset_for_test();
     cleanup_js();
 }
 
@@ -11857,6 +11908,25 @@ UTEST(js_fs_write_mode, mode_and_private_set_the_bits)
     /* {} / private: false / null are "no option". */
     EXPECT_EQ(eval_int("fs.write('n.txt', 'k', {}); fs.write('n2.txt', 'k', { private: false }); "
                        "fs.write('n3.txt', 'k', null); 1"), 1);
+    cleanup_js_caps();
+    a15_fs_close(&f);
+}
+
+/* fs.stat reports the numeric owner and group (st_uid / st_gid): a file
+ * this process wrote is its own. */
+UTEST(js_fs_write_mode, stat_reports_uid_and_gid)
+{
+    if (hl_host_is_windows()) return;
+    init_js_with_caps();
+    ASSERT_TRUE(js_initialized);
+    A15Fs f;
+    ASSERT_EQ(a15_fs_open(&f), 0);
+    char expr[256];
+    snprintf(expr, sizeof expr,
+             "fs.write('o.txt', 'k'); const s = fs.stat('o.txt'); "
+             "s.uid === %u && Number.isInteger(s.gid) && s.gid >= 0 ? 1 : 0",
+             (unsigned)geteuid());
+    EXPECT_EQ(eval_int(expr), 1);
     cleanup_js_caps();
     a15_fs_close(&f);
 }

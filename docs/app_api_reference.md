@@ -3153,6 +3153,90 @@ only, matched against the grant as written, not its real path. Not on
 Windows (`unsupported_on_host`). A DuckDB connection gets no access through
 an absolute grant.
 
+### File owner and the process's own ids (`fs.stat`, `app.process`)
+
+`fs.stat(path)` returns `{ type, size, mode, mtime, uid, gid }` (Lua `nil` /
+JS `null` for an absent path). `uid` and `gid` are the numeric owner and group
+(`st_uid` / `st_gid`) from the same `fstatat` that reads the rest, with lstat
+semantics (a symlink reports the link's owner). There is no name lookup: Hull
+does not call `getpwuid` / `getgrgid`, which read `/etc/passwd` and
+`/etc/group` (and may consult NSS) outside the sandbox's grants. An app that
+needs a name resolves it once itself, or takes the id from its configuration.
+
+`app.process()` (on the `app` intrinsic, no declaration needed) returns the
+process's own ids, read at each call: `{ uid, euid, gid, egid, groups }`,
+`groups` being the supplementary groups `getgroups` reports. The field names
+are the same in both runtimes.
+
+```lua
+-- Refuse to start unless the credential store is root:<the service group> 0640.
+local st = assert(fs.stat("etc/credentials.json"))
+local me = app.process()
+local in_group = st.gid == me.egid
+for _, g in ipairs(me.groups) do if g == st.gid then in_group = true end end
+if st.uid ~= 0 or st.mode ~= tonumber("640", 8) or not in_group then
+    error("etc/credentials.json must be root-owned, group-readable by this service, mode 0640")
+end
+```
+
+```javascript
+import { app } from "hull:app";
+import { fs } from "hull:fs";
+const st = fs.stat("etc/credentials.json");
+const me = app.process();
+const inGroup = st !== null && (st.gid === me.egid || me.groups.includes(st.gid));
+if (!st || st.uid !== 0 || st.mode !== 0o640 || !inGroup)
+    throw new Error("etc/credentials.json must be root-owned, group-readable, mode 0640");
+```
+
+On Windows (a cosmo APE) these numbers are whatever the Cosmopolitan libc
+reports: synthesized from the Windows account rather than POSIX ids, and the
+supplementary group list may be empty. Treat owner checks as POSIX-only.
+
+### The running binary's identity (`app.binary`)
+
+`app.binary()` returns `{ sha256, version }`:
+
+| Field | Value |
+|-------|-------|
+| `sha256` | The SHA-256 (64 lowercase hex characters) of the executable file this process runs from - for a **built** binary only. An app run from source (`hull app.lua`, `hull dev`, `hull test`) has no binary of its own: Lua `nil`, JS `null` (never `hull`'s own hash). |
+| `version` | The Hull version the binary was built from (`HL_VERSION`, as `hull version` prints it). |
+
+Comparing `sha256` with the SHA-256 of the installed file (`sha256sum`, or
+`crypto.sha256` of the file read through `fs.read`, hex-encoded) tells a
+long-running process that a newer build was installed under it:
+
+```lua
+local installed = encoding.hex.encode(crypto.sha256(assert(fs.read("bin/gateway"))))
+if installed ~= app.binary().sha256 then log.warn("stale code: restart me") end
+```
+
+How it is computed. A built binary opens its own executable once at startup,
+before the sandbox applies (one `open(2)`, nothing read): on Linux
+`/proc/self/exe` itself, on macOS the path `_NSGetExecutablePath` reports, on a
+cosmo APE `GetProgramExecutableName()`. The file is hashed the FIRST time the
+app calls `app.binary()`, by streaming that descriptor, and the digest is cached
+for the life of the process; the descriptor is closed after. Reading an open
+descriptor needs no sandbox grant, so the executable is never named in the
+sandbox, and an app that never asks pays one `open`. Because the descriptor is
+the file the process started from, a new build installed by `rename(2)` (the
+usual way, and what `hull update` does) does not change the answer. The first
+call reads the whole file on the calling thread: it is charged to the run's
+budget at 1 unit per 8 bytes before the work (~4M units for a 30 MB binary,
+a few milliseconds), so call it once at startup (in `app.main`) when the binary
+is large. If the executable could not be opened at startup, `sha256` is absent
+(and the runner logs one WARN).
+
+This is **not** `package.sig`'s `binary_hash`, though the two often agree.
+`binary_hash` is a CLAIM made at build time: `hull build --sign` hashes the
+linked output and records the digest in `package.sig`, a separate file written
+beside the app (the binary itself is not changed by signing). `sha256` is a
+MEASUREMENT made at run time of the file the process actually runs. They
+differ whenever the deployed file is not byte-for-byte the one that was built
+(stripped, re-signed by `codesign`, patched), and `app.binary()` never reads
+`package.sig`. Use `binary_hash` (through `hull verify --binary`) to check a
+file against its signed build; use `sha256` to ask what is running now.
+
 ### Unified Buffer Protocol
 
 All compute and GPU functions accept any buffer type as input via the unified buffer protocol (`HlBufferView` in `include/hull/buffer.h`):

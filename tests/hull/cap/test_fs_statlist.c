@@ -507,4 +507,36 @@ UTEST(fs_statlist, stat_root_via_base_grant)
     teardown();
 }
 
-UTEST_MAIN();
+/* stat reports the numeric owner and group of the leaf (st_uid / st_gid from
+ * the same fstatat, never followed): a file this process made is its own;
+ * a symlink reports the link's owner, as lstat does. */
+UTEST(fs_statlist, stat_reports_owner_and_group)
+{
+    setup();
+    mk_dir("data"); mk_file("data/f.txt", "x");
+    mk_link("f.txt", "data/ln");
+    char p[512]; snprintf(p, sizeof(p), "%s/data/f.txt", base);
+    struct stat want; ASSERT_EQ(0, stat(p, &want));
+    snprintf(p, sizeof(p), "%s/data/ln", base);
+    struct stat lwant; ASSERT_EQ(0, lstat(p, &lwant));
+    HlAllocator a; hl_alloc_init(&a, 0);
+    HlFsPolicy pol = HL_FS_POLICY_INIT; const char *err = NULL;
+    const char *rd[] = { "data" };
+    ASSERT_EQ(0, build_policy(&a, rd, 1, NULL, 0, &pol, &err));
+    HlFsConfig c = cfg_with(&pol);
+    HlFsStatInfo st; memset(&st, 0xAB, sizeof st);
+    ASSERT_EQ(0, hl_cap_fs_stat(&c, "data/f.txt", &st, &err));
+    ASSERT_EQ((uint32_t)want.st_uid, st.uid);
+    ASSERT_EQ((uint32_t)want.st_gid, st.gid);
+    ASSERT_EQ((uint32_t)geteuid(), st.uid);
+    memset(&st, 0xAB, sizeof st);
+    ASSERT_EQ(0, hl_cap_fs_stat(&c, "data/ln", &st, &err));
+    ASSERT_EQ((int)HL_FS_NODE_SYMLINK, (int)st.type);
+    ASSERT_EQ((uint32_t)lwant.st_uid, st.uid);
+    ASSERT_EQ((uint32_t)lwant.st_gid, st.gid);
+    hl_fs_policy_free(&pol);
+    ASSERT_EQ((size_t)0, hl_alloc_used(&a));
+    teardown();
+}
+
+UTEST_MAIN()

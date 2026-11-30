@@ -24,6 +24,20 @@ release-artifact layout).
 
 <!-- anchor: self-identity -->
 
+- **`fs.stat` reports `uid` / `gid`; `app.process()` and `app.binary()` report the process's
+  own identity.** `fs.stat(path)` now returns the numeric owner and group (`st_uid` /
+  `st_gid`, from the same `fstatat`, no name lookup). `app.process()` returns `{ uid, euid,
+  gid, egid, groups }` (`getgroups` for the supplementary list), so an app can refuse to start
+  unless a credential file is, say, `root:<its group>` 0640. `app.binary()` returns `{ sha256,
+  version }`: the SHA-256 of the executable a BUILT binary runs from (nil / null for an app run
+  from source) and the Hull version, so a long-running process can tell that a newer build was
+  installed under it. Both runners open the executable once before the sandbox (one `open`,
+  nothing read) and hash it on the first call, cached after; reading the open descriptor needs no
+  sandbox grant, and a binary replaced by `rename(2)` still reports the running file. Same field
+  names in both runtimes; TypeScript declarations updated. On Windows (cosmo) the ids are what
+  the Cosmopolitan libc reports. Not `package.sig`'s `binary_hash`, which is the build-time
+  record (docs/app_api_reference.md).
+
 <!-- anchor: log-record -->
 
 - **`log.record(obj)`: one bare JSON object per line on stderr (`hull/log`, both runtimes).**

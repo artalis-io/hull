@@ -6,6 +6,8 @@
 
 #include "internal.h"
 #include "mod_buffer.h"
+#include "hull/cap/self.h"
+#include "hull/shared/work_charge.h"
 
 /* The internal stores (__hull_routes, the def arrays, the test cases) and
  * the def objects in them are built with DEFINE, never set: a set consults
@@ -1070,6 +1072,74 @@ static JSValue js_app_get_manifest(JSContext *ctx, JSValueConst this_val,
     return JS_DupValue(ctx, *(JSValue *)js->manifest);
 }
 
+/* Define @p key on @p o; -1 (o left for the caller to free) on failure. */
+static int js_app_def(JSContext *ctx, JSValue o, const char *key, JSValue v)
+{
+    if (JS_IsException(v)) return -1;
+    return JS_DefinePropertyValueStr(ctx, o, key, v, JS_PROP_C_W_E) < 0 ? -1 : 0;
+}
+
+/* app.process() -> { uid, euid, gid, egid, groups: number[] }.
+ * The process's own numeric ids (getuid / geteuid / getgid / getegid /
+ * getgroups); no name lookup. Read at each call. Throws when getgroups
+ * fails. */
+static JSValue js_app_process(JSContext *ctx, JSValueConst this_val,
+                              int argc, JSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+    if (hl_js_budget_charge(ctx, HL_WORK_CALL_UNITS + HL_SELF_MAX_GROUPS / 8))
+        return JS_EXCEPTION;
+    HlSelfIds ids;   /* ~4 KiB, on the C stack */
+    if (hl_cap_self_ids(&ids) != 0)
+        return JS_ThrowInternalError(ctx, "app.process: getgroups failed");
+    JSValue o = JS_NewObject(ctx);
+    if (JS_IsException(o)) return o;
+    JSValue groups = JS_NewArray(ctx);
+    if (JS_IsException(groups)) { JS_FreeValue(ctx, o); return groups; }
+    for (uint32_t i = 0; i < ids.ngroups; i++) {
+        if (JS_DefinePropertyValueUint32(ctx, groups, i,
+                JS_NewInt64(ctx, (int64_t)ids.groups[i]), JS_PROP_C_W_E) < 0) {
+            JS_FreeValue(ctx, groups);
+            JS_FreeValue(ctx, o);
+            return JS_EXCEPTION;
+        }
+    }
+    if (js_app_def(ctx, o, "uid",  JS_NewInt64(ctx, (int64_t)ids.uid))  != 0 ||
+        js_app_def(ctx, o, "euid", JS_NewInt64(ctx, (int64_t)ids.euid)) != 0 ||
+        js_app_def(ctx, o, "gid",  JS_NewInt64(ctx, (int64_t)ids.gid))  != 0 ||
+        js_app_def(ctx, o, "egid", JS_NewInt64(ctx, (int64_t)ids.egid)) != 0 ||
+        js_app_def(ctx, o, "groups", groups) != 0) {
+        JS_FreeValue(ctx, o);
+        return JS_EXCEPTION;
+    }
+    return o;
+}
+
+/* app.binary() -> { sha256: string | null, version: string }.
+ * sha256: the running executable's SHA-256 (cap/self.h), only for a built
+ * binary - null for an app run from source. Hashed on the first call
+ * (charged before the work, 1 unit per 8 bytes), cached after. */
+static JSValue js_app_binary(JSContext *ctx, JSValueConst this_val,
+                             int argc, JSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+    uint64_t pending = hl_cap_self_binary_pending_bytes();
+    if (hl_js_budget_charge(ctx, HL_WORK_CALL_UNITS + pending / 8))
+        return JS_EXCEPTION;
+    char hex[65];
+    int have = hl_cap_self_binary_sha256(hex) == 0;
+    JSValue o = JS_NewObject(ctx);
+    if (JS_IsException(o)) return o;
+    if (js_app_def(ctx, o, "sha256",
+                   have ? JS_NewString(ctx, hex) : JS_NULL) != 0 ||
+        js_app_def(ctx, o, "version",
+                   JS_NewString(ctx, hl_cap_self_version())) != 0) {
+        JS_FreeValue(ctx, o);
+        return JS_EXCEPTION;
+    }
+    return o;
+}
+
 /* app.main(fn) - register a startup hook.
  *
  * Lifecycle: serve.c invokes the function once after manifest extraction
@@ -1118,6 +1188,10 @@ static int js_app_module_init(JSContext *ctx, JSModuleDef *m)
                       JS_NewCFunction(ctx, js_app_manifest, "manifest", 1));
     JS_SetPropertyStr(ctx, app, "getManifest",
                       JS_NewCFunction(ctx, js_app_get_manifest, "getManifest", 0));
+    JS_SetPropertyStr(ctx, app, "process",
+                      JS_NewCFunction(ctx, js_app_process, "process", 0));
+    JS_SetPropertyStr(ctx, app, "binary",
+                      JS_NewCFunction(ctx, js_app_binary, "binary", 0));
 
     /* Stash the app object in the internal store so js_app_manifest can
      * find it later to install module-conditional methods. */

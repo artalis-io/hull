@@ -23,6 +23,10 @@ declare module "hull:fs" {
         mode: number;
         /** Modification time, Unix seconds. */
         mtime: number;
+        /** Numeric owner (`st_uid`); no name lookup. */
+        uid: number;
+        /** Numeric group (`st_gid`); no name lookup. */
+        gid: number;
     }
 
     /** One entry of `fs.list`. */

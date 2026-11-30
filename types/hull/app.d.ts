@@ -1,6 +1,30 @@
 // The `app` intrinsic (`hull:app`). Route, middleware, WebSocket, SSE and timer
 // methods exist only when the manifest declares the module that installs them.
 declare module "hull:app" {
+    /** The process's own numeric ids (`app.process()`). */
+    export interface ProcessIds {
+        /** Real user id. */
+        uid: number;
+        /** Effective user id. */
+        euid: number;
+        /** Real group id. */
+        gid: number;
+        /** Effective group id. */
+        egid: number;
+        /** Supplementary group ids (`getgroups`). */
+        groups: number[];
+    }
+
+    /** The running binary's identity (`app.binary()`). */
+    export interface BinaryIdentity {
+        /** SHA-256 (lowercase hex) of the executable file this process runs from,
+         *  for a built binary; `null` for an app run from source. Measured at run
+         *  time; `package.sig`'s `binary_hash` is the build-time record. */
+        sha256: string | null;
+        /** The Hull version the binary was built from. */
+        version: string;
+    }
+
     /** A route group under a path prefix (`app.router(prefix)`); every method is chainable. */
     export interface Router {
         /** The path prefix every route of the group starts with. */
@@ -122,6 +146,10 @@ declare module "hull:app" {
         manifest(manifest: Hull.Manifest): void;
         /** The declared manifest (a frozen copy), or `null` before `app.manifest()`. */
         getManifest(): Hull.Manifest | null;
+        /** The process's own user / group ids, read at each call. */
+        process(): ProcessIds;
+        /** The running binary's SHA-256 (hashed on the first call) and the Hull version. */
+        binary(): BinaryIdentity;
         /** Register a GET route. Requires `hull/http-server`. */
         get: Hull.RouteMethod;
         /** Register a POST route. Requires `hull/http-server`. */

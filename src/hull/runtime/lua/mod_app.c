@@ -6,6 +6,8 @@
 #include "mod_buffer.h"
 #include "internal.h"   /* hl_lua_install_app_transform */
 #include "hull/module_registry.h"
+#include "hull/cap/self.h"
+#include "hull/shared/work_charge.h"
 
 #include <string.h>
 
@@ -741,8 +743,59 @@ static int lua_app_main(lua_State *L)
     return 0;
 }
 
+/* app.process() -> { uid, euid, gid, egid, groups = { ... } } | (nil, err).
+ * The process's own numeric ids (getuid / geteuid / getgid / getegid /
+ * getgroups); no name lookup. Read at each call. */
+static int lua_app_process(lua_State *L)
+{
+    HlSelfIds ids;   /* ~4 KiB, on the C stack */
+    if (hl_lua_budget_charge(L, HL_WORK_CALL_UNITS + HL_SELF_MAX_GROUPS / 8))
+        return hl_lua_budget_raise(L);
+    if (hl_cap_self_ids(&ids) != 0) {
+        lua_pushnil(L);
+        lua_pushstring(L, "getgroups_failed");
+        return 2;
+    }
+    lua_createtable(L, 0, 5);
+    lua_pushinteger(L, (lua_Integer)ids.uid);  lua_setfield(L, -2, "uid");
+    lua_pushinteger(L, (lua_Integer)ids.euid); lua_setfield(L, -2, "euid");
+    lua_pushinteger(L, (lua_Integer)ids.gid);  lua_setfield(L, -2, "gid");
+    lua_pushinteger(L, (lua_Integer)ids.egid); lua_setfield(L, -2, "egid");
+    lua_createtable(L, (int)ids.ngroups, 0);
+    for (uint32_t i = 0; i < ids.ngroups; i++) {
+        lua_pushinteger(L, (lua_Integer)ids.groups[i]);
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
+    }
+    lua_setfield(L, -2, "groups");
+    return 1;
+}
+
+/* app.binary() -> { sha256 = hex | nil, version = "..." }.
+ * sha256: the running executable's SHA-256 (cap/self.h), only for a built
+ * binary - nil for an app run from source. Hashed on the first call
+ * (charged before the work, 1 unit per 8 bytes), cached after. */
+static int lua_app_binary(lua_State *L)
+{
+    uint64_t pending = hl_cap_self_binary_pending_bytes();
+    uint64_t units = HL_WORK_CALL_UNITS + pending / 8;
+    if (hl_lua_budget_charge(L, units > (uint64_t)INT64_MAX
+                                    ? INT64_MAX : (int64_t)units))
+        return hl_lua_budget_raise(L);
+    char hex[65];
+    int have = hl_cap_self_binary_sha256(hex) == 0;
+    lua_createtable(L, 0, 2);
+    if (have) {
+        lua_pushstring(L, hex);
+        lua_setfield(L, -2, "sha256");
+    }
+    lua_pushstring(L, hl_cap_self_version());
+    lua_setfield(L, -2, "version");
+    return 1;
+}
+
 /* The default `app` table contains only the bootstrap registration
- * surface: manifest, main, get_manifest. Every other method is
+ * surface: manifest, main, get_manifest, plus the read-only identity
+ * calls process / binary. Every other method is
  * conditionally installed by lua_app_manifest based on the modules
  * an app declares:
  *
@@ -764,6 +817,8 @@ static const luaL_Reg app_funcs[] = {
     {"main",         lua_app_main},
     {"manifest",     lua_app_manifest},
     {"get_manifest", lua_app_get_manifest},
+    {"process",      lua_app_process},
+    {"binary",       lua_app_binary},
     {NULL, NULL}
 };
 

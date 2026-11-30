@@ -74,6 +74,13 @@ export function manifest(): void {
     const m = app.getManifest();
     const mods = m && m.modules;
     void mods;
+    const ids = app.process();
+    const inGroup: boolean = ids.groups.includes(ids.egid) && ids.euid >= 0;
+    const self = app.binary();
+    const stale: boolean = self.sha256 !== null && self.sha256 !== "x" + self.version;
+    // @ts-expect-error - sha256 may be null (an app run from source)
+    const hex: string = app.binary().sha256;
+    void inGroup; void stale; void hex;
 }
 
 export function routes(): void {
@@ -170,6 +177,8 @@ export function mainAndModules(): void {
         fs.write("data/out/y.txt", "text", { mode: "640" });
         const st: FsStat | null = fs.stat("data/in.txt");
         const size: number = st ? st.size : 0;
+        const owner: number = st ? st.uid + st.gid : 0;
+        void owner;
         for (const e of fs.list("data")) log.info(e.name, e.type, e.size);
         const map = fs.mmap("data/in.txt", { offset: 0, length: 4096 });
         const len: number = map.length;

@@ -107,6 +107,7 @@
 #endif
 #include "hull/cap/gpu.h"
 #include "hull/cap/gpu_helper.h"
+#include "hull/cap/self.h"
 #include "hull/cap/exec_broker.h"
 #include "hull/runtime/cache_common.h"   /* hl_runtime_cache_code_off */
 
@@ -1636,6 +1637,17 @@ static int hl_serve_init_app_context(HlServerState *s)
         if (hl_vfs_embedded(&hvfs) && hl_gpu_helper_start(NULL) != 0)
             log_warn("[hull:c] GPU compile helper did not start: runtime "
                      "WGSL source (gpu.dynamic_shaders) will be refused");
+    }
+
+    /* app.binary()'s executable (cap/self.h): a built binary opens its own
+     * file now, before any sandbox; it is hashed only if the app asks. */
+    {
+        extern const HlEntry hl_app_entries[];
+        HlVfs svfs;
+        hl_vfs_init(&svfs, hl_app_entries, s->app_dir);
+        if (hl_vfs_embedded(&svfs) && hl_cap_self_binary_open() != 0)
+            log_warn("[hull:c] cannot open the running executable: "
+                     "app.binary() will report no sha256");
     }
 
     /* The command broker (docs/design/exec_broker.md): spawned now for the

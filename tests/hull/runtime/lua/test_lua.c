@@ -36,6 +36,7 @@
 #include "hull/vfs.h"
 #include "hull/stdlib_feature.h"
 #include "hull/cap/db.h"
+#include "hull/cap/self.h"
 
 #include "../../lua_script_test.h"
 #include "hull/cap/db_backend.h"
@@ -788,6 +789,42 @@ UTEST(lua_runtime, app_router_empty_prefix)
 }
 
 /* ── app.main (CLI mode) tests ─────────────────────────────────────── */
+
+/* app.process() / app.binary() (cap/self.h): the process's ids, and the
+ * running executable's hash - nil with no descriptor (an app run from
+ * source), the file's SHA-256 once one is held, the same on a later call. */
+UTEST(lua_runtime, app_process_and_binary)
+{
+    init_lua();
+    hl_cap_self_binary_reset_for_test();
+    char expr[512];
+    snprintf(expr, sizeof expr,
+             "(function() local p = app.process() "
+             "if p.uid ~= %u or p.euid ~= %u or p.gid ~= %u or p.egid ~= %u "
+             "then return 0 end "
+             "for i, g in ipairs(p.groups) do "
+             "  if math.type(g) ~= 'integer' or g < 0 then return 0 end end "
+             "return 1 end)()",
+             (unsigned)getuid(), (unsigned)geteuid(),
+             (unsigned)getgid(), (unsigned)getegid());
+    EXPECT_EQ(eval_int(expr), 1);
+    EXPECT_EQ(eval_int("(app.binary().sha256 == nil and type(app.binary().version) == 'string' "
+                       "and #app.binary().version > 0) and 1 or 0"), 1);
+
+    char p[256];
+    hl_test_path(p, sizeof(p), "hull_lua_self_%d", (int)getpid());
+    FILE *f = fopen(p, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("abc", f);
+    fclose(f);
+    ASSERT_EQ(hl_cap_self_binary_open_path_for_test(p), 0);
+    EXPECT_EQ(eval_int("(app.binary().sha256 == "
+                       "'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' "
+                       "and app.binary().sha256 == app.binary().sha256) and 1 or 0"), 1);
+    unlink(p);
+    hl_cap_self_binary_reset_for_test();
+    cleanup_lua();
+}
 
 UTEST(lua_runtime, app_main_registers)
 {
@@ -13676,6 +13713,26 @@ UTEST(lua_fs_write_mode, mode_and_private_set_the_bits)
         "assert(fs.write('n.txt', 'k', {})) "
         "assert(fs.write('n2.txt', 'k', { private = false })) return 1",
         HL_DEFAULT_INSTRUCTIONS, err, sizeof err), LUA_OK);
+    cleanup_lua_caps();
+    a15_fs_close(&f);
+}
+
+/* fs.stat reports the numeric owner and group (st_uid / st_gid): a file
+ * this process wrote is its own. */
+UTEST(lua_fs_write_mode, stat_reports_uid_and_gid)
+{
+    if (hl_host_is_windows()) return;
+    init_lua_with_caps();
+    ASSERT_TRUE(lua_initialized);
+    A15Fs f;
+    ASSERT_EQ(a15_fs_open(&f), 0);
+    char err[512], code[256];
+    snprintf(code, sizeof code,
+             "assert(fs.write('o.txt', 'k')) local s = fs.stat('o.txt') "
+             "assert(s.uid == %u, s.uid) "
+             "assert(math.type(s.gid) == 'integer' and s.gid >= 0) return 1",
+             (unsigned)geteuid());
+    EXPECT_EQ(audit10_run(code, HL_DEFAULT_INSTRUCTIONS, err, sizeof err), LUA_OK);
     cleanup_lua_caps();
     a15_fs_close(&f);
 }
