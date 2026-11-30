@@ -21,6 +21,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <limits.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
@@ -957,12 +958,13 @@ UTEST(fs_policy, absolute_grants_refused_at_compile)
 UTEST(fs_policy, absolute_kernel_path)
 {
     setup(); ext_setup();
-    char out[512], g[400], real[512];
+    /* realpath's buffer is PATH_MAX: glibc's _FORTIFY_SOURCE aborts on less. */
+    char out[PATH_MAX], g[400], real[PATH_MAX];
     EXPECT_EQ(0, hl_fs_grant_abs_kernel_path("data/x", out, sizeof out));
     ASSERT_TRUE(realpath(ext, real) != NULL);
     snprintf(g, sizeof g, "%s/sub/", ext);
     ASSERT_EQ(1, hl_fs_grant_abs_kernel_path(g, out, sizeof out));
-    char want[600]; snprintf(want, sizeof want, "%s/sub", real); EXPECT_STREQ(want, out);
+    char want[PATH_MAX + 32]; snprintf(want, sizeof want, "%s/sub", real); EXPECT_STREQ(want, out);
     snprintf(g, sizeof g, "%s/*.txt", ext);
     ASSERT_EQ(1, hl_fs_grant_abs_kernel_path(g, out, sizeof out)); EXPECT_STREQ(real, out);
     snprintf(g, sizeof g, "%s/a.json", ext);
