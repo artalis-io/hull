@@ -9,6 +9,9 @@
  *    SQLite sidecar of it) that is a symbolic link or not a regular file.
  *  - a development (filesystem) migrations/ that is a symbolic link, or a
  *    .sql in it that is one, fails the run (audit 26).
+ *  - hl_migrate_run_ex holds its "applied" notes (the implicit default a
+ *    manifest default may replace): none is logged until flushed, and a
+ *    dropped log logs none.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -22,6 +25,8 @@
 #include "hull/cap/db_sqlite.h"
 #include "hull/shared/fs_util.h"
 #include "test_tmpdir.h"
+#include "log.h"
+#include <stdarg.h>
 
 #include <sqlite3.h>
 #include <stdio.h>
@@ -346,6 +351,58 @@ UTEST(migrate_embedded, only_top_level_sql_is_a_migration)
     EXPECT_TRUE(hl_migrate_embedded_name(&nested) == NULL);
     EXPECT_TRUE(hl_migrate_embedded_name(&other) == NULL);
     EXPECT_TRUE(hl_migrate_embedded_name(&bare) == NULL);
+}
+
+/* "[hull:migrate]" INFO records logged while g_count_on is set. */
+static int g_count_on, g_mig_info;
+static void count_log(log_Event *ev)
+{
+    if (!g_count_on || ev->level != LOG_INFO) return;
+    char line[256];
+    vsnprintf(line, sizeof line, ev->fmt, ev->ap);
+    if (strstr(line, "[hull:migrate]")) g_mig_info++;
+}
+
+UTEST(migrate_log, held_notes_are_logged_only_when_flushed)
+{
+    static int added;
+    if (!added) { log_add_callback(count_log, NULL, LOG_TRACE); added = 1; }
+    sqlite3 *db = NULL;
+    HlDbHandle h = {0};
+    ASSERT_EQ(0, open_mem(&db, &h));
+    HlVfs vfs;
+    hl_vfs_init(&vfs, nested_entries, NULL);
+
+    HlMigrateLog held;
+    memset(&held, 0, sizeof held);
+    g_mig_info = 0; g_count_on = 1;
+    EXPECT_EQ(2, hl_migrate_run_ex(&h, &vfs, &held));
+    EXPECT_EQ(0, g_mig_info);            /* nothing logged yet */
+    EXPECT_EQ(2u, held.held);
+    hl_migrate_log_flush(&held);
+    EXPECT_EQ(2, g_mig_info);            /* "applied: 001...", "applied: 002..." */
+    EXPECT_EQ(0u, held.held);
+    EXPECT_EQ(0u, (unsigned)held.len);
+    g_count_on = 0;
+    hl_db_sqlite_unwrap(&h);
+    sqlite3_close(db);
+
+    /* A database replaced: its notes dropped, never logged. */
+    ASSERT_EQ(0, open_mem(&db, &h));
+    g_mig_info = 0; g_count_on = 1;
+    EXPECT_EQ(2, hl_migrate_run_ex(&h, &vfs, &held));
+    hl_migrate_log_drop(&held);
+    hl_migrate_log_flush(&held);
+    EXPECT_EQ(0, g_mig_info);
+    /* Without a log, the notes are logged at once, as hl_migrate_run's. */
+    hl_db_sqlite_unwrap(&h);
+    sqlite3_close(db);
+    ASSERT_EQ(0, open_mem(&db, &h));
+    EXPECT_EQ(2, hl_migrate_run_ex(&h, &vfs, NULL));
+    EXPECT_EQ(2, g_mig_info);
+    g_count_on = 0;
+    hl_db_sqlite_unwrap(&h);
+    sqlite3_close(db);
 }
 
 UTEST_MAIN();
