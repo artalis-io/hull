@@ -129,7 +129,7 @@ int hl_policy_seal_cap_configs(HlRuntime *rt, ShSealArena *arena)
         env = HL_SEAL_DUP(arena, rt->env_cfg, HlEnvConfig);
         if (!env) goto fail;
     }
-    /* unix.sockets: read on every unix.exchange (the set is self-contained:
+    /* net.unix_socket.paths: read on every unixSocket.exchange (the set is self-contained:
      * its strings are copies). */
     HlUnixSockSet *usock = NULL;
     if (rt->unix_sockets) {

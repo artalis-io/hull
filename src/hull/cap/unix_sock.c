@@ -1,11 +1,12 @@
 /*
- * unix_sock.c - hull/unix: the declared socket set and one exchange over a
+ * unix_sock.c - hull/net/unix-socket: the declared socket set and one exchange over a
  * Unix-domain socket. See hull/cap/unix_sock.h.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
 #include "hull/cap/unix_sock.h"
+#include "hull/shared/host.h"   /* hl_host_is_windows */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -28,8 +29,15 @@ int hl_unix_sock_resolve(HlUnixSockSet *out, const char *const *entries, int cou
                          char *err, size_t err_size)
 {
     memset(out, 0, sizeof *out);
+    /* A cosmo APE on Windows: refused at load (see the header). */
+    if (count > 0 && hl_host_is_windows()) {
+        snprintf(err, err_size, "net.unix_socket.paths: hull/net/unix-socket is not "
+                 "supported on Windows; this app declares Unix-domain sockets and "
+                 "cannot start here");
+        return -1;
+    }
     if (count < 0 || count > HL_UNIX_SOCK_MAX) {
-        snprintf(err, err_size, "unix.sockets: more than %d entries", HL_UNIX_SOCK_MAX);
+        snprintf(err, err_size, "net.unix_socket.paths: more than %d entries", HL_UNIX_SOCK_MAX);
         return -1;
     }
     char app_real[PATH_MAX], state_real[PATH_MAX];
@@ -39,12 +47,12 @@ int hl_unix_sock_resolve(HlUnixSockSet *out, const char *const *entries, int cou
         const char *e = entries[i];
         char why[64];
         if (!hl_unix_entry_valid(e, HL_UNIX_ENTRY_WILDCARD, why, sizeof why)) {
-            snprintf(err, err_size, "unix.sockets: \"%s\" holds %s", e ? e : "", why);
+            snprintf(err, err_size, "net.unix_socket.paths: \"%s\" holds %s", e ? e : "", why);
             return -1;
         }
         if (hl_unix_entry_resolve(e, have_app ? app_real : NULL,
                                   have_state ? state_real : NULL, out->resolved[i],
-                                  &out->check_len[i], "unix.sockets", err, err_size) != 0)
+                                  &out->check_len[i], "net.unix_socket.paths", err, err_size) != 0)
             return -1;
         snprintf(out->declared[i], sizeof out->declared[i], "%s", e);
         out->base_len[i] = e[0] == '/' ? 0 : out->check_len[i];
@@ -150,7 +158,7 @@ static void x_finish(HlUnixExchange *x, int status, const char *msg)
 static void x_fail_errno(HlUnixExchange *x, int status, const char *what, int err)
 {
     char m[192];
-    snprintf(m, sizeof m, "unix.exchange: %s: %s", what, strerror(err));
+    snprintf(m, sizeof m, "unix-socket exchange: %s: %s", what, strerror(err));
     x_finish(x, status, m);
 }
 
@@ -184,7 +192,7 @@ static int x_read(HlUnixExchange *x)
             }
             uint8_t *nb = realloc(x->buf, ncap);
             if (!nb) {
-                x_finish(x, HL_UNIX_X_IO, "unix.exchange: out of memory");
+                x_finish(x, HL_UNIX_X_IO, "unix-socket exchange: out of memory");
                 return 1;
             }
             x->buf = nb;
@@ -195,7 +203,7 @@ static int x_read(HlUnixExchange *x)
             x->len += (size_t)n;
             if (x->len > x->max) {
                 char m[160];
-                snprintf(m, sizeof m, "unix.exchange: the answer is longer than "
+                snprintf(m, sizeof m, "unix-socket exchange: the answer is longer than "
                          "max_bytes (%zu)", x->max);
                 x_finish(x, HL_UNIX_X_TOO_LARGE, m);
                 return 1;
@@ -240,7 +248,7 @@ static void x_step(HlUnixExchange *x)
         int gone = 0;
         if (!x_write(x, &gone)) {
             if (x_watch_cb(x, HL_ASYNC_WRITE) != 0)
-                x_finish(x, HL_UNIX_X_IO, "unix.exchange: cannot watch the socket");
+                x_finish(x, HL_UNIX_X_IO, "unix-socket exchange: cannot watch the socket");
             return;
         }
         if (gone) return;
@@ -249,7 +257,7 @@ static void x_step(HlUnixExchange *x)
     if (x->phase == PH_READ) {
         if (x_read(x)) return;
         if (x_watch_cb(x, HL_ASYNC_READ) != 0)
-            x_finish(x, HL_UNIX_X_IO, "unix.exchange: cannot watch the socket");
+            x_finish(x, HL_UNIX_X_IO, "unix-socket exchange: cannot watch the socket");
     }
 }
 
@@ -281,7 +289,7 @@ static void x_timer(void *user)
         return;
     }
     if (x->phase == PH_DONE) return;
-    x_finish(x, HL_UNIX_X_TIMEOUT, "unix.exchange: no answer within the timeout");
+    x_finish(x, HL_UNIX_X_TIMEOUT, "unix-socket exchange: no answer within the timeout");
 }
 
 /* Report a failure found during start from a 0 ms timer. */
@@ -290,7 +298,7 @@ static int x_fail_later(HlUnixExchange *x, int status, const char *what, int err
     x_close(x);
     x_cancel_timer(x);
     x->status = status;
-    snprintf(x->msg, sizeof x->msg, "unix.exchange: %s: %s", what, strerror(err));
+    snprintf(x->msg, sizeof x->msg, "unix-socket exchange: %s: %s", what, strerror(err));
     x->phase = PH_FAILED;
     x->timer = x->be->timer_add(x->loop, 0, x_timer, x);
     return x->timer ? 0 : -1;
@@ -307,11 +315,11 @@ HlUnixExchange *hl_unix_exchange_start(const HlAsyncBackend *be,
         max_bytes > HL_UNIX_MAX_BYTES_CEIL || timeout_ms == 0 ||
         strlen(dial) >= sizeof(((struct sockaddr_un *)0)->sun_path) ||
         strlen(dial) >= HL_UNIX_PATH_MAX) {
-        snprintf(why, why_size, "unix.exchange: bad arguments");
+        snprintf(why, why_size, "unix-socket exchange: bad arguments");
         return NULL;
     }
     HlUnixExchange *x = calloc(1, sizeof *x);
-    if (!x) { snprintf(why, why_size, "unix.exchange: out of memory"); return NULL; }
+    if (!x) { snprintf(why, why_size, "unix-socket exchange: out of memory"); return NULL; }
     x->be = be;
     x->loop = loop;
     x->fd = -1;
@@ -322,7 +330,7 @@ HlUnixExchange *hl_unix_exchange_start(const HlAsyncBackend *be,
         x->req = malloc(req_len);
         if (!x->req) {
             free(x);
-            snprintf(why, why_size, "unix.exchange: out of memory");
+            snprintf(why, why_size, "unix-socket exchange: out of memory");
             return NULL;
         }
         memcpy(x->req, req, req_len);
@@ -333,7 +341,7 @@ HlUnixExchange *hl_unix_exchange_start(const HlAsyncBackend *be,
     x->timer = be->timer_add(loop, timeout_ms, x_timer, x);
     if (!x->timer) {
         hl_unix_exchange_free(x);
-        snprintf(why, why_size, "unix.exchange: cannot arm the deadline");
+        snprintf(why, why_size, "unix-socket exchange: cannot arm the deadline");
         return NULL;
     }
 
@@ -378,7 +386,7 @@ HlUnixExchange *hl_unix_exchange_start(const HlAsyncBackend *be,
 
 fail:
     hl_unix_exchange_free(x);
-    snprintf(why, why_size, "unix.exchange: cannot arm the loop");
+    snprintf(why, why_size, "unix-socket exchange: cannot arm the loop");
     return NULL;
 }
 
@@ -389,12 +397,12 @@ int hl_unix_exchange_status(const HlUnixExchange *x)
 
 const char *hl_unix_exchange_message(const HlUnixExchange *x)
 {
-    if (!x) return "unix.exchange: no exchange";
+    if (!x) return "unix-socket exchange: no exchange";
     if (x->msg[0]) return x->msg;
     switch (x->status) {
-    case HL_UNIX_X_TOO_LARGE: return "unix.exchange: the answer is longer than max_bytes";
-    case HL_UNIX_X_TIMEOUT:   return "unix.exchange: no answer within the timeout";
-    default:                  return "unix.exchange: failed";
+    case HL_UNIX_X_TOO_LARGE: return "unix-socket exchange: the answer is longer than max_bytes";
+    case HL_UNIX_X_TIMEOUT:   return "unix-socket exchange: no answer within the timeout";
+    default:                  return "unix-socket exchange: failed";
     }
 }
 

@@ -22,7 +22,7 @@
  * path, so the capability layer is the boundary there.
  *
  * The entry rules, resolution and the on-disk check are shared with the
- * manifest's unix.sockets (shared/unix_path.h).
+ * manifest's net.unix_socket.paths (shared/unix_path.h).
  *
  * Base-resident (rides CAP_OBJS): the manifest's load check uses it, and the
  * HTTP feature archive's dial paths.
@@ -34,7 +34,7 @@
 
 #include <stddef.h>
 
-#include "hull/shared/unix_path.h"   /* the entry rules, shared with unix.sockets */
+#include "hull/shared/unix_path.h"   /* the entry rules, shared with net.unix_socket.paths */
 
 #define HL_HTTP_UNIX_PATH_MAX HL_UNIX_PATH_MAX
 #define HL_HTTP_UNIX_MAX      16

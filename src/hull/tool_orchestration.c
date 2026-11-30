@@ -102,16 +102,21 @@ static int l_tool_modules_resolve(lua_State *L)
     lua_getfield(L, 1, "exec");
     m.exec_declared = lua_istable(L, -1);
     lua_pop(L, 1);
-    /* hull/unix likewise needs unix.sockets: only how many are declared is
-     * copied (the resolver reads the count; the entries were checked by the
-     * extractor). */
-    lua_getfield(L, 1, "unix");
+    /* hull/net/unix-socket likewise needs net.unix_socket.paths (JS
+     * net.unixSocket.paths): only how many are declared is copied (the
+     * resolver reads the count; the entries were checked by the extractor). */
+    lua_getfield(L, 1, "net");
     if (lua_istable(L, -1)) {
-        lua_getfield(L, -1, "sockets");
+        lua_getfield(L, -1, "unix_socket");
+        if (!lua_istable(L, -1)) { lua_pop(L, 1); lua_getfield(L, -1, "unixSocket"); }
         if (lua_istable(L, -1)) {
-            lua_Unsigned n = lua_rawlen(L, -1);
-            m.unix_socket_count = n > HL_MANIFEST_MAX_UNIX_SOCKETS
-                                ? HL_MANIFEST_MAX_UNIX_SOCKETS : (int)n;
+            lua_getfield(L, -1, "paths");
+            if (lua_istable(L, -1)) {
+                lua_Unsigned n = lua_rawlen(L, -1);
+                m.unix_socket_path_count = n > HL_MANIFEST_MAX_UNIX_SOCKETS
+                                         ? HL_MANIFEST_MAX_UNIX_SOCKETS : (int)n;
+            }
+            lua_pop(L, 1);
         }
         lua_pop(L, 1);
     }
@@ -636,7 +641,7 @@ static int l_tool_modules_available(lua_State *L)
             { HL_MOD_CAP_IMAGE,       "image"       },
             { HL_MOD_CAP_NET,         "net"         },
             { HL_MOD_CAP_EXEC,        "exec"        },
-            { HL_MOD_CAP_UNIX,        "unix"        },
+            { HL_MOD_CAP_UNIX_SOCKET, "unix_socket" },
         };
         for (size_t k = 0; k < sizeof map / sizeof map[0]; k++) {
             if (need & map[k].bit) {

@@ -771,12 +771,12 @@ $(BUILDDIR)/test_hex: $(TESTDIR)/hull/test_hex.c $(HEX_OBJ) | $(BUILDDIR)
 $(BUILDDIR)/test_http_unix: $(TESTDIR)/hull/test_http_unix.c $(HTTP_UNIX_OBJ) $(UNIX_PATH_OBJ) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(HTTP_UNIX_OBJ) $(UNIX_PATH_OBJ) $(LDFLAGS)
 
-# hull/unix (cap/unix_sock.h): the shared entry rules with their wildcard, the
+# hull/net/unix-socket (cap/unix_sock.h): the shared entry rules with their wildcard, the
 # declared set, and one exchange over the poll backend against an AF_UNIX
 # server thread.
-$(BUILDDIR)/test_unix_sock: $(TESTDIR)/hull/test_unix_sock.c $(BUILDDIR)/cap_unix_sock.o $(UNIX_PATH_OBJ) $(ASYNC_BACKEND_OBJS) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) $(KEEL_LIB) | $(BUILDDIR)
+$(BUILDDIR)/test_unix_sock: $(TESTDIR)/hull/test_unix_sock.c $(BUILDDIR)/cap_unix_sock.o $(UNIX_PATH_OBJ) $(HOST_TH_OBJ) $(ASYNC_BACKEND_OBJS) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) $(KEEL_LIB) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(BUILDDIR)/cap_unix_sock.o \
-		$(UNIX_PATH_OBJ) $(ASYNC_BACKEND_OBJS) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) \
+		$(UNIX_PATH_OBJ) $(HOST_TH_OBJ) $(ASYNC_BACKEND_OBJS) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) \
 		$(LOG_LOCK_OBJ) $(KEEL_LIB) -lm -lpthread $(LDFLAGS)
 
 $(BUILDDIR)/test_base64: $(TESTDIR)/hull/test_base64.c $(BASE64_OBJ) | $(BUILDDIR)
@@ -1363,7 +1363,7 @@ fuzz-exec-frames: fuzz/fuzz_exec_frames
 fuzz/fuzz_host_match: fuzz/fuzz_host_match.c $(SRCDIR)/hull/utils/host_match.c
 	$(CC) $(FUZZ_CFLAGS) -o $@ $^
 
-# unix.sockets (hull/unix): the entry rules and the wildcard matcher that
+# net.unix_socket.paths (hull/net/unix-socket): the entry rules and the wildcard matcher that
 # decides which manifest entry admits the socket an app names.
 fuzz/fuzz_unix_match: fuzz/fuzz_unix_match.c $(SRCDIR)/hull/shared/unix_path.c
 	$(CC) $(FUZZ_CFLAGS) -o $@ $^
@@ -1700,7 +1700,7 @@ e2e-host-port: $(BUILDDIR)/hull
 e2e-http-unix: $(BUILDDIR)/hull
 	sh tests/e2e_http_unix.sh
 
-# hull/unix: one exchange over a declared Unix-domain socket (wildcard,
+# hull/net/unix-socket: one exchange over a declared Unix-domain socket (wildcard,
 # @state/, app-relative), the denied / too_large / timeout / connect_failed
 # outcomes and the load-time refusals. Both runtimes, sandboxed.
 .PHONY: e2e-unix-exchange

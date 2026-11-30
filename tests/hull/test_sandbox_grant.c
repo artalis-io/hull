@@ -684,7 +684,7 @@ static int run_unix_child(const char *profile, const char **params,
     return WEXITSTATUS(st);
 }
 
-/* hull/unix: Seatbelt lets the process reach exactly the declared sockets -
+/* hull/net/unix-socket: Seatbelt lets the process reach exactly the declared sockets -
  * a plain entry by literal, a wildcard one by a regex in which "*" is one
  * component not starting with '.' - and no other. */
 UTEST(sandbox_unix_sockets, seatbelt_grants_exactly_the_declared)
@@ -734,7 +734,7 @@ UTEST(sandbox_unix_sockets, seatbelt_grants_exactly_the_declared)
 }
 #endif
 
-/* hull/unix: a wildcard unix.sockets entry reaches Seatbelt as an anchored
+/* hull/net/unix-socket: a wildcard net.unix_socket.paths entry reaches Seatbelt as an anchored
  * regex, every metacharacter escaped, each "*" component one component that
  * does not start with '.'; a plain entry is granted by literal. */
 UTEST(sandbox_unix_sockets, wildcard_regex)

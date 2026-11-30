@@ -21,7 +21,7 @@
 #include "hull/cap/exec.h"
 #include "hull/shared/fs_util.h"  /* hl_dsn_file_path */         /* a command's manifest.fs (rootless) */
 #include "hull/shared/host.h"   /* hl_host_path_too_broad */
-#include "hull/shared/unix_path.h"  /* unix.sockets: wildcard entries */
+#include "hull/shared/unix_path.h"  /* net.unix_socket.paths: wildcard entries */
 #include "hull/limits/gpu.h"     /* HL_GPU_MAX_DEVICES */
 #include "log.h"
 #ifdef HL_ENABLE_DB
@@ -847,7 +847,7 @@ static int seatbelt_build_profile(const HlSandboxPolicy *policy,
             SBPL_FMT("(allow network-outbound (remote unix-socket "
                      "(path-literal (param \"%s\"))))\n", ukey[k]);
         }
-        /* unix.sockets (hull/unix): a plain entry by literal, a wildcard one
+        /* net.unix_socket.paths (hull/net/unix-socket): a plain entry by literal, a wildcard one
          * as a regex in which "*" is one component that does not start
          * with '.' (as the capability layer's matcher reads it). */
         static const char *const lkey[] = {
@@ -857,7 +857,7 @@ static int seatbelt_build_profile(const HlSandboxPolicy *policy,
         };
         int ln = policy->local_socket_count;
         if (ln > (int)(sizeof lkey / sizeof lkey[0])) return -1;
-        if (ln > 0) SBPL_LIT("; unix.sockets\n");
+        if (ln > 0) SBPL_LIT("; net.unix_socket.paths\n");
         for (int k = 0; k < ln; k++) {
             const char *lp = policy->local_sockets ? policy->local_sockets[k] : NULL;
             if (!lp) return -1;

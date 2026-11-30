@@ -1,14 +1,14 @@
 /*
- * mod_unix.c - hull:unix module: one request / response exchange over a
- * Unix-domain socket the manifest's unix.sockets declares (cap/unix_sock.h)
+ * mod_unix_socket.c - hull:net:unix-socket module: one request / response exchange over a
+ * Unix-domain socket the manifest's net.unixSocket.paths declares (cap/unix_sock.h)
  *
- *   import { unix } from "hull:unix";
- *   const r = await unix.exchange("/run/hs-tp-watch/svc-a/whole.sock",
+ *   import { unixSocket } from "hull:net:unix-socket";
+ *   const r = await unixSocket.exchange("/run/hs-tp-watch/svc-a/whole.sock",
  *                                 { request: "", maxBytes: 65536, timeoutMs: 3000 });
  *   // r = { text, bytes }: the answer as UTF-8 text (invalid sequences as
  *   //     U+FFFD) and as an ArrayBuffer
  *
- * The twin of runtime/lua/mod_unix.c. Connects, writes `request` (a string,
+ * The twin of runtime/lua/mod_unix_socket.c. Connects, writes `request` (a string,
  * sent as UTF-8, or an ArrayBuffer / typed array; after a non-empty one the
  * write side is shut so the peer reads EOF), reads until the peer closes,
  * closes. A failed exchange rejects with an Error whose `code` is
@@ -21,7 +21,7 @@
  */
 
 #include "mod_buffer.h"
-#include "mod_unix.h"
+#include "mod_unix_socket.h"
 #include "internal.h"   /* hl_js_export_frozen, hl_js_async_gate, hl_js_op_suspend */
 #include "refusal.h"
 #include "hull/cap/unix_sock.h"
@@ -95,7 +95,7 @@ static int opt_int(JSContext *ctx, JSValueConst opts, const char *key,
     if (!JS_IsNumber(v) || JS_ToFloat64(ctx, &d, v) != 0 || d != (double)(int64_t)d ||
         d < 1 || d > (double)max) {
         JS_FreeValue(ctx, v);
-        JS_ThrowRangeError(ctx, "unix.exchange: %s must be an integer between 1 "
+        JS_ThrowRangeError(ctx, "unixSocket.exchange: %s must be an integer between 1 "
                            "and %u", key, (unsigned)max);
         return -1;
     }
@@ -113,7 +113,7 @@ static int read_opts(JSContext *ctx, JSValueConst opts, uint8_t **req, size_t *r
     *req_len = 0;
     if (JS_IsUndefined(opts) || JS_IsNull(opts)) return 0;
     if (!JS_IsObject(opts) || JS_IsArray(ctx, opts) != 0 || JS_IsFunction(ctx, opts)) {
-        JS_ThrowTypeError(ctx, "unix.exchange: options must be an object "
+        JS_ThrowTypeError(ctx, "unixSocket.exchange: options must be an object "
                           "({ request, maxBytes, timeoutMs })");
         return -1;
     }
@@ -131,7 +131,7 @@ static int read_opts(JSContext *ctx, JSValueConst opts, uint8_t **req, size_t *r
     }
     JS_FreePropertyEnum(ctx, tab, np);
     if (bad) {
-        JS_ThrowTypeError(ctx, "unix.exchange: unknown option (request, maxBytes, "
+        JS_ThrowTypeError(ctx, "unixSocket.exchange: unknown option (request, maxBytes, "
                           "timeoutMs)");
         return -1;
     }
@@ -149,7 +149,7 @@ static int read_opts(JSContext *ctx, JSValueConst opts, uint8_t **req, size_t *r
         if (!str) { rc = -1; goto done; }
         if (sl > HL_UNIX_REQUEST_MAX) {
             JS_FreeCString(ctx, str);
-            JS_ThrowRangeError(ctx, "unix.exchange: request is longer than %u bytes",
+            JS_ThrowRangeError(ctx, "unixSocket.exchange: request is longer than %u bytes",
                                (unsigned)HL_UNIX_REQUEST_MAX);
             rc = -1;
             goto done;
@@ -161,13 +161,13 @@ static int read_opts(JSContext *ctx, JSValueConst opts, uint8_t **req, size_t *r
         size_t bl = 0;
         const uint8_t *p = hl_js_bytes_view(ctx, &bl, v);
         if (!p) {
-            JS_ThrowTypeError(ctx, "unix.exchange: request must be a string, an "
+            JS_ThrowTypeError(ctx, "unixSocket.exchange: request must be a string, an "
                               "ArrayBuffer or a typed array");
             rc = -1;
             goto done;
         }
         if (bl > HL_UNIX_REQUEST_MAX) {
-            JS_ThrowRangeError(ctx, "unix.exchange: request is longer than %u bytes",
+            JS_ThrowRangeError(ctx, "unixSocket.exchange: request is longer than %u bytes",
                                (unsigned)HL_UNIX_REQUEST_MAX);
             rc = -1;
             goto done;
@@ -180,14 +180,14 @@ done:
     return rc;
 }
 
-/* unix.exchange(path, opts?) -> Promise<{ text, bytes }> */
+/* unixSocket.exchange(path, opts?) -> Promise<{ text, bytes }> */
 static JSValue js_unix_exchange(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
     (void)this_val;
     HlJS *js = (HlJS *)JS_GetContextOpaque(ctx);
     if (argc < 1 || !JS_IsString(argv[0]))
-        return JS_ThrowTypeError(ctx, "unix.exchange(path, opts?): path must be a string");
+        return JS_ThrowTypeError(ctx, "unixSocket.exchange(path, opts?): path must be a string");
     uint8_t *req = NULL;
     size_t req_len = 0;
     uint32_t max_bytes = HL_UNIX_DEFAULT_MAX_BYTES;
@@ -202,7 +202,7 @@ static JSValue js_unix_exchange(JSContext *ctx, JSValueConst this_val,
     if (strlen(path) != path_len) {
         js_free(ctx, req);
         JS_FreeCString(ctx, path);
-        return throw_coded(ctx, HL_REFUSAL_DENIED, NULL, "unix.exchange: the path holds a NUL");
+        return throw_coded(ctx, HL_REFUSAL_DENIED, NULL, "unixSocket.exchange: the path holds a NUL");
     }
 
     JSValue ret = JS_EXCEPTION;
@@ -219,34 +219,34 @@ static JSValue js_unix_exchange(JSContext *ctx, JSValueConst this_val,
     if (i < 0 || !hl_unix_sock_path_ok(set, i, dial)) {
         char msg[HL_UNIX_PATH_MAX + 128];
         snprintf(msg, sizeof msg, i == -2
-                 ? "unix.exchange: '%s' resolves to a path longer than a socket path can be"
-                 : i < 0 ? "unix.exchange: '%s' is not declared in the manifest's unix.sockets"
-                         : "unix.exchange: '%s' runs through a symbolic link or is not a socket",
+                 ? "unixSocket.exchange: '%s' resolves to a path longer than a socket path can be"
+                 : i < 0 ? "unixSocket.exchange: '%s' is not declared in the manifest's net.unixSocket.paths"
+                         : "unixSocket.exchange: '%s' runs through a symbolic link or is not a socket",
                  path);
         throw_coded(ctx, HL_REFUSAL_DENIED, path, msg);
         goto out;
     }
     if (!js->base.async_ctx) {
-        JS_ThrowTypeError(ctx, "unix.exchange: no event loop");
+        JS_ThrowTypeError(ctx, "unixSocket.exchange: no event loop");
         goto out;
     }
     /* Admission: the in-flight cap, then the request copy and the answer's
      * buffer held on the VM's off-heap total under its heap limit. */
     if (js->base.unix_inflight >= HL_UNIX_MAX_INFLIGHT) {
         hl_js_refuse(ctx, HL_REFUSAL_BUSY,
-                     JS_ThrowRangeError(ctx, "unix.exchange: too many exchanges in "
+                     JS_ThrowRangeError(ctx, "unixSocket.exchange: too many exchanges in "
                                         "flight (at most %d per VM)", HL_UNIX_MAX_INFLIGHT));
         goto out;
     }
-    if (hl_js_async_gate(ctx, js, "unix.exchange") != 0) goto out;
+    if (hl_js_async_gate(ctx, js, "unixSocket.exchange") != 0) goto out;
 #ifdef HL_ENABLE_DB
-    if (hl_js_db_refuse_wait(ctx, "unix.exchange") != 0) goto out;
+    if (hl_js_db_refuse_wait(ctx, "unixSocket.exchange") != 0) goto out;
 #endif
     HlOffheapHold hold = {0};
     if (hl_offheap_take(&hold, &js->wasm_buf_bytes, js->max_heap_bytes,
                         req_len + max_bytes) != 0) {
         hl_js_refuse(ctx, HL_REFUSAL_BUSY,
-                     JS_ThrowRangeError(ctx, "unix.exchange: the exchange would take "
+                     JS_ThrowRangeError(ctx, "unixSocket.exchange: the exchange would take "
                                         "the VM's off-heap copies past its heap limit"));
         goto out;
     }
@@ -258,7 +258,7 @@ static JSValue js_unix_exchange(JSContext *ctx, JSValueConst this_val,
     actx = hl_async_ctx_create(js->server, js->base.net_ctx, js->base.alloc);
     if (!actx) {
         hl_offheap_drop(&hold);
-        JS_ThrowInternalError(ctx, "unix.exchange: out of memory");
+        JS_ThrowInternalError(ctx, "unixSocket.exchange: out of memory");
         goto out;
     }
     actx->hold = hold;                          /* given back when the ctx goes */
@@ -277,7 +277,7 @@ static JSValue js_unix_exchange(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, fns[1]);
         JS_FreeValue(ctx, promise);
         hl_async_ctx_free(actx);
-        JS_ThrowInternalError(ctx, "unix.exchange: out of memory");
+        JS_ThrowInternalError(ctx, "unixSocket.exchange: out of memory");
         goto out;
     }
     actx->cont = cont;
@@ -298,7 +298,7 @@ static JSValue js_unix_exchange(JSContext *ctx, JSValueConst this_val,
             actx->cont = NULL;
             hl_async_ctx_cancel(actx);     /* frees the exchange: the socket closes */
             JS_FreeValue(ctx, promise);
-            JS_ThrowInternalError(ctx, "unix.exchange: failed to suspend");
+            JS_ThrowInternalError(ctx, "unixSocket.exchange: failed to suspend");
             goto out;
         }
     } else {
@@ -315,20 +315,20 @@ out:
 
 static int js_unix_module_init(JSContext *ctx, JSModuleDef *m)
 {
-    if (hl_js_check_module_declared(ctx, "hull/unix", "hull:unix") != 0) return -1;
+    if (hl_js_check_module_declared(ctx, "hull/net/unix-socket", "hull:net:unix-socket") != 0) return -1;
     JSValue unix_obj = JS_NewObject(ctx);
     if (JS_IsException(unix_obj)) return -1;
     JS_SetPropertyStr(ctx, unix_obj, "exchange",
                       JS_NewCFunction(ctx, js_unix_exchange, "exchange", 2));
-    hl_js_export_frozen(ctx, m, "unix", unix_obj);
+    hl_js_export_frozen(ctx, m, "unixSocket", unix_obj);
     return 0;
 }
 
-int hl_js_init_unix_module(JSContext *ctx, HlJS *js)
+int hl_js_init_unix_socket_module(JSContext *ctx, HlJS *js)
 {
     (void)js;
-    JSModuleDef *m = JS_NewCModule(ctx, "hull:unix", js_unix_module_init);
+    JSModuleDef *m = JS_NewCModule(ctx, "hull:net:unix-socket", js_unix_module_init);
     if (!m) return -1;
-    JS_AddModuleExport(ctx, m, "unix");
+    JS_AddModuleExport(ctx, m, "unixSocket");
     return 0;
 }

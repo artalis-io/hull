@@ -10,7 +10,7 @@
 
 #include "mod_buffer.h"
 #include "mod_exec.h"
-#include "mod_unix.h"
+#include "mod_unix_socket.h"
 #include "internal.h"  /* hl_js_request_register, hl_js_sse_register_class */
 #include "hull/cap/gpu.h"  /* hl_gpu_backend_present */
 #include "hull/cap/tui.h"  /* hl_tui_feature_register_js (composed-feature seam) */
@@ -107,9 +107,9 @@ int hl_js_register_modules(HlJS *js)
     if (hl_js_init_exec_module(js->ctx, js) != 0)
         return -1;
 
-    /* Register hull:unix - one exchange over a declared Unix-domain socket,
-     * gated by the manifest's unix.sockets (cap/unix_sock.h) */
-    if (hl_js_init_unix_module(js->ctx, js) != 0)
+    /* Register hull:net:unix-socket - one exchange over a declared Unix-domain socket,
+     * gated by the manifest's net.unix_socket.paths (cap/unix_sock.h) */
+    if (hl_js_init_unix_socket_module(js->ctx, js) != 0)
         return -1;
 
     /* Register hull:tar module - pure format core; extract/pack use fs cap */

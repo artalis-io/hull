@@ -66,10 +66,10 @@
  * runs declared commands needs one, as hull/tui needs `tui = true`. A
  * manifest-side cap: never in the build-cap mask. */
 #define HL_MOD_CAP_EXEC        (1u << 11)
-/* The manifest's unix.sockets (cap/unix_sock.h): a module that dials declared
- * Unix-domain sockets needs at least one. A manifest-side cap, as EXEC is:
- * never in the build-cap mask. */
-#define HL_MOD_CAP_UNIX        (1u << 12)
+/* The manifest's net.unix_socket.paths (cap/unix_sock.h): a module that dials
+ * declared Unix-domain sockets needs at least one. A manifest-side cap, as
+ * EXEC is: never in the build-cap mask. */
+#define HL_MOD_CAP_UNIX_SOCKET (1u << 12)
 /* Back-compat: HL_MOD_CAP_HTTP means "any HTTP" (server OR client).
  * Existing module specs that haven't been classified yet still use
  * this; new specs should pick CLIENT or SERVER. */

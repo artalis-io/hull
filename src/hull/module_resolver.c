@@ -283,7 +283,7 @@ static const char *cap_label(uint32_t cap)
     case HL_MOD_CAP_NET:         return "the outbound socket layer "
                                         "(HL_ENABLE_HTTP_CLIENT, build-time)";
     case HL_MOD_CAP_EXEC:        return "an exec section in the manifest";
-    case HL_MOD_CAP_UNIX:        return "unix.sockets in the manifest";
+    case HL_MOD_CAP_UNIX_SOCKET: return "net.unix_socket.paths in the manifest";
     default:                     return "unknown";
     }
 }
@@ -577,15 +577,17 @@ int hl_module_resolver_resolve_caps(const HlManifest *manifest,
                  "declares the commands it may run", spec->name);
             return -1;
         }
-        /* The same for hull/unix: it dials only the sockets unix.sockets
-         * declares, so it needs at least one. */
-        if ((spec->required_caps & HL_MOD_CAP_UNIX) && manifest->unix_socket_count <= 0) {
+        /* The same for hull/net/unix-socket: it dials only the sockets
+         * net.unix_socket.paths declares, so it needs at least one. */
+        if ((spec->required_caps & HL_MOD_CAP_UNIX_SOCKET) &&
+            manifest->unix_socket_path_count <= 0) {
             if (m->optional) {
                 set_optional_absent_bit(out, idx);
                 goto next_module;
             }
-            ERR1("module '%s' requires unix.sockets in the manifest, listing the "
-                 "Unix-domain sockets it may dial", spec->name);
+            ERR1("module '%s' requires net.unix_socket.paths in the manifest "
+                 "(JS net.unixSocket.paths), listing the Unix-domain sockets it "
+                 "may dial", spec->name);
             return -1;
         }
 
@@ -656,10 +658,10 @@ int hl_module_resolver_resolve_caps(const HlManifest *manifest,
                          spec->name, dep_spec->name);
                     return -1;
                 }
-                if ((dep_spec->required_caps & HL_MOD_CAP_UNIX)
-                        && manifest->unix_socket_count <= 0) {
+                if ((dep_spec->required_caps & HL_MOD_CAP_UNIX_SOCKET)
+                        && manifest->unix_socket_path_count <= 0) {
                     ERR2("module '%s' transitively requires '%s', which "
-                         "needs unix.sockets in the manifest",
+                         "needs net.unix_socket.paths in the manifest",
                          spec->name, dep_spec->name);
                     return -1;
                 }

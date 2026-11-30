@@ -1,7 +1,7 @@
-// hull:unix - one request / response exchange over a Unix-domain socket the
-// manifest's `unix.sockets` declares (docs/app_api_reference.md, "Unix-domain
-// socket exchange").
-declare module "hull:unix" {
+// hull:net:unix-socket - one request / response exchange over a Unix-domain
+// socket the manifest's `net.unixSocket.paths` declares
+// (docs/app_api_reference.md, "Unix-domain socket exchange").
+declare module "hull:net:unix-socket" {
     /** What one exchange read: everything the peer wrote before it closed. */
     interface UnixExchangeResult {
         /** The answer as UTF-8 text (an invalid sequence reads as U+FFFD). */
@@ -28,9 +28,9 @@ declare module "hull:unix" {
     }
 
     /** Unix-domain socket exchanges. */
-    export const unix: {
+    export const unixSocket: {
         /**
-         * Connect to the socket at `path` - named in a `unix.sockets` entry's
+         * Connect to the socket at `path` - named in a `net.unixSocket.paths` entry's
          * own form, a `*` component filled in - write the request, read until
          * the peer closes, close.
          *

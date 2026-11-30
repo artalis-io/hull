@@ -1,6 +1,6 @@
 /*
- * fuzz_unix_match.c: libFuzzer harness for the unix.sockets entry rules and
- * wildcard matcher (shared/unix_path.h, hull/unix).
+ * fuzz_unix_match.c: libFuzzer harness for the net.unix_socket.paths entry rules and
+ * wildcard matcher (shared/unix_path.h, hull/net/unix-socket).
  *
  * The app names the socket it dials; hl_unix_pattern_match decides which
  * manifest entry admits it. Input is "pattern \0 path" (halves when there is

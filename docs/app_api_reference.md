@@ -18,6 +18,13 @@ that mutates a built-in prototype or reassigns a standard global* (e.g.
 `Array.prototype.flatMap = ...`, `globalThis.Promise = MyPromise`) now throws a
 `TypeError` at load - define such helpers as your own functions instead.
 
+**Module namespaces.** Most modules are top-level (`hull/db`, `hull/json`,
+`hull/http-client`); strictly-web ones live under `hull/web/*`. `hull/net/*`
+holds raw transport primitives (today `hull/net/unix-socket`: bytes over a
+declared Unix-domain socket). Protocol clients - `hull/http-client`,
+`hull/web/ws-client`, `hull/smtp`, `hull/ssh` - stay where they are, even when
+they open their own connections.
+
 ## Database connections (`hull/db`)
 
 Handles-only API: there is no top-level `db.*`; every query goes through a
@@ -2055,15 +2062,16 @@ Linux the `unix` promise allows `AF_UNIX`, and Landlock cannot restrict
 `connect(2)` by path, so there Hull's check is the boundary. A socket path is at
 most 103 bytes once resolved (macOS's limit).
 
-### Unix-domain socket exchange (`hull/unix`)
+### Unix-domain socket exchange (`hull/net/unix-socket`)
 
 Some local services answer over a plain Unix-domain socket, not HTTP: connect,
 read until the server closes, parse what it wrote (a health or status
-document). `unix.exchange(path, opts)` does exactly that one exchange and
-nothing longer-lived: connect, write an optional request, read until the peer
-closes, close. The sockets are declared under `unix.sockets` (the same entry
-forms as `http.unix_sockets`, at most 16), and declaring at least one is what
-admits the `hull/unix` module:
+document). `exchange(path, opts)` does exactly that one exchange and nothing
+longer-lived: connect, write an optional request, read until the peer closes,
+close. The sockets are declared under `net.unix_socket.paths` (JS
+`net.unixSocket.paths`; a JS manifest also takes `unix_socket`, never both),
+in the same entry forms as `http.unix_sockets`, at most 16. Declaring at least
+one is what admits the `hull/net/unix-socket` module:
 
 | Entry | The socket |
 |---|---|
@@ -2083,14 +2091,14 @@ must be a socket.
 
 ```lua
 app.manifest({
-    modules = { "hull/unix@1", "hull/json@1" },
-    unix = { sockets = { "/run/hs-tp-watch/*/whole.sock" } },
+    modules = { "hull/net/unix-socket@1", "hull/json@1" },
+    net = { unix_socket = { paths = { "/run/hs-tp-watch/*/whole.sock" } } },
 })
-local unix = require("hull.unix")
+local unix_socket = require("hull.net.unix-socket")
 local json = require("hull.json")
 
-local body, err, code = unix.exchange("/run/hs-tp-watch/" .. service .. "/whole.sock",
-                                      { timeout_ms = 3000, max_bytes = 65536 })
+local body, err, code = unix_socket.exchange("/run/hs-tp-watch/" .. service .. "/whole.sock",
+                                             { timeout_ms = 3000, max_bytes = 65536 })
 if not body then
     -- code: "connect_failed" | "timeout" | "too_large" | "io_error"
     return false, err
@@ -2099,14 +2107,14 @@ local state = json.decode(body)
 ```
 
 ```javascript
-import { unix } from "hull:unix";
+import { unixSocket } from "hull:net:unix-socket";
 app.manifest({
-    modules: ["hull/unix@1"],
-    unix: { sockets: ["/run/hs-tp-watch/*/whole.sock"] },
+    modules: ["hull/net/unix-socket@1"],
+    net: { unixSocket: { paths: ["/run/hs-tp-watch/*/whole.sock"] } },
 });
 try {
-    const r = await unix.exchange(`/run/hs-tp-watch/${service}/whole.sock`,
-                                  { timeoutMs: 3000, maxBytes: 65536 });
+    const r = await unixSocket.exchange(`/run/hs-tp-watch/${service}/whole.sock`,
+                                        { timeoutMs: 3000, maxBytes: 65536 });
     const state = JSON.parse(r.text);   // r.bytes is the same answer as an ArrayBuffer
 } catch (e) {
     // e.code: "connect_failed" | "timeout" | "too_large" | "io_error",
@@ -2133,12 +2141,20 @@ off-heap copies past its heap limit), `wait_refused` (a transaction is open,
 middleware, the app's top level). Each call is charged a floor before the dial
 and 1 unit per 8 bytes of request and answer.
 
-`unix.exchange` does not check the socket file's owner or mode; an app that
-must trust them checks them before the call. Kernel sandbox: on macOS Seatbelt allows `network-outbound` to
-exactly the declared sockets, a `*` entry as a regex that admits one component
-not starting with `.`; on Linux the `unix` promise allows `AF_UNIX` and
-Landlock cannot restrict `connect(2)` by path, so there Hull's check is the
-boundary. `hull inspect` lists the entries, marking an absolute one.
+`exchange` does not check the socket file's owner or mode; an app that must
+trust them checks them before the call. Kernel sandbox: on macOS Seatbelt
+allows `network-outbound` to exactly the declared sockets, a `*` entry as a
+regex that admits one component not starting with `.`; on Linux the `unix`
+promise allows `AF_UNIX` and Landlock cannot restrict `connect(2)` by path, so
+there Hull's check is the boundary. `hull inspect` lists the entries, marking
+an absolute one.
+
+**Windows.** Not supported: on a Cosmopolitan build running on Windows, an app
+that declares `net.unix_socket.paths` refuses to start, with "hull/net/unix-socket
+is not supported on Windows". Windows 10 1803+ has `AF_UNIX`, but Hull has not
+verified Cosmopolitan's socket and connect over it, the entry rules are POSIX
+paths, and no kernel sandbox applies there; a clear refusal at load is better
+than calls that fail at run time.
 
 ### Outbound HTTP timeout (`hull/http-client`)
 

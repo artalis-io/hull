@@ -257,8 +257,8 @@ struct HlRuntime {
              * or the app context's (app_context.c). NULL = no commands. */
             const uint8_t *exec_policy;
             size_t         exec_policy_len;
-            /* The manifest's unix.sockets, resolved (cap/unix_sock.h): the
-             * sockets unix.exchange may dial. NULL = none. Sealed with the
+            /* The manifest's net.unix_socket.paths, resolved (cap/unix_sock.h): the
+             * sockets unixSocket.exchange may dial. NULL = none. Sealed with the
              * cap configs (hl_policy_seal_cap_configs). */
             const struct HlUnixSockSet *unix_sockets;
             HlGpuCtx *gpu_ctx;                /* GPU compute context; NULL when no backend
@@ -372,7 +372,7 @@ struct HlRuntime {
      * HL_HTTP_MAX_INFLIGHT; each op's ctx decrements it when it goes
      * (HlAsyncCtx.inflight, audit 31). */
     int http_inflight;
-    /* unix.exchange ops in flight on this VM, at most HL_UNIX_MAX_INFLIGHT;
+    /* unixSocket.exchange ops in flight on this VM, at most HL_UNIX_MAX_INFLIGHT;
      * each op's ctx decrements it when it goes (HlAsyncCtx.inflight). */
     int unix_inflight;
     /* ws.connect clients whose Keel connection still exists on this VM, at

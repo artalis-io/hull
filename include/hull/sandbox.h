@@ -79,7 +79,7 @@ typedef struct HlSandboxPolicy {
     const char *const *unix_sockets;
     int                unix_socket_count;
 
-    /* unix.sockets, resolved (hull/unix, cap/unix_sock.h): granted as the
+    /* net.unix_socket.paths, resolved (hull/net/unix-socket, cap/unix_sock.h): granted as the
      * http ones are - Seatbelt network-outbound to exactly these sockets (an
      * entry holding a "*" component as a regex in which it stands for one
      * component not starting with '.'), the Linux `unix` promise. Paths must
@@ -376,7 +376,7 @@ int hl_sandbox_tty_path_ok(const char *path);
 int hl_sandbox_own_ttys(char out[HL_SANDBOX_TTY_MAX][HL_SANDBOX_TTY_PATH_MAX]);
 
 /*
- * The Seatbelt regex for a resolved unix.sockets entry that holds a "*"
+ * The Seatbelt regex for a resolved net.unix_socket.paths entry that holds a "*"
  * component: anchored, every regex metacharacter escaped, each "*" component
  * as "[^/.][^/]*". 1 with the regex in @p out, 0 when @p path has no
  * wildcard (grant it by literal), -1 on overflow or a byte a validated entry

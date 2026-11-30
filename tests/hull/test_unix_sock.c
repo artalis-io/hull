@@ -1,5 +1,5 @@
 /*
- * test_unix_sock.c - hull/unix: the shared entry rules (shared/unix_path.h)
+ * test_unix_sock.c - hull/net/unix-socket: the shared entry rules (shared/unix_path.h)
  * with their wildcard, the declared set (resolve, find, the on-disk check)
  * and one exchange over the poll backend against an AF_UNIX server thread
  * (cap/unix_sock.h).
@@ -11,6 +11,7 @@
 #include "hull/cap/unix_sock.h"
 #include "hull/shared/unix_path.h"
 #include "hull/shared/async_backend.h"
+#include "hull/shared/host.h"   /* hl_host_test_force_windows */
 
 #include <errno.h>
 #include <limits.h>
@@ -173,6 +174,13 @@ UTEST(unix_sock, resolve_find_and_check)
     EXPECT_EQ(-1, hl_unix_sock_resolve(&set, bad, 1, d.app, NULL, err, sizeof err));
     EXPECT_EQ(-1, hl_unix_sock_resolve(&set, e + 2, 1, d.app, NULL, err, sizeof err));
     EXPECT_TRUE(strstr(err, "state directory") != NULL);
+
+    /* A Windows host (a cosmo APE) refuses any declared socket at load. */
+    hl_host_test_force_windows(1);
+    EXPECT_EQ(-1, hl_unix_sock_resolve(&set, e + 1, 1, d.app, d.state, err, sizeof err));
+    EXPECT_TRUE(strstr(err, "not supported on Windows") != NULL);
+    EXPECT_EQ(0, hl_unix_sock_resolve(&set, e, 0, d.app, d.state, err, sizeof err));
+    hl_host_test_force_windows(-1);
     rm_tree(d.root);
 }
 

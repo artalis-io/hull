@@ -1,6 +1,6 @@
 /*
  * unix_path.h - the path rules every manifest-declared AF_UNIX socket shares
- * (http.unix_sockets, shared/http_unix.h; unix.sockets, cap/unix_sock.h).
+ * (http.unix_sockets, shared/http_unix.h; net.unix_socket.paths, cap/unix_sock.h).
  *
  * An entry is one of:
  *   "/abs/path.sock"     an absolute path, used as given;

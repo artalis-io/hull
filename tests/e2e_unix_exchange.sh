@@ -1,6 +1,6 @@
 #!/bin/sh
-# e2e_unix_exchange.sh: hull/unix - one request / response exchange over a
-# Unix-domain socket the manifest's unix.sockets declares. An app.main app,
+# e2e_unix_exchange.sh: hull/net/unix-socket - one request / response exchange over a
+# Unix-domain socket the manifest's net.unix_socket.paths declares. An app.main app,
 # sandboxed, against a small python3 server:
 #   - a wildcard entry (".../w/*/whole.sock") answers JSON and closes: the
 #     bytes come back and parse;
@@ -14,7 +14,7 @@
 #   - a server that answers but never closes fails coded timeout;
 #   - a declared socket nothing listens on fails coded connect_failed;
 #   - an entry with a partial "*" refuses the app at load;
-#   - an app without unix.sockets cannot import hull/unix.
+#   - an app without net.unix_socket.paths cannot import hull/net/unix-socket.
 # Both runtimes.
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
@@ -114,11 +114,11 @@ ln -s a "$W/lnk"
 cat > "$T/lua/app.lua" <<EOF2
 local app = require("hull.app")
 app.manifest({
-    modules = { "hull/unix@1", "hull/json@1", "hull/log@1" },
+    modules = { "hull/net/unix-socket@1", "hull/json@1", "hull/log@1" },
     state = { name = "hux" },
-    unix = { sockets = { "$W/*/whole.sock", "run/echo.sock", "@state/st.sock" } },
+    net = { unix_socket = { paths = { "$W/*/whole.sock", "run/echo.sock", "@state/st.sock" } } },
 })
-local unix = require("hull.unix")
+local unix = require("hull.net.unix-socket")
 local json = require("hull.json")
 local log = require("hull.log")
 local function show(tag, ok, body, err, code)
@@ -154,12 +154,12 @@ EOF2
 
 cat > "$T/js/app.js" <<EOF2
 import { app } from "hull:app";
-import { unix } from "hull:unix";
+import { unixSocket as unix } from "hull:net:unix-socket";
 import { log } from "hull:log";
 app.manifest({
-    modules: ["hull/unix@1", "hull/log@1"],
+    modules: ["hull/net/unix-socket@1", "hull/log@1"],
     state: { name: "hux" },
-    unix: { sockets: ["$W/*/whole.sock", "run/echo.sock", "@state/st.sock"] },
+    net: { unixSocket: { paths: ["$W/*/whole.sock", "run/echo.sock", "@state/st.sock"] } },
 });
 const show = async (tag, path, opts) => {
     try {
@@ -234,42 +234,72 @@ echo "-- load-time refusals --"
 mkdir -p "$T/bad" "$T/nodecl"
 cat > "$T/bad/app.lua" <<'EOF2'
 local app = require("hull.app")
-app.manifest({ modules = { "hull/unix@1" },
-               unix = { sockets = { "/run/svc-*/whole.sock" } } })
+app.manifest({ modules = { "hull/net/unix-socket@1" },
+               net = { unix_socket = { paths = { "/run/svc-*/whole.sock" } } } })
 app.main(function() return 0 end)
 EOF2
 rc=0
 ( cd "$T/bad" && "$HULL" app.lua > "$T/bad.log" 2>&1 ) || rc=$?
-if [ "$rc" -ne 0 ] && grep -q 'in unix.sockets is not a socket path' "$T/bad.log"; then
+if [ "$rc" -ne 0 ] && grep -q 'in net.unix_socket.paths is not a socket path' "$T/bad.log"; then
     pass "a partial '*' refuses the app at load"
 else
     fail "a partial '*' refuses the app at load" "rc=$rc $(tail -2 "$T/bad.log" | tr '\n' ' ')"
 fi
 cat > "$T/nodecl/app.js" <<'EOF2'
 import { app } from "hull:app";
-import { unix } from "hull:unix";
-app.manifest({ modules: ["hull/unix@1"] });
+import { unixSocket } from "hull:net:unix-socket";
+app.manifest({ modules: ["hull/net/unix-socket@1"] });
 app.main(() => 0);
 EOF2
 rc=0
 ( cd "$T/nodecl" && "$HULL" app.js > "$T/nodecl.log" 2>&1 ) || rc=$?
-if [ "$rc" -ne 0 ] && grep -q 'requires unix.sockets' "$T/nodecl.log"; then
-    pass "hull/unix without unix.sockets refuses the app"
+if [ "$rc" -ne 0 ] && grep -q 'requires net.unix_socket.paths' "$T/nodecl.log"; then
+    pass "hull/net/unix-socket without net.unix_socket.paths refuses the app"
 else
-    fail "hull/unix without unix.sockets refuses the app" "rc=$rc $(tail -2 "$T/nodecl.log" | tr '\n' ' ')"
+    fail "hull/net/unix-socket without net.unix_socket.paths refuses the app" "rc=$rc $(tail -2 "$T/nodecl.log" | tr '\n' ' ')"
+fi
+
+echo "-- the JS manifest takes both spellings, never both at once --"
+mkdir -p "$T/jsnake" "$T/jboth"
+cat > "$T/jsnake/app.js" <<EOF2
+import { app } from "hull:app";
+import { unixSocket } from "hull:net:unix-socket";
+app.manifest({ modules: ["hull/net/unix-socket@1"],
+               net: { unix_socket: { paths: ["$W/*/whole.sock"] } } });
+app.main(async () => {
+    const r = await unixSocket.exchange("$W/a/whole.sock");
+    return JSON.parse(r.text).n === 42 ? 0 : 3;
+});
+EOF2
+rc=0
+( cd "$T/jsnake" && "$HULL" app.js > "$T/jsnake.log" 2>&1 ) || rc=$?
+[ "$rc" -eq 0 ] && pass "js: net.unix_socket (the Lua spelling) is taken" \
+    || fail "js: net.unix_socket (the Lua spelling) is taken" "rc=$rc $(tail -2 "$T/jsnake.log" | tr '\n' ' ')"
+cat > "$T/jboth/app.js" <<'EOF2'
+import { app } from "hull:app";
+app.manifest({ modules: ["hull/net/unix-socket@1"],
+               net: { unixSocket: { paths: ["a.sock"] }, unix_socket: { paths: ["a.sock"] } } });
+app.main(() => 0);
+EOF2
+rc=0
+( cd "$T/jboth" && "$HULL" app.js > "$T/jboth.log" 2>&1 ) || rc=$?
+if [ "$rc" -ne 0 ] && grep -q 'net.unix_socket.paths (JS net.unixSocket.paths) must be' "$T/jboth.log"; then
+    pass "js: both spellings refuse the app"
+else
+    fail "js: both spellings refuse the app" "rc=$rc $(tail -2 "$T/jboth.log" | tr '\n' ' ')"
 fi
 
 echo "-- hull inspect --"
 # Outbound authority: hull inspect lists the sockets, an absolute one marked.
 mkdir -p "$T/insp"
-printf '{"manifest":{"modules":["hull/unix@1"],"unix":{"sockets":["run/w.sock","/run/hs-tp-watch/*/whole.sock"]}}}\n' \
+printf '{"manifest":{"modules":["hull/net/unix-socket@1"],"net":{"unix_socket":{"paths":["run/w.sock","/run/hs-tp-watch/*/whole.sock"]}}}}\n' \
     > "$T/insp/package.sig"
 out=$("$HULL" inspect "$T/insp" 2>&1) || true
-if printf '%s\n' "$out" | grep -qF "unix.socket: run/w.sock" &&
-   printf '%s\n' "$out" | grep -qF "[!] unix.socket: /run/hs-tp-watch/*/whole.sock"; then
-    pass "hull inspect lists unix.sockets and marks an absolute socket"
+if printf '%s\n' "$out" | grep -qF "net.unix_socket: run/w.sock" &&
+   printf '%s\n' "$out" | grep -qF "[!] net.unix_socket: /run/hs-tp-watch/*/whole.sock"; then
+    pass "hull inspect lists net.unix_socket.paths and marks an absolute socket"
 else
-    fail "hull inspect lists unix.sockets and marks an absolute socket" "$out"
+    fail "hull inspect lists net.unix_socket.paths and marks an absolute socket" "$out"
 fi
 
 echo ""

@@ -1,6 +1,6 @@
 /*
- * unix_sock.h - hull/unix: one request / response exchange over a
- * Unix-domain socket the manifest declares (manifest unix.sockets).
+ * unix_sock.h - hull/net/unix-socket: one request / response exchange over a
+ * Unix-domain socket the manifest declares (manifest net.unix_socket.paths).
  *
  *   connect -> write the request (0 or more bytes; after a non-empty one the
  *   write side is shut, so the peer reads EOF) -> read until the peer closes
@@ -9,7 +9,7 @@
  * Never a long-lived stream: the whole exchange has one deadline, the answer
  * a size cap, and the socket is closed when the call ends, whichever way.
  *
- * Authority. unix.sockets lists the sockets (shared/unix_path.h for the
+ * Authority. net.unix_socket.paths lists the sockets (shared/unix_path.h for the
  * entry rules: absolute, "@state/<rel>", "<rel>", each optionally holding
  * "*" as a whole component). The app names a socket in an entry's own form
  * ("/run/x/svc-a/whole.sock" against "/run/x/(*)/whole.sock",
@@ -67,10 +67,16 @@ typedef struct HlUnixSockSet {
     unsigned char  wildcard[HL_UNIX_SOCK_MAX];
 } HlUnixSockSet;
 
-/* Resolve the manifest's unix.sockets @p entries into @p out (absolute as
+/* Resolve the manifest's net.unix_socket.paths @p entries into @p out (absolute as
  * given, "@state/" under realpath(@p state_dir), else under
  * realpath(@p app_dir)). -1 with a message in @p err on a malformed entry,
- * a missing root or a path too long; 0 otherwise. */
+ * a missing root or a path too long; 0 otherwise.
+ *
+ * Windows (a cosmo APE): -1 for any non-empty list, so an app that declares
+ * net.unix_socket.paths refuses to start there. Windows has AF_UNIX (10
+ * 1803+), but Hull has not tested Cosmopolitan's socket / connect over it,
+ * the entry rules are POSIX paths, and no kernel sandbox applies there:
+ * refusing at load is clear where a call failing at run time would not be. */
 int hl_unix_sock_resolve(HlUnixSockSet *out, const char *const *entries, int count,
                          const char *app_dir, const char *state_dir,
                          char *err, size_t err_size);

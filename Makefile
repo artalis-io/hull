@@ -1128,7 +1128,7 @@ HTTP_UNIX_OBJ := $(BUILDDIR)/http_unix.o
 CAP_OBJS += $(HTTP_UNIX_OBJ)
 # unix_path holds the entry rules, resolution and on-disk check every
 # manifest-declared AF_UNIX socket shares (shared/unix_path.h): http_unix and
-# the unix.sockets of cap/unix_sock.c. libc-only; rides CAP_OBJS like host.
+# the net.unix_socket.paths of cap/unix_sock.c. libc-only; rides CAP_OBJS like host.
 UNIX_PATH_OBJ := $(BUILDDIR)/unix_path.o
 CAP_OBJS += $(UNIX_PATH_OBJ)
 # child_channel is a helper process on one inherited socket: spawn with fd 3,

@@ -8,24 +8,28 @@ release-artifact layout).
 
 ## [Unreleased]
 
-- **`hull/unix`: one request / response exchange over a declared Unix-domain socket.** A
-  local service that answers over a plain (non-HTTP) socket can now be reached:
-  `unix.exchange(path, { request, max_bytes, timeout_ms })` (JS `maxBytes`, `timeoutMs`)
+- **`hull/net/unix-socket`: one request / response exchange over a declared Unix-domain
+  socket.** A local service that answers over a plain (non-HTTP) socket can now be reached:
+  `exchange(path, { request, max_bytes, timeout_ms })` (Lua `require("hull.net.unix-socket")`;
+  JS `import { unixSocket } from "hull:net:unix-socket"`, options `maxBytes`, `timeoutMs`)
   connects, writes an optional request (then shuts the write side), reads until the peer
   closes and returns the bytes (Lua a string, or `nil, message, code`; JS a promise of
   `{ text, bytes }`, rejecting with a coded Error). The manifest declares the sockets under
-  `unix = { sockets = { ... } }`, at most 16, in the `http.unix_sockets` forms (absolute,
-  `@state/`, app-relative) plus a whole `*` component standing for one path component
-  (`/run/hs-tp-watch/*/whole.sock`). Every call is matched component-wise and re-checked on
-  disk (no symbolic link below the root or the first `*`, the leaf a socket); a refused path
-  is coded `denied`, 16 exchanges in flight per VM `busy`. The answer is capped (64 KiB by
-  default, 1 MiB at most), the request at 64 KiB, and the whole exchange has one deadline
-  (5 s by default, 60 s at most, never past the run's). Seatbelt grants exactly the declared
-  sockets (a `*` entry as a regex); Linux adds the `unix` promise. The entry rules and the
-  on-disk check are now one shared module (`shared/unix_path.c`) used by `http.unix_sockets`
-  too. Both runtimes; `hull inspect` lists the sockets. Tests: `test_unix_sock`, the Seatbelt
-  regex and a kernel-level connect check in `test_sandbox_grant`, `fuzz_unix_match`, and
-  `tests/e2e_unix_exchange.sh` (`make e2e-unix-exchange`).
+  `net = { unix_socket = { paths = { ... } } }` (JS `net: { unixSocket: { paths } }`), at most
+  16, in the `http.unix_sockets` forms (absolute, `@state/`, app-relative) plus a whole `*`
+  component standing for one path component (`/run/hs-tp-watch/*/whole.sock`). Every call is
+  matched component-wise and re-checked on disk (no symbolic link below the root or the first
+  `*`, the leaf a socket); a refused path is coded `denied`, 16 exchanges in flight per VM
+  `busy`. The answer is capped (64 KiB by default, 1 MiB at most), the request at 64 KiB, and
+  the whole exchange has one deadline (5 s by default, 60 s at most, never past the run's).
+  Seatbelt grants exactly the declared sockets (a `*` entry as a regex); Linux adds the `unix`
+  promise. Not supported on Windows: an app that declares sockets refuses to start there.
+  `hull/net/*` is the namespace for raw transport primitives; protocol clients stay
+  top-level. The entry rules and the on-disk check are now one shared module
+  (`shared/unix_path.c`) used by `http.unix_sockets` too. Both runtimes; `hull inspect` lists
+  the sockets. Tests: `test_unix_sock`, the Seatbelt regex and a kernel-level connect check in
+  `test_sandbox_grant`, `fuzz_unix_match`, and `tests/e2e_unix_exchange.sh`
+  (`make e2e-unix-exchange`).
 
 ## [0.30.1] - 2026-11-29
 

@@ -21,7 +21,7 @@
 #include "log.h"
 
 #include "hull/cap/fs_resolve.h"   /* hl_fs_reserve_root_path (audit 42) */
-#include "hull/cap/unix_sock.h"     /* unix.sockets (hull/unix) */
+#include "hull/cap/unix_sock.h"     /* net.unix_socket (hull/net/unix-socket) */
 #include "hull/shared/state_dir.h"  /* the @state/ root (gap 3) */
 #include <errno.h>
 #include <sys/stat.h>
@@ -125,7 +125,7 @@ struct HlAppContext {
      * manifest before it is freed; rt->exec_policy borrows it. */
     uint8_t            *exec_policy;
     size_t              exec_policy_len;
-    /* The manifest's unix.sockets, resolved (cap/unix_sock.h);
+    /* The manifest's net.unix_socket.paths, resolved (cap/unix_sock.h);
      * rt->unix_sockets borrows it. */
     HlUnixSockSet       unix_sock_storage;
     size_t              exec_policy_cap;
@@ -887,12 +887,12 @@ int hl_app_context_init(HlAppContext **out, const HlAppContextOpts *opts)
                     if (ctx->state_dir[0])
                         (void)hl_fs_reserve_root_path(ctx->state_dir);
                 }
-                /* unix.sockets (hull/unix): resolved against the app and state
-                 * directories, as serve.c does for the server. */
-                if (m.unix_socket_count > 0) {
+                /* net.unix_socket.paths (hull/net/unix-socket): resolved against
+                 * the app and state directories, as serve.c does for the server. */
+                if (m.unix_socket_path_count > 0) {
                     char uerr[256];
-                    if (hl_unix_sock_resolve(&ctx->unix_sock_storage, m.unix_sockets,
-                                             m.unix_socket_count, ctx->app_dir_copy,
+                    if (hl_unix_sock_resolve(&ctx->unix_sock_storage, m.unix_socket_paths,
+                                             m.unix_socket_path_count, ctx->app_dir_copy,
                                              ctx->state_dir[0] ? ctx->state_dir : NULL,
                                              uerr, sizeof uerr) != 0) {
                         hl_eprintf_line("[app-context] %s", uerr);

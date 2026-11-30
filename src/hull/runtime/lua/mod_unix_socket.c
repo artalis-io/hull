@@ -1,8 +1,8 @@
-/* mod_unix.c - hull.unix module: one request / response exchange over a
- * Unix-domain socket the manifest's unix.sockets declares (cap/unix_sock.h)
+/* mod_unix_socket.c - hull.net.unix-socket module: one request / response exchange over a
+ * Unix-domain socket the manifest's net.unix_socket.paths declares (cap/unix_sock.h)
  *
- *   local unix = require("hull.unix")
- *   local body, err, code = unix.exchange("/run/hs-tp-watch/svc-a/whole.sock",
+ *   local unix_socket = require("hull.net.unix-socket")
+ *   local body, err, code = unix_socket.exchange("/run/hs-tp-watch/svc-a/whole.sock",
  *       { request = "", max_bytes = 65536, timeout_ms = 3000 })
  *
  * Connects, writes `request` (if any; the write side is then shut so the
@@ -18,7 +18,7 @@
  */
 
 #include "mod_buffer.h"   /* get_hl_lua */
-#include "mod_unix.h"
+#include "mod_unix_socket.h"
 #include "refusal.h"
 #include "hull/cap/unix_sock.h"
 #include "hull/cap/run_watchdog.h"    /* hl_run_deadline_clamp_ms */
@@ -41,10 +41,10 @@ static lua_Integer opt_int(lua_State *L, int opts, const char *key,
     lua_Integer v = dflt;
     if (!lua_isnil(L, -1)) {
         if (!lua_isinteger(L, -1))
-            luaL_error(L, "unix.exchange: %s must be an integer", key);
+            luaL_error(L, "unix_socket.exchange: %s must be an integer", key);
         v = lua_tointeger(L, -1);
         if (v < 1 || v > max)
-            luaL_error(L, "unix.exchange: %s must be between 1 and %d", key, (int)max);
+            luaL_error(L, "unix_socket.exchange: %s must be between 1 and %d", key, (int)max);
     }
     lua_pop(L, 1);
     return v;
@@ -66,7 +66,7 @@ static int lua_unix_k(lua_State *L, int status, lua_KContext kctx)
 {
     (void)status;
     if (!hl_lua_async_k_ok(L))   /* audit 33: kctx may be freed */
-        return luaL_error(L, "unix.exchange: this wait was abandoned");
+        return luaL_error(L, "unix_socket.exchange: this wait was abandoned");
     const HlUnixExchange *x = (const HlUnixExchange *)kctx;
     int st = hl_unix_exchange_status(x);
     if (st == HL_UNIX_X_OK && lua_type(L, -1) == LUA_TSTRING) {
@@ -82,14 +82,14 @@ static int lua_unix_k(lua_State *L, int status, lua_KContext kctx)
     return 3;
 }
 
-/* unix.exchange(path, opts?) -> bytes | nil, message, code
+/* unix_socket.exchange(path, opts?) -> bytes | nil, message, code
  * opts = { request = string, max_bytes = N, timeout_ms = N } */
 static int lua_unix_exchange(lua_State *L)
 {
     size_t path_len = 0;
     const char *path = luaL_checklstring(L, 1, &path_len);
     if (strlen(path) != path_len)
-        return hl_lua_refuse(L, HL_LUA_REFUSAL_DENIED "unix.exchange: the path holds a NUL");
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_DENIED "unix_socket.exchange: the path holds a NUL");
     if (!lua_isnoneornil(L, 2)) luaL_checktype(L, 2, LUA_TTABLE);
     lua_settop(L, 2);
 
@@ -105,7 +105,7 @@ static int lua_unix_exchange(lua_State *L)
             const char *k = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
             if (!k || (strcmp(k, "request") != 0 && strcmp(k, "max_bytes") != 0 &&
                        strcmp(k, "timeout_ms") != 0))
-                return luaL_error(L, "unix.exchange: unknown option (request, "
+                return luaL_error(L, "unix_socket.exchange: unknown option (request, "
                                   "max_bytes, timeout_ms)");
             lua_pop(L, 1);
         }
@@ -113,12 +113,12 @@ static int lua_unix_exchange(lua_State *L)
         lua_rawget(L, 2);
         if (!lua_isnil(L, -1)) {
             if (lua_type(L, -1) != LUA_TSTRING)
-                return luaL_error(L, "unix.exchange: request must be a string");
+                return luaL_error(L, "unix_socket.exchange: request must be a string");
             req = lua_tolstring(L, -1, &req_len);
         }
         lua_pop(L, 1);   /* still referenced by opts: the bytes stay valid */
         if (req_len > HL_UNIX_REQUEST_MAX)
-            return luaL_error(L, "unix.exchange: request is longer than %d bytes",
+            return luaL_error(L, "unix_socket.exchange: request is longer than %d bytes",
                               (int)HL_UNIX_REQUEST_MAX);
         max_bytes = opt_int(L, 2, "max_bytes", max_bytes, HL_UNIX_MAX_BYTES_CEIL);
         timeout_ms = opt_int(L, 2, "timeout_ms", timeout_ms, HL_UNIX_TIMEOUT_MAX_MS);
@@ -134,17 +134,17 @@ static int lua_unix_exchange(lua_State *L)
     char dial[HL_UNIX_PATH_MAX];
     int i = set ? hl_unix_sock_find(set, path, dial) : -1;
     if (i == -2)
-        return hl_lua_refuse(L, HL_LUA_REFUSAL_DENIED "unix.exchange: '%s' resolves "
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_DENIED "unix_socket.exchange: '%s' resolves "
                              "to a path longer than a socket path can be", path);
     if (i < 0)
-        return hl_lua_refuse(L, HL_LUA_REFUSAL_DENIED "unix.exchange: '%s' is not "
-                             "declared in the manifest's unix.sockets", path);
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_DENIED "unix_socket.exchange: '%s' is not "
+                             "declared in the manifest's net.unix_socket.paths", path);
     if (!hl_unix_sock_path_ok(set, i, dial))
-        return hl_lua_refuse(L, HL_LUA_REFUSAL_DENIED "unix.exchange: '%s' runs "
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_DENIED "unix_socket.exchange: '%s' runs "
                              "through a symbolic link or is not a socket", path);
 
     if (!lua->base.async_ctx)
-        return luaL_error(L, "unix.exchange: no event loop");
+        return luaL_error(L, "unix_socket.exchange: no event loop");
     /* The deadline, clamped to what is left of the run's. */
     uint64_t ms = hl_run_deadline_clamp_ms((uint64_t)timeout_ms);
     if (ms == 0) ms = 1;   /* nothing left: the exchange's own timer reports it */
@@ -152,27 +152,27 @@ static int lua_unix_exchange(lua_State *L)
     /* Admission: the in-flight cap, then the request copy and the answer's
      * buffer held on the VM's off-heap total under its heap limit. */
     if (lua->base.unix_inflight >= HL_UNIX_MAX_INFLIGHT)
-        return hl_lua_refuse(L, HL_LUA_REFUSAL_BUSY "unix.exchange: too many "
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_BUSY "unix_socket.exchange: too many "
                              "exchanges in flight (at most %d per VM)",
                              HL_UNIX_MAX_INFLIGHT);
     HlOffheapHold hold = {0};
     if (hl_offheap_take(&hold, &lua->wasm_buf_bytes, lua->mem_limit,
                         req_len + (size_t)max_bytes) != 0)
-        return hl_lua_refuse(L, HL_LUA_REFUSAL_BUSY "unix.exchange: the exchange "
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_BUSY "unix_socket.exchange: the exchange "
                              "would take the VM's off-heap copies past its heap limit");
 
     /* No app code from here to the park. */
     if (!hl_lua_can_wait(L)) {
         hl_offheap_drop(&hold);                 /* before the raise below */
-        hl_lua_check_can_wait(L, "unix.exchange");
-        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT "unix.exchange cannot wait here");
+        hl_lua_check_can_wait(L, "unix_socket.exchange");
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT "unix_socket.exchange cannot wait here");
     }
 
     HlAsyncCtx *ctx = hl_async_ctx_create(lua->server, lua->base.net_ctx,
                                           lua->base.alloc);
     if (!ctx) {
         hl_offheap_drop(&hold);
-        return luaL_error(L, "unix.exchange: out of memory");
+        return luaL_error(L, "unix_socket.exchange: out of memory");
     }
     ctx->detached = (lua->active_conn == NULL);
     ctx->hold = hold;                           /* given back when the ctx goes */
@@ -191,7 +191,7 @@ static int lua_unix_exchange(lua_State *L)
     HlAsyncCont *cont = hl_lua_async_cont_create(lua, lua->base.alloc, lua_unix_push);
     if (!cont) {
         hl_async_ctx_cancel(ctx);   /* frees the exchange: the socket closes */
-        return luaL_error(L, "unix.exchange: out of memory");
+        return luaL_error(L, "unix_socket.exchange: out of memory");
     }
     ctx->cont = cont;
     if (!ctx->detached) {
@@ -201,7 +201,7 @@ static int lua_unix_exchange(lua_State *L)
             ctx->cont->destroy(ctx->cont);
             ctx->cont = NULL;
             hl_async_ctx_cancel(ctx);
-            return luaL_error(L, "unix.exchange: failed to suspend connection");
+            return luaL_error(L, "unix_socket.exchange: failed to suspend connection");
         }
     } else {
         /* No request holds it: a teardown cancels it, and the exchange's
@@ -211,13 +211,13 @@ static int lua_unix_exchange(lua_State *L)
     return lua_yieldk(L, 0, (lua_KContext)x, lua_unix_k);
 }
 
-static const luaL_Reg unix_funcs[] = {
+static const luaL_Reg unix_socket_funcs[] = {
     {"exchange", lua_unix_exchange},
     {NULL, NULL}
 };
 
-int luaopen_hull_unix(lua_State *L)
+int luaopen_hull_net_unix_socket(lua_State *L)
 {
-    hl_lua_newlib(L, unix_funcs);
+    hl_lua_newlib(L, unix_socket_funcs);
     return 1;
 }

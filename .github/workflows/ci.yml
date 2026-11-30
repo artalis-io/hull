@@ -536,7 +536,7 @@ jobs:
       - name: http.fetch over a declared Unix socket (#1228) E2E tests
         timeout-minutes: 2
         run: make e2e-http-unix
-      - name: hull/unix exchange over a declared Unix socket E2E tests
+      - name: hull/net/unix-socket exchange over a declared Unix socket E2E tests
         timeout-minutes: 2
         run: make e2e-unix-exchange
       - name: Declared commands (hull/exec, stubs + matcher) E2E tests

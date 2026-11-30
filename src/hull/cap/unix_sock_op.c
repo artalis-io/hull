@@ -1,5 +1,5 @@
 /*
- * unix_sock_op.c - one unix.exchange as an async op (both runtimes): the
+ * unix_sock_op.c - one unixSocket.exchange as an async op (both runtimes): the
  * exchange is the HlAsyncCtx's driver. See hull/cap/unix_sock.h.
  *
  * Kept apart from unix_sock.c so the exchange's unit test links without the

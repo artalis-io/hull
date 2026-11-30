@@ -104,8 +104,8 @@ void hl_manifest_free(HlManifest *m)
         hl_manifest_str_free(a, &m->kv.dynamic.hosts[i]);
     for (int i = 0; i < m->http_unix_socket_count; i++)
         hl_manifest_str_free(a, &m->http_unix_sockets[i]);
-    for (int i = 0; i < m->unix_socket_count; i++)
-        hl_manifest_str_free(a, &m->unix_sockets[i]);
+    for (int i = 0; i < m->unix_socket_path_count; i++)
+        hl_manifest_str_free(a, &m->unix_socket_paths[i]);
     for (int i = 0; i < m->kv.dynamic.scheme_count; i++)
         hl_manifest_str_free(a, &m->kv.dynamic.schemes[i]);
     /* ssh = { connect = { hosts, users }, tunnel = { hosts } }. Missing here
@@ -234,9 +234,9 @@ static int manifest_seal_impl(HlManifest *dst, const HlManifest *src, SealCtx *a
     for (int i = 0; i < src->http_unix_socket_count; i++)
         if (seal_str(arena, &dst->http_unix_sockets[i], src->http_unix_sockets[i]) != 0)
             goto fail;
-    /* unix.sockets (hull/unix): read on every unix.exchange. */
-    for (int i = 0; i < src->unix_socket_count; i++)
-        if (seal_str(arena, &dst->unix_sockets[i], src->unix_sockets[i]) != 0)
+    /* net.unix_socket.paths (hull/net/unix-socket): read on every exchange. */
+    for (int i = 0; i < src->unix_socket_path_count; i++)
+        if (seal_str(arena, &dst->unix_socket_paths[i], src->unix_socket_paths[i]) != 0)
             goto fail;
     /* ssh.connect: the hosts an app may reach and the logins it may use.
      *
@@ -433,21 +433,23 @@ int hl_manifest_check_env_refs(const HlManifest *m, char *err, size_t err_size)
             return -1;
         }
     }
-    /* unix.sockets (hull/unix): the same shape, plus whole "*" components. */
-    if (m->unix_invalid) {
+    /* net.unix_socket.paths (hull/net/unix-socket): the same shape, plus
+     * whole "*" components. */
+    if (m->unix_socket_invalid) {
         if (err && err_size)
-            snprintf(err, err_size, "manifest: unix.sockets must be a list of at "
-                     "most %d strings", HL_MANIFEST_MAX_UNIX_SOCKETS);
+            snprintf(err, err_size, "manifest: net.unix_socket.paths (JS "
+                     "net.unixSocket.paths) must be a list of at most %d strings",
+                     HL_MANIFEST_MAX_UNIX_SOCKETS);
         return -1;
     }
-    for (int i = 0; i < m->unix_socket_count; i++) {
+    for (int i = 0; i < m->unix_socket_path_count; i++) {
         char why[64];
-        if (!hl_unix_entry_valid(m->unix_sockets[i], HL_UNIX_ENTRY_WILDCARD, why,
+        if (!hl_unix_entry_valid(m->unix_socket_paths[i], HL_UNIX_ENTRY_WILDCARD, why,
                                  sizeof why)) {
             if (err && err_size)
-                snprintf(err, err_size, "manifest: \"%s\" in unix.sockets is "
-                         "not a socket path (it holds %s)",
-                         m->unix_sockets[i] ? m->unix_sockets[i] : "", why);
+                snprintf(err, err_size, "manifest: \"%s\" in net.unix_socket.paths "
+                         "is not a socket path (it holds %s)",
+                         m->unix_socket_paths[i] ? m->unix_socket_paths[i] : "", why);
             return -1;
         }
     }

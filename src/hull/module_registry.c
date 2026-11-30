@@ -341,6 +341,19 @@ static const HlModuleSpec REGISTRY[] = {
         .required_caps = 0, .deps = {0},
     },
     {
+        /* One request / response exchange over a Unix-domain socket the
+         * manifest's net.unix_socket.paths declares (cap/unix_sock.h):
+         * connect, write a bounded request, read to EOF, close. hull/net/*
+         * holds raw transport primitives; protocol clients (http-client,
+         * ws-client, smtp, ssh) stay top-level. A base cap module behind a
+         * manifest gate, as hull/exec is: an app with no
+         * net.unix_socket.paths cannot import it. It needs no Keel: it runs on
+         * whichever async backend the binary has. */
+        .name = "hull/net/unix-socket",
+        .api_major = 1, .intrinsic = 0, .pure = 0,
+        .required_caps = HL_MOD_CAP_UNIX_SOCKET, .deps = {0},
+    },
+    {
         /* Pure LEXICAL path-name manipulation (normalize/join/dirname/
          * basename/extension/stem/is_absolute/relative/is_within). No
          * filesystem authority whatsoever - it manipulates NAMES, not
@@ -461,17 +474,6 @@ static const HlModuleSpec REGISTRY[] = {
         /* Terminal UI capability. Requires HL_ENABLE_TUI at build AND
          * tui = true in the manifest. */
         .required_caps = HL_MOD_CAP_TUI, .deps = {0},
-    },
-    {
-        /* One request / response exchange over a Unix-domain socket the
-         * manifest's unix.sockets declares (cap/unix_sock.h): connect, write a
-         * bounded request, read to EOF, close. A base cap module behind a
-         * manifest gate, as hull/exec is: an app with no unix.sockets cannot
-         * import it. Not HTTP, so not under hull/http-client, and it needs no
-         * Keel: it runs on whichever async backend the binary has. */
-        .name = "hull/unix",
-        .api_major = 1, .intrinsic = 0, .pure = 0,
-        .required_caps = HL_MOD_CAP_UNIX, .deps = {0},
     },
     {
         /* RFC 9562 UUID v4/v7. Pure composition over crypto.random + time;
