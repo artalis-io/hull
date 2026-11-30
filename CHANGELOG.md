@@ -10,8 +10,6 @@ release-artifact layout).
 
 ### Added
 
-<!-- anchor: fs-absolute -->
-
 - **Absolute, read-only `fs.read` grants.** An `fs.read` entry may now be an absolute path
   (`"/etc/myservice/infer/"`, `"/var/lib/myservice/credentials.json"`,
   `"/etc/myservice/policy/*.json"`), for configuration another program owns; the app reads it
@@ -21,8 +19,6 @@ release-artifact layout).
   (`too_broad`), anything overlapping the app or state directory (`overlaps_app_root`), a
   missing directory (`not_found`), Windows (`unsupported_on_host`). The kernel sandbox grants
   the real path read-only. `tests/e2e_fs_absolute.sh` (`make e2e-fs-absolute`).
-
-<!-- anchor: self-identity -->
 
 - **`fs.stat` reports `uid` / `gid`; `app.process()` and `app.binary()` report the process's
   own identity.** `fs.stat(path)` now returns the numeric owner and group (`st_uid` /
@@ -38,8 +34,6 @@ release-artifact layout).
   the Cosmopolitan libc reports. Not `package.sig`'s `binary_hash`, which is the build-time
   record (docs/app_api_reference.md).
 
-<!-- anchor: log-record -->
-
 - **`log.record(obj)`: one bare JSON object per line on stderr (`hull/log`, both runtimes).**
   For logs a program reads (`journalctl -u app -o cat | jq`): the object is written as one
   line with no time, level or `[app]` prefix. Hull encodes it in C without running app code
@@ -50,8 +44,6 @@ release-artifact layout).
   JSON cannot hold raises and writes nothing. Written under the log lock, charged like a log
   record, and filtered as an INFO record (`-l warn` hides it). See
   docs/app_api_reference.md "Structured log records".
-
-<!-- anchor: unix-socket -->
 
 - **`hull/net/unix-socket`: one request / response exchange over a declared Unix-domain
   socket.** A local service that answers over a plain (non-HTTP) socket can now be reached:
