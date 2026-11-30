@@ -23,6 +23,7 @@
 #include "utest.h"
 #include "hull/shared/cli_log.h"
 #include "hull/shared/term_escape.h"
+#include "hull/shared/log_record.h"
 #include "log.h"
 
 #include <stdio.h>
@@ -335,6 +336,31 @@ UTEST(cli_log, a_record_with_a_newline_is_one_line)
     remove(path);
 }
 
+/* log.record: the CLI policy prints a record bare - no "hull: info:" - and
+ * never during the build-time app evaluation, --verbose included (a bare
+ * line cannot carry the [build-eval] marker). */
+UTEST(cli_log, record_is_one_bare_line)
+{
+    FILE *saved = NULL;
+    char path[512];
+    capture_path(path, sizeof(path), "record");
+    hl_cli_log_init(0);
+    capture_begin(&saved, path);
+    ASSERT_EQ(0, hl_log_record_emit("{\"a\":1}", 7));
+    hl_cli_log_set_app_phase(1);
+    ASSERT_EQ(0, hl_log_record_emit("{\"phase\":1}", 11));
+    hl_cli_log_init(1);
+    ASSERT_EQ(0, hl_log_record_emit("{\"phase\":2}", 11));
+    hl_cli_log_set_app_phase(0);
+    hl_cli_log_init(0);
+    capture_end(path);
+    (void)saved;
+    ASSERT_STREQ("{\"a\":1}\n", captured);
+    /* Over the cap is refused, nothing written. */
+    ASSERT_EQ(-1, hl_log_record_emit("{}", HL_LOG_RECORD_MAX_BYTES + 1));
+    remove(path);
+}
+
 /* Audit 28: the app.main runner (serve_cli.c) left log.c's default callback,
  * which prints the message raw. It now installs the same escaped line as
  * serve.c. Last in the file: log.c cannot unregister a callback. */
@@ -387,5 +413,31 @@ UTEST(cli_log_audit44, verbose_file_field_escaped)
     ASSERT_TRUE(strstr(captured, "2J\n.lua") == NULL);   /* no raw newline */
 
     hl_cli_log_init(0);
+    remove(path);
+}
+
+/* log.record under the server / app.main runner's line callback: bare (no
+ * time, no level), one line, through the terminal-safe JSON pass (a raw
+ * control byte handed to the writer comes out as its \u escape). Runs after
+ * line_callback_escapes_and_omits_file_line installed the line callback; the
+ * CLI callback is suspended so the record is printed once. */
+UTEST(cli_log, record_under_the_line_callback_is_bare)
+{
+    FILE *saved = NULL;
+    char path[512];
+    capture_path(path, sizeof(path), "record-line");
+    hl_log_install_line_callback(LOG_TRACE);   /* idempotent enough: TRACE */
+    hl_cli_log_suspend();
+    capture_begin(&saved, path);
+    const char json[] = "{\"a\":\"\x1b\x7f\xc2\x9b\"}";
+    ASSERT_EQ(0, hl_log_record_emit(json, sizeof json - 1));
+    capture_end(path);
+    (void)saved;
+    hl_cli_log_reset_for_test();
+    /* Two line callbacks are installed by now (log.c cannot remove one):
+     * each prints the same bare line. */
+    const char *want = "{\"a\":\"\\u001b\\u007f\\u009b\"}\n";
+    ASSERT_TRUE(strncmp(captured, want, strlen(want)) == 0);
+    ASSERT_TRUE(strstr(captured, "INFO") == NULL);
     remove(path);
 }

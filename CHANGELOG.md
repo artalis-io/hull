@@ -8,6 +8,19 @@ release-artifact layout).
 
 ## [Unreleased]
 
+### Added
+
+- **`log.record(obj)`: one bare JSON object per line on stderr (`hull/log`, both runtimes).**
+  For logs a program reads (`journalctl -u app -o cat | jq`): the object is written as one
+  line with no time, level or `[app]` prefix. Hull encodes it in C without running app code
+  (Lua raw accessors, keys sorted; JS own data properties of plain objects and arrays, no
+  getter / `toJSON` / Proxy trap), escapes every C0 / DEL / C1 control and writes bytes that
+  are not UTF-8 as `�`, so the line is always valid JSON and terminal-safe. At most
+  65536 bytes of JSON, 65536 values and 32 levels; a cycle, a non-object record or a value
+  JSON cannot hold raises and writes nothing. Written under the log lock, charged like a log
+  record, and filtered as an INFO record (`-l warn` hides it). See
+  docs/app_api_reference.md "Structured log records".
+
 ## [0.30.1] - 2026-11-29
 
 A fix release for v0.30.0's command-broker frame queue, found by an independent audit: a stream

@@ -1675,6 +1675,13 @@ e2e-refusal-codes: $(BUILDDIR)/hull
 e2e-host-denied: $(BUILDDIR)/hull
 	sh tests/e2e_host_denied.sh
 
+# log.record writes one bare JSON object per line on stderr, parseable by
+# python3 json whatever control bytes or invalid UTF-8 the values hold;
+# -l warn hides it as it hides log.info. Both runtimes, app.main + a handler.
+.PHONY: e2e-log-record
+e2e-log-record: $(BUILDDIR)/hull
+	sh tests/e2e_log_record.sh
+
 # A "host:port" manifest.hosts entry admits that port only (#1227): the
 # app reaches its own server through it, and the same host on another port
 # is refused coded denied (http.fetch, sync http.get, ws.connect); a
