@@ -10,6 +10,12 @@ release-artifact layout).
 
 ### Added
 
+<!-- anchor: fs-absolute -->
+
+<!-- anchor: self-identity -->
+
+<!-- anchor: log-record -->
+
 - **`log.record(obj)`: one bare JSON object per line on stderr (`hull/log`, both runtimes).**
   For logs a program reads (`journalctl -u app -o cat | jq`): the object is written as one
   line with no time, level or `[app]` prefix. Hull encodes it in C without running app code
@@ -20,6 +26,22 @@ release-artifact layout).
   JSON cannot hold raises and writes nothing. Written under the log lock, charged like a log
   record, and filtered as an INFO record (`-l warn` hides it). See
   docs/app_api_reference.md "Structured log records".
+
+<!-- anchor: unix-socket -->
+
+### Fixed
+
+- **No migration notes about a database that is thrown away.** With no `-d`, Hull opens and
+  migrates an implicit default (`<app_dir>/data.db`, or in memory from `/` or the home) before
+  it can read the manifest; when the manifest's `databases.named.default` replaces it, that
+  database is removed. Its `[hull:migrate] applied: ...` lines were still logged, so a built
+  `app.main` tool keeping its database under `@state/` printed one per migration on every run,
+  `--version` included (a CLI's log is quieted to warnings only after the app loads, and the
+  implicit default is migrated before). Those notes are now held until the manifest has been
+  read: dropped when the implicit default is replaced, logged as before when it is kept (a web
+  app, or a tool with no manifest default). The persistent database was never migrated twice;
+  only the notes were misleading. New `hl_migrate_run_ex` / `hl_migrate_log_flush` /
+  `hl_migrate_log_drop`.
 
 ## [0.30.1] - 2026-11-29
 

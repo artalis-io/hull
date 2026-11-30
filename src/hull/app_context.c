@@ -99,6 +99,13 @@ struct HlAppContext {
      * it made can be removed once the manifest named another. */
     char           default_db_dsn[HL_HOST_PATH_MAX + 16];
     int            implicit_db_absent;
+#ifdef HL_ENABLE_DB
+    /* The implicit default's "applied" notes, held while the manifest may
+     * still replace it (implicit_mig_held): logged once it is kept,
+     * dropped once it is replaced (app_context_settle_mig_log). */
+    HlMigrateLog   implicit_mig_log;
+    int            implicit_mig_held;
+#endif
     /* The default internal database worked out from the implicit default,
      * and whether its file was absent before the app's top level ran: a
      * top-level stdlib init() makes it, and the re-point carries its tables
@@ -507,8 +514,37 @@ static int app_context_repoint_default(HlAppContext *ctx, const char *dsn)
 }
 #endif
 
+#ifdef HL_ENABLE_DB
+/* The implicit default's held migration notes, once it is known whether the
+ * manifest's default replaced it: forgotten then (that database is gone),
+ * else logged at INFO. A built app.main tool printed them on every run, as
+ * its quieter log level is set only after the app has loaded. */
+static void app_context_settle_mig_log(HlAppContext *ctx)
+{
+    if (!ctx->implicit_mig_held) return;
+    ctx->implicit_mig_held = 0;
+    if (!ctx->opt_peek && ctx->default_db_dsn[0])
+        hl_migrate_log_drop(&ctx->implicit_mig_log);
+    else
+        hl_migrate_log_flush(&ctx->implicit_mig_log);
+}
+#endif
+
+static int app_context_manifest_db_step(HlAppContext *ctx, const HlManifest *m,
+                                        const char *state_dir);
+
 int hl_app_context_manifest_db(HlAppContext *ctx, const HlManifest *m,
                                const char *state_dir)
+{
+    int rc = app_context_manifest_db_step(ctx, m, state_dir);
+#ifdef HL_ENABLE_DB
+    app_context_settle_mig_log(ctx);
+#endif
+    return rc;
+}
+
+static int app_context_manifest_db_step(HlAppContext *ctx, const HlManifest *m,
+                                        const char *state_dir)
 {
 #ifdef HL_ENABLE_DB
     if (!ctx || !m || !ctx->db_registry) return 0;
@@ -728,8 +764,13 @@ int hl_app_context_init(HlAppContext **out, const HlAppContextOpts *opts)
 #ifdef HL_ENABLE_DB
     /* Run migrations (fail on error to prevent starting with broken schema) */
     if (!opts->no_migrate && ctx->db_open) {
-        int migrated = hl_migrate_run(hl_db_registry_default(ctx->db_registry),
-                                      &ctx->app_vfs);
+        /* The implicit default may be replaced once the manifest is read
+         * (manifest_default_db): its "applied" notes wait until then. */
+        ctx->implicit_mig_held = opts->manifest_default_db && !opts->db_path_explicit &&
+                                 !opts->no_db;
+        int migrated = hl_migrate_run_ex(hl_db_registry_default(ctx->db_registry),
+                                         &ctx->app_vfs,
+                                         ctx->implicit_mig_held ? &ctx->implicit_mig_log : NULL);
         if (migrated == HL_MIGRATE_ERR) {
             hl_app_context_free(ctx);
             return -1;
@@ -1029,6 +1070,10 @@ int hl_app_context_load(HlAppContext *ctx, const char *entry_point)
 void hl_app_context_free(HlAppContext *ctx)
 {
     if (!ctx) return;
+#ifdef HL_ENABLE_DB
+    /* Never settled (the manifest step did not run): the notes are true. */
+    app_context_settle_mig_log(ctx);
+#endif
 
 #ifdef HL_ENABLE_DB
     /* Close the DB BEFORE destroying the runtime. The registry owns every
