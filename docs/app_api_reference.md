@@ -3057,6 +3057,51 @@ written and flushed, right before the rename - the bytes are never readable by
 anyone but the owner while a write is in progress. The write's cost to the
 instruction budget is unchanged.
 
+### Reading outside the app directory (absolute `fs.read` grants)
+
+An `fs.read` grant may be an **absolute** path, for configuration another
+program owns (`/etc/myservice/`, a credential file under `/var/lib/...`). Such
+a grant is **read only**: `fs.read`, `fs.stat`, `fs.list` and `fs.mmap` reach
+it, and the same path in `fs.write` fails the manifest (`absolute_write`). The
+app names the file by the same absolute path:
+
+```lua
+app.manifest({
+    modules = { "hull/fs@1" },
+    fs = { read = { "/etc/myservice/infer/", "/var/lib/myservice/credentials.json",
+                    "/etc/myservice/policy/*.json" } },
+})
+local raw = fs.read("/etc/myservice/infer/qwen.json")
+```
+
+```javascript
+app.manifest({
+    modules: ["hull/fs@1"],
+    fs: { read: ["/etc/myservice/infer/", "/var/lib/myservice/credentials.json",
+                 "/etc/myservice/policy/*.json"] },
+});
+const raw = fs.read("/etc/myservice/infer/qwen.json");
+```
+
+| Grant | Reaches |
+|-------|---------|
+| `"/etc/x/dir/"` | the directory and everything under it; a symbolic link inside it cannot lead out of it |
+| `"/etc/x/file.json"` | that one file (a symbolic link there is refused); it may not exist yet, but its directory must |
+| `"/etc/x/*.json"` | the matching names in that directory; a pattern only in the last component |
+
+The grant's directory is resolved when the app starts (a link in the prefix,
+such as macOS's `/etc -> /private/etc`, is followed once, there) and must
+exist (`not_found` otherwise). Refused at start: `"/"` and any grant reaching
+the home directory or above or anything in `~/.hull` (`too_broad`), and one
+that overlaps the app directory or the state directory in either direction
+(`overlaps_app_root`: their `.hull` would be reachable - read app files by
+their relative names). The kernel sandbox grants read access to the real
+path (Seatbelt, unveil / Landlock); below it the capability layer is the
+boundary. A caller path that starts with `/` selects among absolute grants
+only, matched against the grant as written, not its real path. Not on
+Windows (`unsupported_on_host`). A DuckDB connection gets no access through
+an absolute grant.
+
 ### Unified Buffer Protocol
 
 All compute and GPU functions accept any buffer type as input via the unified buffer protocol (`HlBufferView` in `include/hull/buffer.h`):

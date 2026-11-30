@@ -106,10 +106,17 @@ int hl_exec_child_grant_check(const char *raw, size_t n, char *why, size_t why_s
         return -1;
     }
     int rc = 0;
-    if (g.n == 0) {
+    if (g.state == HL_FS_ROOT_ABSOLUTE) {
+        /* An absolute path is the app's own read grant (fs_policy.h), never a
+         * command's: a command reaches a host path through `host`. */
+        snprintf(why, why_size, "is not an fs grant: a path under the app "
+                 "directory or \"@state/\", with no '..' (an absolute path goes "
+                 "in the command's `host`)");
+        rc = -1;
+    } else if (g.n == 0) {
         snprintf(why, why_size, "grants the whole %s directory, which a command "
                  "cannot be given: its .hull would be included (name a "
-                 "subdirectory)", g.state ? "state" : "app");
+                 "subdirectory)", g.state == HL_FS_ROOT_STATE ? "state" : "app");
         rc = -1;
     } else if (g.first_pattern < g.n) {
         snprintf(why, why_size, "is a pattern, which a command cannot be given "
@@ -302,11 +309,11 @@ int hl_exec_child_grant_open(const HlExecChildRoots *r, const char *raw, int wri
         return -1;
     }
     int rc = -1, fd = -1;
-    const char *root = g.state ? r->state_dir : r->app_dir;
+    const char *root = g.state == HL_FS_ROOT_STATE ? r->state_dir : r->app_dir;
     char rroot[PATH_MAX], path[PATH_MAX];
     struct stat st;
     if (!root || !root[0]) {
-        snprintf(why, why_size, g.state ? "names @state/, but the app declares no "
+        snprintf(why, why_size, g.state == HL_FS_ROOT_STATE ? "names @state/, but the app declares no "
                  "state directory" : "has no app directory to resolve against");
         goto done;
     }

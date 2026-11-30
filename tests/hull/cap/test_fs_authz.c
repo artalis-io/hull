@@ -226,9 +226,10 @@ UTEST(fs_authz, manifest_rejects_bad_grants)
     HlAllocator a; hl_alloc_init(&a, 0);
     HlFsPolicy p = HL_FS_POLICY_INIT; const char *err = NULL;
 
-    const char *abs_g[] = { "/tmp/hull-tail.log", "r.txt" };   /* absolute -> reject */
-    ASSERT_EQ(-1, hl_fs_policy_compile_manifest(base, &a, abs_g, 2, NULL, 0, &p, &err));
-    ASSERT_STREQ("invalid_path", err);
+    /* An absolute grant is read only: in fs.write it fails the manifest. */
+    const char *abs_g[] = { "/tmp/hull-tail.log", "r.txt" };
+    ASSERT_EQ(-1, hl_fs_policy_compile_manifest(base, &a, NULL, 0, abs_g, 2, &p, &err));
+    ASSERT_STREQ("absolute_write", err);
 
     const char *pat_g[] = { "data/**", "r.txt" };              /* unsupported pattern -> reject */
     err = NULL;

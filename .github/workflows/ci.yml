@@ -207,6 +207,10 @@ jobs:
         timeout-minutes: 3
         run: make e2e-state-dir
 
+      - name: Absolute read-only fs grants under the sandbox
+        timeout-minutes: 3
+        run: make e2e-fs-absolute
+
       - name: Test-harness fs + multipart E2E tests
         timeout-minutes: 2
         run: make e2e-test-harness

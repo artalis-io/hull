@@ -153,15 +153,19 @@ int hl_fs_grant_parse(const char *raw, size_t raw_len, HlAllocator *alloc,
     const char *e = "invalid_path";
     if (!raw || !out) { if (err) *err = "invalid_args"; return -1; }
     if (raw_len == 0) { if (err) *err = "invalid_path"; return -1; }
-    if (raw[0] == '/' || raw[0] == '\\') { if (err) *err = "invalid_path"; return -1; }
+    if (raw[0] == '\\') { if (err) *err = "invalid_path"; return -1; }
     if (memchr(raw, '\0', raw_len)) { if (err) *err = "invalid_path"; return -1; }
+    /* An ABSOLUTE grant (HL_FS_ROOT_ABSOLUTE): read-only, its own root,
+     * checked at compile (compile_absolute). Its components are the path as
+     * written; no '@' root selector or `.hull` reservation applies to them. */
+    int absolute = (raw[0] == '/');
 
     int directory_intent = (raw[raw_len - 1] == '/');
 
     char *tmp[HL_FS_MAX_DEPTH];
     size_t n = 0;
     size_t first_pattern = (size_t)-1;
-    int state = 0;
+    int state = absolute ? HL_FS_ROOT_ABSOLUTE : HL_FS_ROOT_APP;
 
     size_t i = 0;
     while (i < raw_len) {
@@ -178,14 +182,14 @@ int hl_fs_grant_parse(const char *raw, size_t raw_len, HlAllocator *alloc,
         /* A first component "@state" selects the state root (shared/state_dir.h)
          * and is not a path component; any other '@'-component there is
          * reserved so no app-relative path can ever collide with a root name. */
-        if (n == 0 && seg[0] == '@') {
-            if (!state && is_state_component(seg, seglen)) { state = 1; continue; }
+        if (!absolute && n == 0 && seg[0] == '@') {
+            if (!state && is_state_component(seg, seglen)) { state = HL_FS_ROOT_STATE; continue; }
             e = "reserved_path"; goto fail;
         }
         /* A grant of <app>/.hull (or anything in it) - Hull's own directory, which
          * no app capability reaches - fails the manifest (audit 37). The state
          * root keeps the same reservation. */
-        if (n == 0 && hl_fs_reserved_name(seg, seglen)) { e = "reserved_path"; goto fail; }
+        if (!absolute && n == 0 && hl_fs_reserved_name(seg, seglen)) { e = "reserved_path"; goto fail; }
 
         int has_star = 0;
         if (scan_component(seg, seglen, &has_star, &e) != 0) goto fail;
@@ -205,6 +209,12 @@ int hl_fs_grant_parse(const char *raw, size_t raw_len, HlAllocator *alloc,
     if (first_pattern == (size_t)-1) first_pattern = n;
     if (directory_intent && first_pattern < n) {       /* trailing-slash pattern grant */
         e = "unsupported_pattern"; goto fail;
+    }
+    if (absolute) {
+        /* "/" alone grants the whole filesystem; a pattern is allowed in the
+         * last component only (its directory is the grant's root). */
+        if (n == 0) { e = "too_broad"; goto fail; }
+        if (first_pattern < n - 1) { e = "unsupported_pattern"; goto fail; }
     }
 
     char **comp = NULL;
@@ -434,8 +444,134 @@ static int entry_priority_cmp(const void *pa, const void *pb)
     return comps_cmp(a->grant, a->grant_n, b->grant, b->grant_n);        /* grant-text ASC */
 }
 
+/* Whether real paths @p a and @p b overlap: one is the other or contains it
+ * (component-wise: "/srv/app" does not contain "/srv/apple"). */
+static int paths_overlap(const char *a, const char *b)
+{
+    if (!a || !b || !a[0] || !b[0]) return 0;
+    size_t la = strlen(a), lb = strlen(b);
+    if (la > 1 && a[la - 1] == '/') la--;
+    if (lb > 1 && b[lb - 1] == '/') lb--;
+    const char *s = la <= lb ? a : b, *l = la <= lb ? b : a;
+    size_t ls = la <= lb ? la : lb;
+    if (strncmp(s, l, ls) != 0) return 0;
+    return l[ls] == '\0' || l[ls] == '/' || (ls == 1 && s[0] == '/');
+}
+
+/* Split absolute @p path ("/a/b") into @p out components (owned by @p alloc). */
+static long split_abs(HlAllocator *alloc, const char *path, char **out, size_t cap)
+{
+    long n = 0;
+    for (const char *p = path; *p; ) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        const char *c = p;
+        while (*p && *p != '/') p++;
+        if ((size_t)n >= cap) goto fail;
+        out[n] = dup_bytes(alloc, c, (size_t)(p - c));
+        if (!out[n]) goto fail;
+        n++;
+    }
+    return n;
+fail:
+    for (long k = 0; k < n; k++) free_str(alloc, out[k]);
+    return -1;
+}
+
+/* An ABSOLUTE read grant (HL_FS_ROOT_ABSOLUTE): its directory (the grant
+ * itself for "dir/", else every component but the last) is resolved with
+ * realpath, refused when the grant reaches "/", the home directory or above,
+ * anything in ~/.hull, or overlaps the app or state root (their .hull would
+ * be reachable), then compiled from "/" over the REAL components - so a
+ * symbolic link in the prefix (macOS's /etc -> /private/etc) is resolved
+ * once, here, and the EXACT / PATTERN walk below it still refuses links.
+ * The entry keeps the components AS WRITTEN for matching caller paths, its
+ * depths shifted by the difference; every op then resolves from the held
+ * anchor, confined to it like any grant. */
+static int compile_absolute(HlAllocator *alloc, const HlFsGrant *g,
+                            const char *base_real, const char *state_real,
+                            HlFsAuthEntry *out, const char **err)
+{
+    if (hl_host_is_windows()) { *err = "unsupported_on_host"; return -1; }
+    size_t pn = g->directory_intent ? g->n : g->n - 1;   /* the root's components */
+    char written[HL_FS_PATH_MAX];
+    written[0] = '/'; written[1] = '\0';
+    if (pn > 0 && join_path(g->comp, pn, written + 1, sizeof(written) - 1) != 0) {
+        *err = "invalid_path"; return -1;
+    }
+    char root_real[PATH_MAX];
+    if (!realpath(written, root_real)) {
+        *err = (errno == ENOENT || errno == ENOTDIR) ? "not_found"
+             : (errno == EACCES || errno == EPERM) ? "permission" : "io_error";
+        return -1;
+    }
+    struct stat st;
+    if (stat(root_real, &st) != 0 || !S_ISDIR(st.st_mode)) { *err = "not_a_directory"; return -1; }
+
+    /* What the grant reaches, for the checks: its directory for "dir/" and a
+     * pattern, else the named node (followed, if it exists). */
+    char reach[PATH_MAX];
+    int is_pattern = g->first_pattern < g->n;
+    if (pn == g->n || is_pattern) {
+        memcpy(reach, root_real, strlen(root_real) + 1);
+    } else {
+        int k = snprintf(reach, sizeof reach, "%s/%s",
+                         strcmp(root_real, "/") == 0 ? "" : root_real, g->comp[g->n - 1]);
+        if (k < 0 || (size_t)k >= sizeof reach) { *err = "invalid_path"; return -1; }
+        char followed[PATH_MAX];
+        if (realpath(reach, followed)) memcpy(reach, followed, strlen(followed) + 1);
+    }
+    if (strcmp(reach, "/") == 0 || hl_host_path_too_broad(reach) ||
+        hl_host_path_under_home(reach, ".hull") || hl_host_path_covers_home(reach, ".hull")) {
+        *err = "too_broad"; return -1;
+    }
+    if (paths_overlap(reach, base_real) || paths_overlap(reach, state_real) ||
+        paths_overlap(root_real, base_real) || paths_overlap(root_real, state_real)) {
+        *err = "overlaps_app_root"; return -1;
+    }
+
+    char *rc[HL_FS_MAX_DEPTH];
+    long rn = split_abs(alloc, root_real, rc, HL_FS_MAX_DEPTH - 1);
+    if (rn < 0) { *err = "invalid_path"; return -1; }
+    size_t realn = (size_t)rn;
+    if (pn < g->n) {
+        rc[realn] = dup_bytes(alloc, g->comp[g->n - 1], strlen(g->comp[g->n - 1]));
+        if (!rc[realn]) { for (size_t k = 0; k < realn; k++) free_str(alloc, rc[k]); *err = "io_error"; return -1; }
+        realn++;
+    }
+    HlFsGrant rg = *g;
+    rg.comp = rc;
+    rg.n = realn;
+    rg.first_pattern = is_pattern ? realn - 1 : realn;
+    int rootfd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int rcode = -1;
+    if (rootfd < 0) { *err = "io_error"; goto out; }
+    rcode = compile_one(rootfd, alloc, &rg, out, err);
+    close(rootfd);
+    if (rcode != 0) goto out;
+    /* The prefix up to the root must have been walked (it exists): otherwise
+     * the shifted depths below would point into the written prefix. */
+    size_t root_n = (size_t)rn;
+    if (out->anchor_depth < root_n) {
+        entry_free(alloc, out); *err = "not_found"; rcode = -1; goto out;
+    }
+    char **wc = dup_comps(alloc, g->comp, g->n);
+    if (!wc) { entry_free(alloc, out); *err = "io_error"; rcode = -1; goto out; }
+    free_comps(alloc, out->grant, out->grant_n);
+    out->grant = wc;
+    out->anchor_depth = out->anchor_depth - root_n + pn;
+    out->grant_n = g->n;
+    out->first_pattern = g->first_pattern;
+    specificity(g->comp, g->n, &out->literal_components, &out->literal_bytes);
+    out->state = HL_FS_ROOT_ABSOLUTE;
+out:
+    for (size_t k = 0; k < realn; k++) free_str(alloc, rc[k]);
+    return rcode;
+}
+
 static int compile_set(int base_fd, int state_fd, HlAllocator *alloc,
-                       const HlFsGrant *grants, size_t n,
+                       const HlFsGrant *grants, size_t n, int is_write,
+                       const char *base_real, const char *state_real,
                        HlFsAuthEntry **out, size_t *out_n, const char **err)
 {
     *out = NULL; *out_n = 0;
@@ -471,7 +607,21 @@ static int compile_set(int base_fd, int state_fd, HlAllocator *alloc,
     size_t w = 0;
     for (size_t i = 0; i < n; i++) {
         if (!keep[i]) continue;
-        int root_fd = grants[i].state ? state_fd : base_fd;
+        if (grants[i].state == HL_FS_ROOT_ABSOLUTE) {
+            /* Read only: an absolute fs.write grant is refused. */
+            int rc = is_write ? (*err = "absolute_write", -1)
+                              : compile_absolute(alloc, &grants[i], base_real, state_real,
+                                                 &entries[w], err);
+            if (rc != 0) {
+                for (size_t k = 0; k < w; k++) entry_free(alloc, &entries[k]);
+                hl_alloc_free(alloc, entries, m * sizeof(HlFsAuthEntry));
+                hl_alloc_free(alloc, keep, n);
+                return -1;
+            }
+            w++;
+            continue;
+        }
+        int root_fd = grants[i].state == HL_FS_ROOT_STATE ? state_fd : base_fd;
         if (root_fd < 0) {
             /* A "@state/" grant with no state directory: the manifest must
              * declare `state = { name = ... }` (shared/state_dir.h). */
@@ -525,8 +675,15 @@ int hl_fs_policy_compile_ex(const char *base_dir, const char *state_dir,
         hl_fs_reserve_root(p.state_fd);
     }
 
-    if (compile_set(p.base_fd, p.state_fd, alloc, read, read_n, &p.read, &p.read_n, &e) != 0) goto fail;
-    if (compile_set(p.base_fd, p.state_fd, alloc, write, write_n, &p.write, &p.write_n, &e) != 0) goto fail;
+    /* The roots' real paths, which an absolute grant may not overlap. */
+    char base_real[PATH_MAX], state_real[PATH_MAX];
+    if (!realpath(base_dir, base_real)) base_real[0] = '\0';
+    state_real[0] = '\0';
+    if (state_dir && !realpath(state_dir, state_real)) state_real[0] = '\0';
+    if (compile_set(p.base_fd, p.state_fd, alloc, read, read_n, 0, base_real, state_real,
+                    &p.read, &p.read_n, &e) != 0) goto fail;
+    if (compile_set(p.base_fd, p.state_fd, alloc, write, write_n, 1, base_real, state_real,
+                    &p.write, &p.write_n, &e) != 0) goto fail;
 
     *out = p;
     return 0;
@@ -543,6 +700,36 @@ int hl_fs_policy_compile(const char *base_dir, HlAllocator *alloc,
                          HlFsPolicy *out, const char **err)
 {
     return hl_fs_policy_compile_ex(base_dir, NULL, alloc, read, read_n, write, write_n, out, err);
+}
+
+int hl_fs_grant_abs_kernel_path(const char *raw, char *out, size_t cap)
+{
+    if (!raw || raw[0] != '/') return 0;
+    if (!out || cap < 2) return -1;
+    size_t len = strlen(raw);
+    char work[HL_FS_PATH_MAX];
+    if (len >= sizeof work) return -1;
+    memcpy(work, raw, len + 1);
+    int dir_intent = len > 1 && work[len - 1] == '/';
+    while (len > 1 && work[len - 1] == '/') work[--len] = '\0';
+    char *last = strrchr(work, '/');
+    int pattern = last && strchr(last, '*') != NULL;
+    char real[PATH_MAX];
+    /* A pattern or a missing leaf: its directory. A directory or an existing
+     * file: itself (a file granted whole is read only through its name). */
+    if (!dir_intent && (pattern || !realpath(work, real))) {
+        if (last == work) { memcpy(real, "/", 2); }
+        else {
+            *last = '\0';
+            if (!realpath(work, real)) return -1;
+        }
+    } else if (dir_intent && !realpath(work, real)) {
+        return -1;
+    }
+    size_t rl = strlen(real);
+    if (rl + 1 > cap) return -1;
+    memcpy(out, real, rl + 1);
+    return 1;
 }
 
 int hl_fs_grant_is_state(const char *raw)
@@ -626,9 +813,12 @@ void hl_fs_policy_free(HlFsPolicy *policy)
 static long split_caller(const char *path, const char **comp, size_t *len,
                          int allow_empty, int *state, const char **err)
 {
-    *state = 0;
+    *state = HL_FS_ROOT_APP;
     if (!path || path[0] == '\0') { *err = "invalid_path"; return -1; }
-    if (path[0] == '/' || path[0] == '\\') { *err = "invalid_path"; return -1; }
+    if (path[0] == '\\') { *err = "invalid_path"; return -1; }
+    /* An absolute caller path selects among the absolute grants only. */
+    int absolute = (path[0] == '/');
+    if (absolute) *state = HL_FS_ROOT_ABSOLUTE;
     /* On Windows the OS also splits on a backslash and reads "C:" as a
      * drive, so a..x joined by backslashes was one harmless-looking
      * component here and a walk out of the root there; and it drops a
@@ -655,14 +845,14 @@ static long split_caller(const char *path, const char **comp, size_t *len,
         if (n >= HL_FS_MAX_DEPTH) { *err = "invalid_path"; return -1; }
         /* "@state" first selects the state root (as in hl_fs_grant_parse); any
          * other '@' first component is reserved. */
-        if (n == 0 && s[0] == '@') {
-            if (!*state && is_state_component(s, l)) { *state = 1; continue; }
+        if (!absolute && n == 0 && s[0] == '@') {
+            if (!*state && is_state_component(s, l)) { *state = HL_FS_ROOT_STATE; continue; }
             *err = "reserved_path"; return -1;
         }
         /* <app>/.hull is Hull's own (the `hull dev --agent` sidecars an agent
          * trusts); app code may not name it, in any letter case (audit 37). The
          * resolver also refuses reaching it through a symlink. */
-        if (n == 0 && hl_fs_reserved_name(s, l)) { *err = "reserved_path"; return -1; }
+        if (!absolute && n == 0 && hl_fs_reserved_name(s, l)) { *err = "reserved_path"; return -1; }
         comp[n] = s; len[n] = l; n++;
     }
     if (n == 0 && !allow_empty) { *err = "invalid_path"; return -1; }

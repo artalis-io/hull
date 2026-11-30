@@ -649,6 +649,21 @@ static int seatbelt_build_profile(const HlSandboxPolicy *policy,
         if (hl_fs_grant_is_state(policy->fs_read[i])) continue;
         snprintf(scratch->fs_read_keys[i],
                  sizeof(scratch->fs_read_keys[i]), "FS_R_%d", i);
+        /* An absolute grant (fs_policy.h HL_FS_ROOT_ABSOLUTE): its real
+         * path, read only. */
+        int ab = hl_fs_grant_abs_kernel_path(policy->fs_read[i], scratch->fs_read_real[i],
+                                             sizeof(scratch->fs_read_real[i]));
+        if (ab < 0) {
+            log_warn("[sandbox] fs.read path '%s' cannot be resolved - skipping",
+                     policy->fs_read[i]);
+            continue;
+        }
+        if (ab > 0) {
+            PARAM_ADD(scratch->fs_read_keys[i], scratch->fs_read_real[i]);
+            SBPL_FMT("(allow file-read* (subpath (param \"%s\")))\n",
+                      scratch->fs_read_keys[i]);
+            continue;
+        }
         /* Against app_dir, as fs.write is: realpath() alone resolved a
          * relative grant against the cwd - `hull /srv/app` run from / with
          * fs.read={"etc"} gave Seatbelt read access to /etc. */
@@ -1608,7 +1623,15 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
     for (int i = 0; i < policy->fs_read_count; i++) {
         char abs[SANDBOX_PATH_MAX];
         if (hl_fs_grant_is_state(policy->fs_read[i])) continue;   /* granted whole below */
-        if (hl_sandbox_resolve_grant(app_dir, policy->fs_read[i],
+        /* An absolute grant: its real path, read only. */
+        int ab = hl_fs_grant_abs_kernel_path(policy->fs_read[i], abs, sizeof(abs));
+        if (ab > 0) {
+            if (unveil(abs, "r") != 0)
+                log_warn("[sandbox] unveil failed for read path: %s", policy->fs_read[i]);
+            continue;
+        }
+        if (ab < 0 ||
+            hl_sandbox_resolve_grant(app_dir, policy->fs_read[i],
                                       abs, sizeof(abs), 0) != 0 ||
             unveil(abs, "r") != 0) {
             log_warn("[sandbox] unveil failed for read path: %s",
