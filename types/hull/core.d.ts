@@ -374,11 +374,17 @@ declare namespace Hull {
     interface Manifest {
         /** First-party modules the app imports (`"hull/db@1"`); the legacy keyed form is still read. */
         modules?: ModuleSpec[] | Record<string, ModuleSpec>;
-        /** Filesystem grants under the app directory (or `@state/`). */
+        /** Filesystem grants under the app directory (or `@state/`); `read` may also name absolute paths. */
         fs?: {
-            /** Paths / globs `fs.read`, `fs.stat`, `fs.list`, `fs.mmap` may reach. */
+            /**
+             * Paths / globs `fs.read`, `fs.stat`, `fs.list`, `fs.mmap` may reach. An entry may be an
+             * ABSOLUTE path (`"/etc/x/dir/"`, `"/var/lib/x/creds.json"`, `"/etc/x/*.json"`): read only,
+             * read by the same absolute path; refused when it is `"/"`, the home directory or above,
+             * inside `~/.hull`, overlaps the app or state directory, its directory does not exist, or on
+             * Windows.
+             */
             read?: string[];
-            /** Paths / globs `fs.write` may reach. */
+            /** Paths / globs `fs.write` may reach, under the app directory or `@state/` only (never absolute). */
             write?: string[];
         };
         /** Environment variables `env.get` may read (max 32). */
