@@ -10,6 +10,8 @@ release-artifact layout).
 
 ### Added
 
+<!-- anchor: fs-absolute -->
+
 - **Absolute, read-only `fs.read` grants.** An `fs.read` entry may now be an absolute path
   (`"/etc/myservice/infer/"`, `"/var/lib/myservice/credentials.json"`,
   `"/etc/myservice/policy/*.json"`), for configuration another program owns; the app reads it
@@ -19,6 +21,26 @@ release-artifact layout).
   (`too_broad`), anything overlapping the app or state directory (`overlaps_app_root`), a
   missing directory (`not_found`), Windows (`unsupported_on_host`). The kernel sandbox grants
   the real path read-only. `tests/e2e_fs_absolute.sh` (`make e2e-fs-absolute`).
+
+<!-- anchor: self-identity -->
+
+<!-- anchor: log-record -->
+
+<!-- anchor: unix-socket -->
+
+### Fixed
+
+- **No migration notes about a database that is thrown away.** With no `-d`, Hull opens and
+  migrates an implicit default (`<app_dir>/data.db`, or in memory from `/` or the home) before
+  it can read the manifest; when the manifest's `databases.named.default` replaces it, that
+  database is removed. Its `[hull:migrate] applied: ...` lines were still logged, so a built
+  `app.main` tool keeping its database under `@state/` printed one per migration on every run,
+  `--version` included (a CLI's log is quieted to warnings only after the app loads, and the
+  implicit default is migrated before). Those notes are now held until the manifest has been
+  read: dropped when the implicit default is replaced, logged as before when it is kept (a web
+  app, or a tool with no manifest default). The persistent database was never migrated twice;
+  only the notes were misleading. New `hl_migrate_run_ex` / `hl_migrate_log_flush` /
+  `hl_migrate_log_drop`.
 
 ## [0.30.1] - 2026-11-29
 

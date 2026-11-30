@@ -18,6 +18,7 @@
 #define HL_MIGRATE_H
 
 #include "hull/entry.h"
+#include <stddef.h>
 
 /* Forward declarations */
 typedef struct HlVfs       HlVfs;
@@ -39,6 +40,30 @@ typedef struct HlDbHandle  HlDbHandle;
  * Returns: count of applied migrations (>=0), HL_MIGRATE_ERR, or HL_MIGRATE_NO_DIR.
  */
 int hl_migrate_run(HlDbHandle *handle, const HlVfs *vfs);
+
+/*
+ * The "applied" notes of a run whose database may yet be thrown away: the
+ * implicit default database, migrated at startup before the manifest can
+ * name the app's own default (databases.named.default). They are held
+ * here, not logged; hl_migrate_log_flush logs them at INFO once that
+ * database is kept, hl_migrate_log_drop forgets them once it is replaced.
+ * A built app.main tool with its default under "@state/" then printed six
+ * "[hull:migrate] applied" lines on every run, all of them about a
+ * database it removed a moment later. Errors and warnings are logged at
+ * once, as by hl_migrate_run.
+ */
+#define HL_MIGRATE_LOG_BYTES 2048
+typedef struct HlMigrateLog {
+    char     buf[HL_MIGRATE_LOG_BYTES];   /* NUL-separated notes */
+    size_t   len;
+    unsigned held;                        /* notes in buf */
+    unsigned dropped;                     /* notes that did not fit */
+} HlMigrateLog;
+
+/* hl_migrate_run, its "applied" notes held in `log` (NULL: logged at once). */
+int hl_migrate_run_ex(HlDbHandle *handle, const HlVfs *vfs, HlMigrateLog *log);
+void hl_migrate_log_flush(HlMigrateLog *log);
+void hl_migrate_log_drop(HlMigrateLog *log);
 
 /*
  * Whether an embedded "migrations/..." entry is a migration: a top-level
