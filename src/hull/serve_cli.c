@@ -51,6 +51,7 @@
 #include "hull/cap/policy_seal.h"   /* hl_policy_seal_* - every build seals its policy */
 #include "hull/cap/gpu.h"           /* hl_gpu_ctx_open (cap/gpu_setup.c) */
 #include "hull/cap/gpu_helper.h"
+#include "hull/cap/self.h"
 #include "hull/cap/exec_broker.h"    /* the shader compile helper */
 #include "hull/signature.h"
 #include "hull/runtime_flags.h"
@@ -597,6 +598,16 @@ int hull_serve(int argc, char **argv)
             hl_gpu_helper_start(NULL) != 0)
             log_warn("[hull:cli] GPU compile helper did not start: runtime "
                      "WGSL source (gpu.dynamic_shaders) will be refused");
+    }
+
+    /* app.binary()'s executable, as serve.c opens it (before phase 1). */
+    {
+        extern const HlEntry hl_app_entries[];
+        HlVfs svfs;
+        hl_vfs_init(&svfs, hl_app_entries, app_dir);
+        if (hl_vfs_embedded(&svfs) && hl_cap_self_binary_open() != 0)
+            log_warn("[hull:cli] cannot open the running executable: "
+                     "app.binary() will report no sha256");
     }
 
     /* The command broker, as serve.c starts it (before phase 1). */

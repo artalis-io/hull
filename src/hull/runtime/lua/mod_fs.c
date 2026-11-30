@@ -282,7 +282,7 @@ static const char *fs_node_type_name(HlFsNodeType t)
     }
 }
 
-/* fs.stat(path) -> { type, size, mode, mtime } | nil | (nil, err).
+/* fs.stat(path) -> { type, size, mode, mtime, uid, gid } | nil | (nil, err).
  * Present -> a metadata table. Absent -> a single nil (subsumes `exists`).
  * Error   -> (nil, err) with a stable token. lstat semantics: a terminal
  * symlink is reported as type "symlink", never followed. */
@@ -311,11 +311,13 @@ static int lua_fs_stat(lua_State *L)
         lua_pushstring(L, err ? err : "stat_failed");
         return 2;
     }
-    lua_createtable(L, 0, 4);
+    lua_createtable(L, 0, 6);
     lua_pushstring(L, fs_node_type_name(info.type)); lua_setfield(L, -2, "type");
     lua_pushinteger(L, (lua_Integer)info.size);      lua_setfield(L, -2, "size");
     lua_pushinteger(L, (lua_Integer)info.mode);      lua_setfield(L, -2, "mode");
     lua_pushinteger(L, (lua_Integer)info.mtime);     lua_setfield(L, -2, "mtime");
+    lua_pushinteger(L, (lua_Integer)info.uid);       lua_setfield(L, -2, "uid");
+    lua_pushinteger(L, (lua_Integer)info.gid);       lua_setfield(L, -2, "gid");
     return 1;
 }
 

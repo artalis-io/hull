@@ -263,8 +263,9 @@ target exists.
 ### 4.2 New (the minimal additions this design proposes)
 
 **`fs.stat(path)` -> metadata | nil**
-- Returns `{ type, size, mode, mtime }` where `type` is one of `"file"`,
-  `"dir"`, `"symlink"`, `"other"`. `mode` is the permission bits; `mtime` is
+- Returns `{ type, size, mode, mtime, uid, gid }` where `type` is one of `"file"`,
+  `"dir"`, `"symlink"`, `"other"`. `uid` / `gid` are the numeric owner and group
+  from the same `fstatat` (no name lookup). `mode` is the permission bits; `mtime` is
   exposed but carries a policy note: reproducible builds MUST NOT key on it (that
   is the BuildContext content-hash policy, audit §3.4). Returns `nil` (Lua) /
   `null` (JS) for a non-existent path - so `stat(p) ~= nil` SUBSUMES a separate

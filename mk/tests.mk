@@ -1920,6 +1920,13 @@ e2e-state-dir: $(BUILDDIR)/hull
 e2e-state-dir-built: $(BUILDDIR)/hull $(BUILDDIR)/libhull_platform.a
 	HULL_BIN=$(BUILDDIR)/hull sh tests/e2e_state_dir_built.sh
 
+# The process's own identity (cap/self.h): app.binary().sha256 of a built
+# binary is its file's SHA-256 in both runners; app.process() and fs.stat's
+# uid / gid against id(1). Needs the platform library for the built legs.
+.PHONY: e2e-self-identity
+e2e-self-identity: $(BUILDDIR)/hull $(BUILDDIR)/libhull_platform.a
+	HULL_BIN=$(BUILDDIR)/hull sh tests/e2e_self_identity.sh
+
 # hull build leaves tests/ and the root tooling configs out of the binary,
 # lists them, and refuses an app that loads one (hsctl gap 11): a Lua and a
 # TypeScript app, a signed build verified. Needs the platform library.

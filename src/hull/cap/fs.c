@@ -1012,6 +1012,8 @@ int hl_cap_fs_stat(const HlFsConfig *cfg, const char *path,
         out->size  = (uint64_t)st.st_size;
         out->mode  = (uint32_t)(st.st_mode & 0777);
         out->mtime = (int64_t)st.st_mtime;
+        out->uid   = (uint32_t)st.st_uid;
+        out->gid   = (uint32_t)st.st_gid;
         result = 0;
     }
 

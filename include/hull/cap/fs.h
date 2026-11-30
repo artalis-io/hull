@@ -288,6 +288,8 @@ typedef struct HlFsStatInfo {
     uint64_t     size;    /**< bytes (<= #HL_FS_SIZE_MAX, else the op fails). */
     uint32_t     mode;    /**< permission bits (`st_mode & 0777`). */
     int64_t      mtime;   /**< modification time, epoch seconds. */
+    uint32_t     uid;     /**< numeric owner (`st_uid`); no name lookup. */
+    uint32_t     gid;     /**< numeric group (`st_gid`); no name lookup. */
 } HlFsStatInfo;
 
 /** @brief One entry in a @ref hl_cap_fs_list result. */

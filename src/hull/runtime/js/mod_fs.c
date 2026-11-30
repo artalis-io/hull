@@ -342,7 +342,7 @@ static const char *js_fs_node_type_name(HlFsNodeType t)
     }
 }
 
-/* fs.stat(path) -> { type, size, mode, mtime } | null.
+/* fs.stat(path) -> { type, size, mode, mtime, uid, gid } | null.
  * Present -> an object; absent -> null (subsumes `exists`); error -> throw.
  * lstat semantics: a terminal symlink is type "symlink", never followed. */
 static JSValue js_fs_stat(JSContext *ctx, JSValueConst this_val,
@@ -389,7 +389,11 @@ static JSValue js_fs_stat(JSContext *ctx, JSValueConst this_val,
         JS_DefinePropertyValueStr(ctx, o, "mode",
             JS_NewInt32(ctx, (int32_t)info.mode), JS_PROP_C_W_E) < 0 ||
         JS_DefinePropertyValueStr(ctx, o, "mtime",
-            JS_NewInt64(ctx, (int64_t)info.mtime), JS_PROP_C_W_E) < 0) {
+            JS_NewInt64(ctx, (int64_t)info.mtime), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, o, "uid",
+            JS_NewInt64(ctx, (int64_t)info.uid), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, o, "gid",
+            JS_NewInt64(ctx, (int64_t)info.gid), JS_PROP_C_W_E) < 0) {
         JS_FreeValue(ctx, o);
         return JS_EXCEPTION;
     }
