@@ -72,6 +72,7 @@ for spec in $(tr "," "\n" < "$WORK/mods.json" | sed -n 's/.*"name": *"\(hull\/[^
     [ "$spec" = hull/app ] && continue
     name="hull:$(echo "${spec#hull/}" | tr / :)"
     extra=""; [ "$spec" = hull/tui ] && extra="tui: true,"
+    [ "$spec" = hull/net/unix-socket ] && extra="net: { unixSocket: { paths: [\"/tmp/inventory.sock\"] } },"
     flags=""
     # A host with no command broker (macOS, a cosmo APE) refuses an exec
     # section at start; the inventory only lists exports, so degraded is fine.

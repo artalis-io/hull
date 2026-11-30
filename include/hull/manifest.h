@@ -49,6 +49,7 @@ typedef struct HlAllocator HlAllocator;
 #define HL_MANIFEST_MAX_SSH_USERS  16
 #define HL_MANIFEST_MAX_CORS_ORIGINS 16
 #define HL_MANIFEST_MAX_HTTP_UNIX 16
+#define HL_MANIFEST_MAX_UNIX_SOCKETS 16
 #define HL_MANIFEST_MAX_MODULES 32
 #define HL_MANIFEST_MAX_DATABASES 16
 #define HL_MANIFEST_MAX_DB_HOSTS   16
@@ -259,6 +260,18 @@ typedef struct HlManifest {
                                        list of at most HL_MANIFEST_MAX_HTTP_UNIX
                                        strings (or, JS, both spellings): the
                                        load check refuses the app */
+    /* net.unix_socket.paths (JS net.unixSocket.paths; hull/net/unix-socket):
+     * the AF_UNIX sockets unixSocket.exchange may dial for one request /
+     * response exchange. Each entry is shaped as an http.unix_sockets one, and
+     * may also hold "*" as a whole component standing for one path component
+     * (shared/unix_path.h); checked at load by hl_manifest_check_env_refs,
+     * resolved by hl_unix_sock_resolve (cap/unix_sock.h). A non-empty list is
+     * what admits hull/net/unix-socket. */
+    const char *unix_socket_paths[HL_MANIFEST_MAX_UNIX_SOCKETS];
+    int         unix_socket_path_count;
+    int         unix_socket_invalid; /* not a list of at most
+                                        HL_MANIFEST_MAX_UNIX_SOCKETS strings:
+                                        the load check refuses the app */
 
     /* Run limits (from manifest "limits" key). limits.vm_thread turns on
      * --vm-thread (cap/vm_thread.h); the grace and ceiling are in ms, 0 =

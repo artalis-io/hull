@@ -860,6 +860,45 @@ int hl_manifest_extract_js(JSContext *ctx, HlManifest *out, HlAllocator *alloc)
     }
     JS_FreeValue(ctx, http_val);
 
+    /* net: { unixSocket: { paths: [...] } }: the sockets unixSocket.exchange
+     * may dial (hull/net/unix-socket). The Lua spelling unix_socket is taken
+     * too; both at once, anything but objects holding an array of at most the
+     * cap of strings marks it invalid (refused at load). */
+    JSValue net_val = mjs_own(ctx, manifest, "net");
+    JSValue unix_val = JS_UNDEFINED;
+    if (mjs_is_obj(ctx, net_val)) {
+        JSValue us_c = mjs_own(ctx, net_val, "unixSocket");
+        JSValue us_s = mjs_own(ctx, net_val, "unix_socket");
+        if (!JS_IsUndefined(us_c) && !JS_IsUndefined(us_s)) {
+            out->unix_socket_invalid = 1;
+            JS_FreeValue(ctx, us_s);
+            unix_val = us_c;
+        } else {
+            unix_val = JS_IsUndefined(us_c) ? us_s : us_c;
+        }
+    }
+    JS_FreeValue(ctx, net_val);
+    if (mjs_is_obj(ctx, unix_val)) {
+        JSValue arr = mjs_own(ctx, unix_val, "paths");
+        if (!JS_IsUndefined(arr)) {
+            int32_t n = JS_IsArray(ctx, arr) == 1 ? mjs_len(ctx, arr) : -1;
+            if (n < 0 || n > HL_MANIFEST_MAX_UNIX_SOCKETS) out->unix_socket_invalid = 1;
+            for (int32_t i = 0; !out->unix_socket_invalid && i < n; i++) {
+                JSValue elem = mjs_elem(ctx, arr, (uint32_t)i);
+                const char *str = JS_IsString(elem) ? mjs_str(ctx, elem) : NULL;
+                const char *copy = str ? hl_manifest_strdup(alloc, str) : NULL;
+                if (str) JS_FreeCString(ctx, str);
+                if (copy) out->unix_socket_paths[out->unix_socket_path_count++] = copy;
+                else out->unix_socket_invalid = 1;
+                JS_FreeValue(ctx, elem);
+            }
+        }
+        JS_FreeValue(ctx, arr);
+    } else if (!JS_IsUndefined(unix_val) && !JS_IsNull(unix_val)) {
+        out->unix_socket_invalid = 1;
+    }
+    JS_FreeValue(ctx, unix_val);
+
     /* limits: { vmThread, vmThreadGraceMs, vmThreadCeilingMs, requestMs,
      * callbackMs }: --vm-thread from the manifest, and the app's run
      * deadlines (cap/run_watchdog.h). The numbers as for wasm (at least 1,

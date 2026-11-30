@@ -53,6 +53,7 @@
 #include "hull/net/keel.h"
 #include "hull/cacert.h"
 #include "hull/cap/policy_seal.h"
+#include "hull/cap/unix_sock.h"   /* net.unix_socket (hull/net/unix-socket) */
 #include "hull/ca_trust.h"
 #include "hull/utils/csp.h"
 #include <sh_seal_arena.h>
@@ -905,6 +906,9 @@ typedef struct {
     char                 state_dir[PATH_MAX];
     HlEnvConfig          env_cfg_storage;
     HlHttpConfig         http_cfg_storage;
+    /* net.unix_socket.paths, resolved (cap/unix_sock.h); rt->unix_sockets points
+     * here until the cap configs are sealed. */
+    HlUnixSockSet        unix_sock_storage;
     HlSmtpConfig         smtp_cfg_storage;
     HlSmtpServerCtx      smtp_async_storage;   /* model-2 async SMTP ctx */
     int                  smtp_async_ok;        /* 1 once the registry is initialised */
@@ -2559,6 +2563,19 @@ static int hl_serve_wire_caps(HlServerState *s)
         return -1;
     }
 
+    if (s->manifest.unix_socket_path_count > 0) {
+        /* net.unix_socket.paths (hull/net/unix-socket): resolved against the
+         * app and state directories now; sealed with the cap configs below. */
+        char uerr[256];
+        if (hl_unix_sock_resolve(&s->unix_sock_storage, s->policy->unix_socket_paths,
+                                 s->policy->unix_socket_path_count, s->app_dir,
+                                 s->state_dir[0] ? s->state_dir : NULL,
+                                 uerr, sizeof uerr) != 0) {
+            log_error("[hull:c] %s", uerr);
+            return -1;
+        }
+        rt->unix_sockets = &s->unix_sock_storage;
+    }
     if (s->manifest.hosts_count > 0 || s->manifest.http_unix_socket_count > 0) {
         /* http.unix_sockets (#1228): resolved against the app and state
          * directories now; the config, and so the set, is sealed below. */
@@ -2715,6 +2732,17 @@ static int hl_serve_apply_sandbox(HlServerState *s)
             sandbox_policy.unix_socket_count = un;
         }
 #endif
+        /* net.unix_socket.paths, resolved: the sockets the kernel grant names (a
+         * wildcard entry as a pattern). The sealed set outlives the apply. */
+        const char *lsock[HL_UNIX_SOCK_MAX];
+        {
+            HlRuntime *lrt = hl_app_context_runtime(s->app);
+            const HlUnixSockSet *ls = lrt ? lrt->unix_sockets : NULL;
+            int ln = ls ? ls->count : 0;
+            for (int k = 0; k < ln; k++) lsock[k] = ls->resolved[k];
+            sandbox_policy.local_sockets      = ln ? lsock : NULL;
+            sandbox_policy.local_socket_count = ln;
+        }
 #ifdef HL_ENABLE_DB
         {
             HlRuntime *irt = hl_app_context_runtime(s->app);

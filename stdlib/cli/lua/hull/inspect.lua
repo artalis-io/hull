@@ -169,6 +169,19 @@ local function main()
                       (abs and "  (outside the app and state directories)" or ""))
             end
         end
+        -- net.unix_socket.paths (hull/net/unix-socket): the same authority,
+        -- for one request / response exchange; a "*" component stands for one
+        -- path component.
+        local net = type(m.net) == "table" and m.net or nil
+        local ux = net and (net.unix_socket or net.unixSocket)
+        local usocks = type(ux) == "table" and ux.paths or nil
+        if type(usocks) == "table" and #usocks > 0 then
+            for _, e in ipairs(usocks) do
+                local abs = type(e) == "string" and e:sub(1, 1) == "/"
+                print((abs and "  [!] " or "      ") .. "net.unix_socket: " .. tostring(e) ..
+                      (abs and "  (outside the app and state directories)" or ""))
+            end
+        end
         -- W^X escape hatches - surface loudly so the auditor sees them.
         -- Accept both snake_case (Lua manifest) and camelCase (JS manifest).
         local adc = m.allow_dynamic_code or m.allowDynamicCode

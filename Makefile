@@ -1126,6 +1126,11 @@ CAP_OBJS += $(STATE_DIR_OBJ)
 # CAP_OBJS like host.
 HTTP_UNIX_OBJ := $(BUILDDIR)/http_unix.o
 CAP_OBJS += $(HTTP_UNIX_OBJ)
+# unix_path holds the entry rules, resolution and on-disk check every
+# manifest-declared AF_UNIX socket shares (shared/unix_path.h): http_unix and
+# the net.unix_socket.paths of cap/unix_sock.c. libc-only; rides CAP_OBJS like host.
+UNIX_PATH_OBJ := $(BUILDDIR)/unix_path.o
+CAP_OBJS += $(UNIX_PATH_OBJ)
 # child_channel is a helper process on one inherited socket: spawn with fd 3,
 # length-framed messages under deadlines, reap / kill (shared/child_channel.h).
 # Used by the GPU compile helper and the build plugin runner. libc-only; rides
@@ -3443,7 +3448,10 @@ $(MAIN_SIGNAL_OBJ): $(SRCDIR)/hull/shared/main_signal.c $(INCDIR)/hull/shared/ma
 $(STATE_DIR_OBJ): $(SRCDIR)/hull/shared/state_dir.c $(INCDIR)/hull/shared/state_dir.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
-$(HTTP_UNIX_OBJ): $(SRCDIR)/hull/shared/http_unix.c $(INCDIR)/hull/shared/http_unix.h | $(BUILDDIR)
+$(HTTP_UNIX_OBJ): $(SRCDIR)/hull/shared/http_unix.c $(INCDIR)/hull/shared/http_unix.h $(INCDIR)/hull/shared/unix_path.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
+$(UNIX_PATH_OBJ): $(SRCDIR)/hull/shared/unix_path.c $(INCDIR)/hull/shared/unix_path.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 $(CHILD_CHANNEL_OBJ): $(SRCDIR)/hull/shared/child_channel.c $(INCDIR)/hull/shared/child_channel.h | $(BUILDDIR)
@@ -3970,7 +3978,7 @@ docs-api-check:
 
 clean:
 	rm -rf $(BUILDDIR)
-	rm -f fuzz/fuzz_exec_policy fuzz/fuzz_exec_slot fuzz/fuzz_exec_frames fuzz/fuzz_sh_json fuzz/fuzz_path_normalize fuzz/fuzz_mime_sniff fuzz/fuzz_host_match fuzz/fuzz_encoding fuzz/fuzz_ssh fuzz/fuzz_pgwire fuzz/fuzz_pg_dsn fuzz/fuzz_pg_rewrite fuzz/fuzz_mysqlwire fuzz/fuzz_mysql_dsn fuzz/fuzz_pg_msg fuzz/fuzz_mysql_rows
+	rm -f fuzz/fuzz_exec_policy fuzz/fuzz_exec_slot fuzz/fuzz_exec_frames fuzz/fuzz_sh_json fuzz/fuzz_path_normalize fuzz/fuzz_mime_sniff fuzz/fuzz_host_match fuzz/fuzz_unix_match fuzz/fuzz_encoding fuzz/fuzz_ssh fuzz/fuzz_pgwire fuzz/fuzz_pg_dsn fuzz/fuzz_pg_rewrite fuzz/fuzz_mysqlwire fuzz/fuzz_mysql_dsn fuzz/fuzz_pg_msg fuzz/fuzz_mysql_rows
 	@# Hand Keel the SAME CC this clean was invoked with. Keel selects
 	@# per-platform TUs (socket_posix.c vs socket_winsock.c, and five more) and
 	@# its clean removes the set for the configuration it was PARSED with - so

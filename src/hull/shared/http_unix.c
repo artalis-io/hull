@@ -6,75 +6,17 @@
  */
 
 #include "hull/shared/http_unix.h"
+#include "hull/shared/unix_path.h"
 
-#include <errno.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <sys/stat.h>
-
-#define STATE_PREFIX "@state/"
-
-static void set_why(char *why, size_t n, const char *msg)
-{
-    if (why && n) snprintf(why, n, "%s", msg);
-}
-
-/* The relative part of an entry: one or more components separated by single
- * '/', none empty, ".", ".." or holding a backslash; the first not ".hull"
- * in any case (the app's reserved directory, cap/fs_policy.c). */
-static int rel_valid(const char *rel, char *why, size_t n)
-{
-    if (!*rel) { set_why(why, n, "an empty path"); return 0; }
-    if (rel[0] == '/') { set_why(why, n, "a doubled '/'"); return 0; }
-    const char *p = rel;
-    int first = 1;
-    while (*p) {
-        const char *e = strchr(p, '/');
-        size_t len = e ? (size_t)(e - p) : strlen(p);
-        if (len == 0) { set_why(why, n, "an empty path component"); return 0; }
-        if ((len == 1 && p[0] == '.') || (len == 2 && p[0] == '.' && p[1] == '.')) {
-            set_why(why, n, "a '.' or '..' component");
-            return 0;
-        }
-        if (memchr(p, '\\', len)) { set_why(why, n, "a backslash"); return 0; }
-        if (first && len == 5 && strncasecmp(p, ".hull", 5) == 0) {
-            set_why(why, n, "the reserved .hull directory");
-            return 0;
-        }
-        first = 0;
-        if (!e) break;
-        p = e + 1;
-        if (!*p) { set_why(why, n, "a trailing '/'"); return 0; }
-    }
-    return 1;
-}
 
 int hl_http_unix_entry_valid(const char *entry, char *why, size_t why_size)
 {
-    if (!entry || !*entry) { set_why(why, why_size, "an empty entry"); return 0; }
-    if (strlen(entry) >= HL_HTTP_UNIX_PATH_MAX) {
-        set_why(why, why_size, "longer than a socket path can be");
-        return 0;
-    }
-    for (const unsigned char *c = (const unsigned char *)entry; *c; c++)
-        if (*c < 0x20 || *c == 0x7f) {
-            set_why(why, why_size, "a control character");
-            return 0;
-        }
-    if (entry[0] == '/')
-        return rel_valid(entry + 1, why, why_size);
-    if (entry[0] == '@') {
-        if (strncmp(entry, STATE_PREFIX, sizeof STATE_PREFIX - 1) != 0) {
-            set_why(why, why_size, "an '@' root other than @state/");
-            return 0;
-        }
-        return rel_valid(entry + sizeof STATE_PREFIX - 1, why, why_size);
-    }
-    return rel_valid(entry, why, why_size);
+    return hl_unix_entry_valid(entry, 0, why, why_size);
 }
 
 int hl_http_unix_resolve(HlHttpUnixSet *out, const char *const *entries, int count,
@@ -97,33 +39,12 @@ int hl_http_unix_resolve(HlHttpUnixSet *out, const char *const *entries, int cou
             snprintf(err, err_size, "http.unix_sockets: \"%s\" holds %s", e ? e : "", why);
             return -1;
         }
-        const char *root = NULL, *rel = e;
-        if (e[0] == '@') {
-            if (!have_state) {
-                snprintf(err, err_size, "http.unix_sockets: \"%s\" needs a state "
-                         "directory (manifest state = { name = ... })", e);
-                return -1;
-            }
-            root = state_real;
-            rel = e + sizeof STATE_PREFIX - 1;
-        } else if (e[0] != '/') {
-            if (!have_app) {
-                snprintf(err, err_size, "http.unix_sockets: \"%s\": the app "
-                         "directory cannot be resolved", e);
-                return -1;
-            }
-            root = app_real;
-        }
-        int n = root ? snprintf(out->resolved[i], HL_HTTP_UNIX_PATH_MAX, "%s/%s", root, rel)
-                     : snprintf(out->resolved[i], HL_HTTP_UNIX_PATH_MAX, "%s", e);
-        if (n < 0 || n >= HL_HTTP_UNIX_PATH_MAX) {
-            snprintf(err, err_size, "http.unix_sockets: \"%s\" resolves to a path "
-                     "longer than a socket path can be (%d bytes)", e,
-                     HL_HTTP_UNIX_PATH_MAX - 1);
+        if (hl_unix_entry_resolve(e, have_app ? app_real : NULL,
+                                  have_state ? state_real : NULL, out->resolved[i],
+                                  &out->root_len[i], "http.unix_sockets",
+                                  err, err_size) != 0)
             return -1;
-        }
         out->declared[i] = e;
-        out->root_len[i] = root ? (unsigned short)strlen(root) : 0;
     }
     out->count = count;
     return 0;
@@ -142,28 +63,7 @@ int hl_http_unix_find(const HlHttpUnixSet *set, const char *unix_path)
 int hl_http_unix_path_ok(const HlHttpUnixSet *set, int i)
 {
     if (!set || i < 0 || i >= set->count) return 0;
-    const char *path = set->resolved[i];
-    char buf[HL_HTTP_UNIX_PATH_MAX];
-    snprintf(buf, sizeof buf, "%s", path);
-    struct stat st;
-    /* Below the root: every component, the leaf last. An absolute entry: the
-     * leaf only. A component that does not exist ends the walk (the connect
-     * then fails with ENOENT). */
-    size_t start = set->root_len[i] ? set->root_len[i] : strlen(buf);
-    for (size_t k = start + 1; k <= strlen(path); k++) {
-        if (path[k] != '/' && path[k] != '\0') continue;
-        buf[k] = '\0';
-        if (lstat(buf, &st) != 0) return errno == ENOENT ? 1 : 0;
-        if (S_ISLNK(st.st_mode)) return 0;
-        if (path[k] == '\0') return S_ISSOCK(st.st_mode);
-        if (!S_ISDIR(st.st_mode)) return 0;
-        buf[k] = '/';
-    }
-    if (set->root_len[i] == 0) {
-        if (lstat(path, &st) != 0) return errno == ENOENT ? 1 : 0;
-        return !S_ISLNK(st.st_mode) && S_ISSOCK(st.st_mode);
-    }
-    return 0;
+    return hl_unix_path_ok(set->resolved[i], set->root_len[i]);
 }
 
 static int unreserved(unsigned char c)

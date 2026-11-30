@@ -768,8 +768,16 @@ $(BUILDDIR)/test_hex: $(TESTDIR)/hull/test_hex.c $(HEX_OBJ) | $(BUILDDIR)
 
 # http.unix_sockets: entry shape, resolution, the dial-time path check and the
 # URL rewrite (shared/http_unix.h, #1228). libc-only.
-$(BUILDDIR)/test_http_unix: $(TESTDIR)/hull/test_http_unix.c $(HTTP_UNIX_OBJ) | $(BUILDDIR)
-	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(HTTP_UNIX_OBJ) $(LDFLAGS)
+$(BUILDDIR)/test_http_unix: $(TESTDIR)/hull/test_http_unix.c $(HTTP_UNIX_OBJ) $(UNIX_PATH_OBJ) | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(HTTP_UNIX_OBJ) $(UNIX_PATH_OBJ) $(LDFLAGS)
+
+# hull/net/unix-socket (cap/unix_sock.h): the shared entry rules with their wildcard, the
+# declared set, and one exchange over the poll backend against an AF_UNIX
+# server thread.
+$(BUILDDIR)/test_unix_sock: $(TESTDIR)/hull/test_unix_sock.c $(BUILDDIR)/cap_unix_sock.o $(UNIX_PATH_OBJ) $(HOST_TH_OBJ) $(ASYNC_BACKEND_OBJS) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) $(KEEL_LIB) | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(BUILDDIR)/cap_unix_sock.o \
+		$(UNIX_PATH_OBJ) $(HOST_TH_OBJ) $(ASYNC_BACKEND_OBJS) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) \
+		$(LOG_LOCK_OBJ) $(KEEL_LIB) -lm -lpthread $(LDFLAGS)
 
 $(BUILDDIR)/test_base64: $(TESTDIR)/hull/test_base64.c $(BASE64_OBJ) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(BASE64_OBJ)
@@ -836,8 +844,8 @@ $(BUILDDIR)/test_seal_arena: $(TESTDIR)/hull/test_seal_arena.c $(SH_SEAL_ARENA_O
 # Links only manifest.o (the shared / runtime-free part) - manifest_lua
 # and manifest_js are NOT needed since the fixture builds the manifest
 # by hand, and pulling them in would force a QuickJS + Lua link.
-$(BUILDDIR)/test_manifest_seal: $(TESTDIR)/hull/test_manifest_seal.c $(BUILDDIR)/manifest.o $(BUILDDIR)/cap_exec.o $(HOST_MATCH_OBJ) $(HTTP_UNIX_OBJ) $(ALLOC_OBJ) $(SH_ARENA_OBJ) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) | $(BUILDDIR)
-	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(BUILDDIR)/manifest.o $(BUILDDIR)/cap_exec.o $(HOST_MATCH_OBJ) $(HTTP_UNIX_OBJ) $(ALLOC_OBJ) $(SH_ARENA_OBJ) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) $(KEEL_LIB) -lpthread
+$(BUILDDIR)/test_manifest_seal: $(TESTDIR)/hull/test_manifest_seal.c $(BUILDDIR)/manifest.o $(BUILDDIR)/cap_exec.o $(HOST_MATCH_OBJ) $(HTTP_UNIX_OBJ) $(UNIX_PATH_OBJ) $(ALLOC_OBJ) $(SH_ARENA_OBJ) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(BUILDDIR)/manifest.o $(BUILDDIR)/cap_exec.o $(HOST_MATCH_OBJ) $(HTTP_UNIX_OBJ) $(UNIX_PATH_OBJ) $(ALLOC_OBJ) $(SH_ARENA_OBJ) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) $(KEEL_LIB) -lpthread
 
 # QuickJS HULL PATCH 0009 test seam (audit 40): test_js links a second copy
 # of quickjs.c built with -DQJS_HULL_TEST_HOOKS, which compiles in
@@ -1355,6 +1363,11 @@ fuzz-exec-frames: fuzz/fuzz_exec_frames
 fuzz/fuzz_host_match: fuzz/fuzz_host_match.c $(SRCDIR)/hull/utils/host_match.c
 	$(CC) $(FUZZ_CFLAGS) -o $@ $^
 
+# net.unix_socket.paths (hull/net/unix-socket): the entry rules and the wildcard matcher that
+# decides which manifest entry admits the socket an app names.
+fuzz/fuzz_unix_match: fuzz/fuzz_unix_match.c $(SRCDIR)/hull/shared/unix_path.c
+	$(CC) $(FUZZ_CFLAGS) -o $@ $^
+
 # The C codecs (utils/hex, utils/base64): strict decoding over untrusted text,
 # asserting canonical re-encoding and byte round trips, not just no-crash.
 fuzz/fuzz_encoding: fuzz/fuzz_encoding.c $(SRCDIR)/hull/utils/hex.c $(SRCDIR)/hull/utils/base64.c
@@ -1428,7 +1441,7 @@ fuzz/fuzz_log_escape: fuzz/fuzz_log_escape.c $(SRCDIR)/hull/shared/cli_log.c $(V
 # cross-origin redirect-safe header list, each against a reference. Keel's
 # url.c is linked for real (the oracle compares with its parse); the request
 # functions are stubbed in the harness, so no Keel client / mbedTLS link.
-fuzz/fuzz_http_guard: fuzz/fuzz_http_guard.c fuzz/fuzz_http_guard_stubs.c fuzz/fuzz_meter_stubs.c $(SRCDIR)/hull/cap/http.c $(SRCDIR)/hull/cap/audit.c $(SRCDIR)/hull/utils/alloc.c $(SRCDIR)/hull/utils/host_match.c $(SRCDIR)/hull/shared/http_unix.c $(SH_JSON_DIR)/sh_json.c $(SH_ARENA_DIR)/sh_arena.c $(VENDDIR)/log.c/log.c vendor/keel/src/url.c vendor/keel/src/kl_cstr.c
+fuzz/fuzz_http_guard: fuzz/fuzz_http_guard.c fuzz/fuzz_http_guard_stubs.c fuzz/fuzz_meter_stubs.c $(SRCDIR)/hull/cap/http.c $(SRCDIR)/hull/cap/audit.c $(SRCDIR)/hull/utils/alloc.c $(SRCDIR)/hull/utils/host_match.c $(SRCDIR)/hull/shared/http_unix.c $(SRCDIR)/hull/shared/unix_path.c $(SH_JSON_DIR)/sh_json.c $(SH_ARENA_DIR)/sh_arena.c $(VENDDIR)/log.c/log.c vendor/keel/src/url.c vendor/keel/src/kl_cstr.c
 	$(CC) $(FUZZ_CFLAGS) -Ivendor/keel/include -Ivendor/keel/src -I$(VENDDIR)/log.c -o $@ $^
 
 # DSN redaction for error messages (cap/db_select.c, audits 9 / 10): the
@@ -1548,7 +1561,7 @@ fuzz-js-source: fuzz/fuzz_js_source build/fuzz-corpus/js_source
 fuzz: fuzz/fuzz_sh_json fuzz/fuzz_path_normalize fuzz/fuzz_mime_sniff fuzz/fuzz_host_match fuzz/fuzz_encoding fuzz/fuzz_pgwire fuzz/fuzz_pg_dsn fuzz/fuzz_pg_rewrite fuzz/fuzz_mysqlwire fuzz/fuzz_mysql_dsn fuzz/fuzz_respwire fuzz/fuzz_valkey_dsn fuzz/fuzz_span_sdk fuzz/fuzz_span_window fuzz/fuzz_lua_source fuzz/fuzz_js_source fuzz/fuzz_ssh \
       fuzz/fuzz_log_escape fuzz/fuzz_http_guard fuzz/fuzz_sql_kw fuzz/fuzz_dsn_redact fuzz/fuzz_mysql_stmt \
       fuzz/fuzz_wasm_log_escape fuzz/fuzz_migrate_name fuzz/fuzz_pg_msg fuzz/fuzz_mysql_rows \
-      fuzz/fuzz_plain_value fuzz/fuzz_exec_policy fuzz/fuzz_exec_slot
+      fuzz/fuzz_plain_value fuzz/fuzz_exec_policy fuzz/fuzz_exec_slot fuzz/fuzz_unix_match
 
 # Time-boxed run over the seed corpora (what CI runs). FUZZ_TIME overrides.
 fuzz-run: fuzz
@@ -1579,6 +1592,7 @@ fuzz-run: fuzz
 	./fuzz/fuzz_plain_value fuzz/corpus_plain_value/ -max_total_time=$(FUZZ_TIME)
 	./fuzz/fuzz_exec_policy fuzz/corpus_exec_policy/ -max_total_time=$(FUZZ_TIME)
 	./fuzz/fuzz_exec_slot fuzz/corpus_exec_slot/ -max_total_time=$(FUZZ_TIME)
+	./fuzz/fuzz_unix_match fuzz/corpus_unix_match/ -max_total_time=$(FUZZ_TIME)
 	$(MAKE) fuzz-lua-source FUZZ_TIME=$(FUZZ_TIME)   # stages the full .lua corpus first
 	$(MAKE) fuzz-js-source FUZZ_TIME=$(FUZZ_TIME)    # stages the full .js corpus first
 
@@ -1692,6 +1706,13 @@ e2e-host-port: $(BUILDDIR)/hull
 
 e2e-http-unix: $(BUILDDIR)/hull
 	sh tests/e2e_http_unix.sh
+
+# hull/net/unix-socket: one exchange over a declared Unix-domain socket (wildcard,
+# @state/, app-relative), the denied / too_large / timeout / connect_failed
+# outcomes and the load-time refusals. Both runtimes, sandboxed.
+.PHONY: e2e-unix-exchange
+e2e-unix-exchange: $(BUILDDIR)/hull
+	sh tests/e2e_unix_exchange.sh
 
 # hull/exec PR 1 (docs/design/exec_broker.md): the manifest's exec section,
 # the argument matcher and the hull test stubs, both runtimes.

@@ -21,6 +21,7 @@
 #include "hull/cap/exec.h"
 #include "hull/shared/fs_util.h"  /* hl_dsn_file_path */         /* a command's manifest.fs (rootless) */
 #include "hull/shared/host.h"   /* hl_host_path_too_broad */
+#include "hull/shared/unix_path.h"  /* net.unix_socket.paths: wildcard entries */
 #include "hull/limits/gpu.h"     /* HL_GPU_MAX_DEVICES */
 #include "log.h"
 #ifdef HL_ENABLE_DB
@@ -276,6 +277,39 @@ int hl_sandbox_resolve_grant(const char *app_dir, const char *relpath,
     return 0;
 }
 
+int hl_sandbox_unix_socket_regex(const char *path, char *out, size_t out_size)
+{
+    if (!path || !out || out_size < 4) return -1;
+    if (!hl_unix_entry_has_wildcard(path)) return 0;
+    size_t o = 0;
+    out[o++] = '^';
+    for (const char *p = path; *p; p++) {
+        int whole = *p == '*' && (p == path || p[-1] == '/') &&
+                    (p[1] == '\0' || p[1] == '/');
+        const char *piece = NULL;
+        char one[3] = { 0 };
+        if (whole) {
+            piece = "[^/.][^/]*";
+        } else if (*p == '"' || *p == '\\' || (unsigned char)*p < 0x20) {
+            return -1;   /* never in a validated entry */
+        } else if (strchr(".[]()+?{}|^$*", *p)) {
+            one[0] = '\\';
+            one[1] = *p;
+            piece = one;
+        } else {
+            one[0] = *p;
+            piece = one;
+        }
+        size_t n = strlen(piece);
+        if (o + n + 2 > out_size) return -1;
+        memcpy(out + o, piece, n);
+        o += n;
+    }
+    out[o++] = '$';
+    out[o] = '\0';
+    return 1;
+}
+
 /* ── Platform pledge/unveil providers ──────────────────────────────── */
 
 #if defined(__COSMOPOLITAN__)
@@ -448,8 +482,8 @@ static int hl_macos_hardened_runtime_active(void)
  * pairs passed to sandbox_init_with_parameters().
  */
 
-#define SEATBELT_PROFILE_SIZE  8192
-#define SEATBELT_MAX_PARAMS    256   /* key-value pairs + NULL terminator */
+#define SEATBELT_PROFILE_SIZE  16384
+#define SEATBELT_MAX_PARAMS    320   /* key-value pairs + NULL terminator */
 #define SEATBELT_PATH_SIZE     4096  /* max path length for resolved paths */
 
 /* realpath(3) writes up to PATH_MAX bytes - assert our buffer is large enough */
@@ -805,13 +839,14 @@ static int seatbelt_build_profile(const HlSandboxPolicy *policy,
                  "(allow system-socket)\n");
         if (!policy->allow_bind)
             SBPL_LIT("(deny network-bind)\n");
-    } else if (policy->network_outbound || policy->unix_socket_count > 0) {
+    } else if (policy->network_outbound || policy->unix_socket_count > 0 ||
+               policy->local_socket_count > 0) {
         SBPL_LIT("; Network (outbound only - CLI mode)\n"
                  "(allow system-socket)\n");
     }
     if (policy->network_outbound) {
         SBPL_LIT("(allow network-outbound)\n");
-    } else if (policy->unix_socket_count > 0) {
+    } else if (policy->unix_socket_count > 0 || policy->local_socket_count > 0) {
         /* http.unix_sockets (#1228): exactly the declared sockets. */
         static const char *const ukey[] = {
             "USOCK_0", "USOCK_1", "USOCK_2", "USOCK_3", "USOCK_4", "USOCK_5",
@@ -826,6 +861,32 @@ static int seatbelt_build_profile(const HlSandboxPolicy *policy,
             PARAM_ADD(ukey[k], policy->unix_sockets[k]);
             SBPL_FMT("(allow network-outbound (remote unix-socket "
                      "(path-literal (param \"%s\"))))\n", ukey[k]);
+        }
+        /* net.unix_socket.paths (hull/net/unix-socket): a plain entry by literal, a wildcard one
+         * as a regex in which "*" is one component that does not start
+         * with '.' (as the capability layer's matcher reads it). */
+        static const char *const lkey[] = {
+            "LSOCK_0", "LSOCK_1", "LSOCK_2", "LSOCK_3", "LSOCK_4", "LSOCK_5",
+            "LSOCK_6", "LSOCK_7", "LSOCK_8", "LSOCK_9", "LSOCK_10", "LSOCK_11",
+            "LSOCK_12", "LSOCK_13", "LSOCK_14", "LSOCK_15",
+        };
+        int ln = policy->local_socket_count;
+        if (ln > (int)(sizeof lkey / sizeof lkey[0])) return -1;
+        if (ln > 0) SBPL_LIT("; net.unix_socket.paths\n");
+        for (int k = 0; k < ln; k++) {
+            const char *lp = policy->local_sockets ? policy->local_sockets[k] : NULL;
+            if (!lp) return -1;
+            char rx[512];
+            int wild = hl_sandbox_unix_socket_regex(lp, rx, sizeof rx);
+            if (wild < 0) return -1;
+            if (!wild) {
+                PARAM_ADD(lkey[k], lp);
+                SBPL_FMT("(allow network-outbound (remote unix-socket "
+                         "(path-literal (param \"%s\"))))\n", lkey[k]);
+            } else {
+                SBPL_FMT("(allow network-outbound (remote unix-socket "
+                         "(regex #\"%s\")))\n", rx);
+            }
         }
     }
     SBPL_LIT("\n");
@@ -1951,7 +2012,8 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
     /* http.unix_sockets (#1228): AF_UNIX sockets. network_outbound already
      * adds `unix` with the DNS promises on Linux. */
     if (plen > 0 && (size_t)plen < sizeof(promises) &&
-        policy->unix_socket_count > 0 && !policy->network_outbound) {
+        (policy->unix_socket_count > 0 || policy->local_socket_count > 0) &&
+        !policy->network_outbound) {
         int n = snprintf(promises + plen, sizeof(promises) - (size_t)plen,
                          " unix");
         if (n > 0) plen += n;

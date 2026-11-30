@@ -3,6 +3,7 @@ fuzz_sh_json
 fuzz_path_normalize
 fuzz_mime_sniff
 fuzz_host_match
+fuzz_unix_match
 fuzz_pgwire
 fuzz_pg_dsn
 fuzz_pg_rewrite

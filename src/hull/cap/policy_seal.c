@@ -12,6 +12,7 @@
 #include "hull/cap/fs.h"
 #include "hull/cap/fs_policy.h"
 #include "hull/cap/env.h"
+#include "hull/cap/unix_sock.h"   /* HlUnixSockSet */
 #include "hull/tls_transport.h"   /* HlClientTls, KlTlsConfig */
 #ifdef HL_ENABLE_HTTP_CLIENT
 #include "hull/cap/http.h"
@@ -93,6 +94,7 @@ int hl_policy_seal_cap_configs(HlRuntime *rt, ShSealArena *arena)
         need += hl_fs_policy_sealed_size(rt->fs_cfg->policy);
     }
     if (rt->env_cfg) need += sizeof(HlEnvConfig) + 16;
+    if (rt->unix_sockets) need += sizeof(HlUnixSockSet) + 16;
     /* The outbound TLS config: its `factory` pointer is called for every
      * TLS connection, so it is a control-flow target, not only policy. One
      * sealed copy serves client_tls, http and smtp. */
@@ -126,6 +128,13 @@ int hl_policy_seal_cap_configs(HlRuntime *rt, ShSealArena *arena)
     if (rt->env_cfg) {
         env = HL_SEAL_DUP(arena, rt->env_cfg, HlEnvConfig);
         if (!env) goto fail;
+    }
+    /* net.unix_socket.paths: read on every unixSocket.exchange (the set is self-contained:
+     * its strings are copies). */
+    HlUnixSockSet *usock = NULL;
+    if (rt->unix_sockets) {
+        usock = HL_SEAL_DUP(arena, rt->unix_sockets, HlUnixSockSet);
+        if (!usock) goto fail;
     }
 
     /* The TLS config every client uses, copied once; each config that
@@ -163,6 +172,7 @@ int hl_policy_seal_cap_configs(HlRuntime *rt, ShSealArena *arena)
 
     if (fs)   rt->fs_cfg     = fs;
     if (env)  rt->env_cfg    = env;
+    if (usock) rt->unix_sockets = usock;
     if (ctls) rt->client_tls = ctls;
 #ifdef HL_ENABLE_HTTP_CLIENT
     if (http) rt->http_cfg = http;

@@ -229,7 +229,7 @@ declare namespace Hull {
         | "hull/db" | "hull/email" | "hull/encoding" | "hull/env" | "hull/exec" | "hull/fs" | "hull/gpu"
         | "hull/http-client" | "hull/http-server" | "hull/i18n" | "hull/image"
         | "hull/inspect" | "hull/jobs" | "hull/json" | "hull/jwt" | "hull/kv" | "hull/log"
-        | "hull/logx" | "hull/mime" | "hull/path" | "hull/qrcode" | "hull/retry"
+        | "hull/logx" | "hull/mime" | "hull/net/unix-socket" | "hull/path" | "hull/qrcode" | "hull/retry"
         | "hull/search" | "hull/smtp" | "hull/sse-client" | "hull/ssh" | "hull/template"
         | "hull/time" | "hull/timers" | "hull/tui" | "hull/uuid" | "hull/validate"
         | "hull/web/attachment-serve" | "hull/web/auth-flows" | "hull/web/auth-health"
@@ -404,6 +404,21 @@ declare namespace Hull {
              * (`http+unix://%40state%2Finfer.sock/v1/infer`).
              */
             unixSockets?: string[];
+        };
+        /** Raw transport primitives (`hull/net/*`). */
+        net?: {
+            /** The Unix-domain sockets `hull:net:unix-socket`'s `unixSocket.exchange` may dial. */
+            unixSocket?: {
+                /**
+                 * At most 16: an absolute path, `"@state/<rel>"` or an app-relative
+                 * path, as `http.unixSockets`; a component that is exactly `*`
+                 * stands for one path component (`"/run/svc/*\/whole.sock"`), never
+                 * the socket's own name. A non-empty list is what admits
+                 * `hull/net/unix-socket`. Not supported on Windows: an app that
+                 * declares one refuses to start there.
+                 */
+                paths?: string[];
+            };
         };
         /** Content-Security-Policy `res.html` adds, or `false` for none. */
         csp?: string | false;

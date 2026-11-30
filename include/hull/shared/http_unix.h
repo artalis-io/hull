@@ -21,6 +21,9 @@
  * second line on macOS; on Linux, Landlock cannot restrict connect(2) by
  * path, so the capability layer is the boundary there.
  *
+ * The entry rules, resolution and the on-disk check are shared with the
+ * manifest's net.unix_socket.paths (shared/unix_path.h).
+ *
  * Base-resident (rides CAP_OBJS): the manifest's load check uses it, and the
  * HTTP feature archive's dial paths.
  *
@@ -31,9 +34,9 @@
 
 #include <stddef.h>
 
-/* sun_path is 104 bytes on macOS and the BSDs, 108 on Linux: the smaller one,
- * NUL included, so a path that resolves fits everywhere. */
-#define HL_HTTP_UNIX_PATH_MAX 104
+#include "hull/shared/unix_path.h"   /* the entry rules, shared with net.unix_socket.paths */
+
+#define HL_HTTP_UNIX_PATH_MAX HL_UNIX_PATH_MAX
 #define HL_HTTP_UNIX_MAX      16
 
 typedef struct HlHttpUnixSet {

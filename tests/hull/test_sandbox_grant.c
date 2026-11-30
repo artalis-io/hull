@@ -632,4 +632,121 @@ UTEST(sandbox_bind, seatbelt_refuses_bind_after_the_listener)
     EXPECT_TRUE(strstr(buf, "network-bind") == NULL);
     EXPECT_EQ(run_bind_child(buf, params), 1);
 }
+
+#include <sys/un.h>
+
+static int unix_listen(const char *path)
+{
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
+    if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 4) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int unix_connect(const char *path)
+{
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
+    int rc = connect(fd, (struct sockaddr *)&a, sizeof a);
+    int e = errno;
+    close(fd);
+    errno = e;
+    return rc;
+}
+
+/* In a child: apply the profile, connect to each path. Exit status: bit k
+ * set when connect k succeeded; 64 + n on a setup failure. */
+static int run_unix_child(const char *profile, const char **params,
+                          const char *const *paths, int n)
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        char *err = NULL;
+        if (sandbox_init_with_parameters(profile, 0, params, &err) != 0) _exit(64);
+        int bits = 0;
+        for (int k = 0; k < n; k++)
+            if (unix_connect(paths[k]) == 0) bits |= 1 << k;
+        _exit(bits);
+    }
+    int st = 0;
+    if (pid < 0 || waitpid(pid, &st, 0) != pid || !WIFEXITED(st)) return -1;
+    return WEXITSTATUS(st);
+}
+
+/* hull/net/unix-socket: Seatbelt lets the process reach exactly the declared sockets -
+ * a plain entry by literal, a wildcard one by a regex in which "*" is one
+ * component not starting with '.' - and no other. */
+UTEST(sandbox_unix_sockets, seatbelt_grants_exactly_the_declared)
+{
+    char root[64];
+    snprintf(root, sizeof root, "/tmp/hsu.XXXXXX");
+    ASSERT_TRUE(mkdtemp(root) != NULL);
+    char real[PATH_MAX];
+    ASSERT_TRUE(realpath(root, real) != NULL);
+    char d[6][128], plain[128], w[128];
+    const char *sub[] = { "w", "w/a", "w/b", "w/.h", "w/a/deeper", "x" };
+    for (int i = 0; i < 6; i++) {
+        snprintf(d[i], sizeof d[i], "%s/%s", real, sub[i]);
+        ASSERT_EQ(0, mkdir(d[i], 0700));
+    }
+    snprintf(plain, sizeof plain, "%s/x/p.sock", real);
+    snprintf(w, sizeof w, "%s/w/*/s.sock", real);
+    char s_a[128], s_b2[128], s_hid[128], s_deep[128], s_other[128];
+    snprintf(s_a, sizeof s_a, "%s/w/a/s.sock", real);
+    snprintf(s_b2, sizeof s_b2, "%s/w/b/t.sock", real);
+    snprintf(s_hid, sizeof s_hid, "%s/w/.h/s.sock", real);
+    snprintf(s_deep, sizeof s_deep, "%s/w/a/deeper/s.sock", real);
+    snprintf(s_other, sizeof s_other, "%s/x/q.sock", real);
+    const char *paths[] = { plain, s_a, s_b2, s_hid, s_deep, s_other };
+    int fds[6];
+    for (int i = 0; i < 6; i++) ASSERT_TRUE((fds[i] = unix_listen(paths[i])) >= 0);
+
+    static char buf[16384];
+    const char *params[320];
+    HlSandboxPolicy p;
+    hl_sandbox_policy_from_manifest(&p, NULL);
+    const char *socks[] = { plain, w };
+    p.local_sockets = socks;
+    p.local_socket_count = 2;
+    ASSERT_EQ(hl_sandbox_seatbelt_profile_for_test(&p, NULL, 0, buf, sizeof buf,
+                                                   params, 320), 0);
+    EXPECT_TRUE(strstr(buf, "(allow network-outbound)") == NULL);
+    EXPECT_TRUE(strstr(buf, "(path-literal (param \"LSOCK_0\"))") != NULL);
+    EXPECT_TRUE(strstr(buf, "/w/[^/.][^/]*/s\\.sock$\")))") != NULL);
+    /* plain and w/a/s.sock only: not another name, a dot directory, a
+     * deeper path or an undeclared socket. */
+    EXPECT_EQ(run_unix_child(buf, params, paths, 6), 0x3);
+
+    for (int i = 0; i < 6; i++) { close(fds[i]); unlink(paths[i]); }
+    for (int i = 5; i >= 0; i--) rmdir(d[i]);
+    rmdir(real);
+}
 #endif
+
+/* hull/net/unix-socket: a wildcard net.unix_socket.paths entry reaches Seatbelt as an anchored
+ * regex, every metacharacter escaped, each "*" component one component that
+ * does not start with '.'; a plain entry is granted by literal. */
+UTEST(sandbox_unix_sockets, wildcard_regex)
+{
+    char rx[512];
+    EXPECT_EQ(0, hl_sandbox_unix_socket_regex("/run/x/whole.sock", rx, sizeof rx));
+    ASSERT_EQ(1, hl_sandbox_unix_socket_regex("/run/hs-tp.watch/*/whole.sock", rx,
+                                              sizeof rx));
+    EXPECT_STREQ("^/run/hs-tp\\.watch/[^/.][^/]*/whole\\.sock$", rx);
+    ASSERT_EQ(1, hl_sandbox_unix_socket_regex("/a/*/(b)+[c]/*/s.sock", rx, sizeof rx));
+    EXPECT_STREQ("^/a/[^/.][^/]*/\\(b\\)\\+\\[c\\]/[^/.][^/]*/s\\.sock$", rx);
+    /* A byte a validated entry never holds, and an overflow, are refused. */
+    EXPECT_EQ(-1, hl_sandbox_unix_socket_regex("/a/*/x\"y.sock", rx, sizeof rx));
+    EXPECT_EQ(-1, hl_sandbox_unix_socket_regex("/a/*/b.sock", rx, 8));
+}
