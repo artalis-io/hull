@@ -182,6 +182,40 @@ static int record_migration(HlDbHandle *h, const char *name,
 
 /* ── Execute a single migration ───────────────────────────────────── */
 
+/* The run's held notes (hl_migrate_run_ex), or NULL: logged at once. One
+ * migration run at a time per thread. */
+static _Thread_local HlMigrateLog *g_mig_log;
+
+/* by_other: "NAME: applied by another process", else "applied: NAME". */
+static void mig_note(const char *name, int by_other)
+{
+    char line[512];
+    int n = by_other ? snprintf(line, sizeof line, "%s: applied by another process", name)
+                     : snprintf(line, sizeof line, "applied: %s", name);
+    if (n < 0) return;
+    if (!g_mig_log) { log_info("[hull:migrate] %s", line); return; }
+    log_debug("[hull:migrate] %s (held until the database is kept)", line);
+    size_t len = strlen(line) + 1;
+    if (len > sizeof g_mig_log->buf - g_mig_log->len) { g_mig_log->dropped++; return; }
+    memcpy(g_mig_log->buf + g_mig_log->len, line, len);
+    g_mig_log->len += len;
+    g_mig_log->held++;
+}
+
+void hl_migrate_log_flush(HlMigrateLog *l)
+{
+    if (!l) return;
+    for (size_t off = 0; off < l->len; off += strlen(l->buf + off) + 1)
+        log_info("[hull:migrate] %s", l->buf + off);
+    if (l->dropped) log_info("[hull:migrate] ... and %u more", l->dropped);
+    hl_migrate_log_drop(l);
+}
+
+void hl_migrate_log_drop(HlMigrateLog *l)
+{
+    if (l) memset(l, 0, sizeof *l);
+}
+
 static int execute_migration(HlDbHandle *h, const char *name,
                              const char *sql, size_t sql_len)
 {
@@ -247,7 +281,7 @@ static int execute_migration(HlDbHandle *h, const char *name,
         if (r.found) {
             hl_db_rollback(h);
             free(sql_copy);
-            log_info("[hull:migrate] %s: applied by another process", name);
+            mig_note(name, 1);
             return 0;
         }
     }
@@ -280,7 +314,7 @@ static int execute_migration(HlDbHandle *h, const char *name,
         return -1;
     }
 
-    log_info("[hull:migrate] applied: %s", name);
+    mig_note(name, 0);
     return 1; /* 1 = applied */
 }
 
@@ -660,6 +694,11 @@ static int migrate_run_locked(HlDbHandle *handle, const HlVfs *vfs);
 
 int hl_migrate_run(HlDbHandle *handle, const HlVfs *vfs)
 {
+    return hl_migrate_run_ex(handle, vfs, NULL);
+}
+
+int hl_migrate_run_ex(HlDbHandle *handle, const HlVfs *vfs, HlMigrateLog *log)
+{
     /* The tracking table + SQL all flow through the HlDbBackend vtable, so
      * the runner works on any wired backend (SQLite file or Postgres). No
      * backend at all (compute-only build / --no-db) means nothing to do. */
@@ -679,7 +718,10 @@ int hl_migrate_run(HlDbHandle *handle, const HlVfs *vfs)
      * authorizer's `_hull_*` check; the migration files themselves run
      * untrusted (migration_apply, audit 39). */
     int ns_prev = hl_cap_db_ns_trust(1);
+    HlMigrateLog *log_prev = g_mig_log;
+    g_mig_log = log;
     int rc = migrate_run_locked(handle, vfs);
+    g_mig_log = log_prev;
     hl_cap_db_ns_restore(ns_prev);
     hl_db_budget_restore(budget);
     mig_unlock(handle, kind);
