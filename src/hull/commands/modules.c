@@ -50,6 +50,7 @@ static const struct {
     { HL_MOD_CAP_IMAGE,       "build:image"      },
     { HL_MOD_CAP_NET,         "build:net"        },
     { HL_MOD_CAP_EXEC,        "exec"             },
+    { HL_MOD_CAP_UNIX,        "unix.sockets"     },
     { 0, NULL }
 };
 

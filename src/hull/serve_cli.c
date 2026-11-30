@@ -48,6 +48,7 @@
 #include "hull/cap/fs_resolve.h"   /* hl_fs_reserve_root_path (audit 42) */
 #include "hull/cap/env.h"
 #include "hull/cap/audit.h"
+#include "hull/cap/unix_sock.h"     /* unix.sockets (hull/unix) */
 #include "hull/cap/policy_seal.h"   /* hl_policy_seal_* - every build seals its policy */
 #include "hull/cap/gpu.h"           /* hl_gpu_ctx_open (cap/gpu_setup.c) */
 #include "hull/cap/gpu_helper.h"
@@ -1015,6 +1016,16 @@ int hull_serve(int argc, char **argv)
             sandbox_policy.unix_socket_count = un;
         }
 #endif
+        /* unix.sockets, resolved by the app context (hull/unix): the
+         * sockets the kernel grant names. The sealed set outlives the apply. */
+        const char *lsock[HL_UNIX_SOCK_MAX];
+        {
+            const HlUnixSockSet *ls = rt->unix_sockets;
+            int ln = ls ? ls->count : 0;
+            for (int k = 0; k < ln; k++) lsock[k] = ls->resolved[k];
+            sandbox_policy.local_sockets      = ln ? lsock : NULL;
+            sandbox_policy.local_socket_count = ln;
+        }
 #ifdef HL_ENABLE_DB
         sandbox_policy.internal_db_path =
             hl_db_internal_sandbox_path(rt->db_registry);

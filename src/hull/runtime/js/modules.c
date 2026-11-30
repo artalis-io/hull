@@ -10,6 +10,7 @@
 
 #include "mod_buffer.h"
 #include "mod_exec.h"
+#include "mod_unix.h"
 #include "internal.h"  /* hl_js_request_register, hl_js_sse_register_class */
 #include "hull/cap/gpu.h"  /* hl_gpu_backend_present */
 #include "hull/cap/tui.h"  /* hl_tui_feature_register_js (composed-feature seam) */
@@ -104,6 +105,11 @@ int hl_js_register_modules(HlJS *js)
     /* Register hull:exec - declared commands, gated by the manifest's exec
      * section (docs/design/exec_broker.md) */
     if (hl_js_init_exec_module(js->ctx, js) != 0)
+        return -1;
+
+    /* Register hull:unix - one exchange over a declared Unix-domain socket,
+     * gated by the manifest's unix.sockets (cap/unix_sock.h) */
+    if (hl_js_init_unix_module(js->ctx, js) != 0)
         return -1;
 
     /* Register hull:tar module - pure format core; extract/pack use fs cap */

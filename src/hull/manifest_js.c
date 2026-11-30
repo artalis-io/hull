@@ -860,6 +860,31 @@ int hl_manifest_extract_js(JSContext *ctx, HlManifest *out, HlAllocator *alloc)
     }
     JS_FreeValue(ctx, http_val);
 
+    /* unix: { sockets: [...] }: the sockets unix.exchange may dial
+     * (hull/unix). Anything but an object holding an array of at most the cap
+     * of strings marks it invalid (refused at load). */
+    JSValue unix_val = mjs_own(ctx, manifest, "unix");
+    if (mjs_is_obj(ctx, unix_val)) {
+        JSValue arr = mjs_own(ctx, unix_val, "sockets");
+        if (!JS_IsUndefined(arr)) {
+            int32_t n = JS_IsArray(ctx, arr) == 1 ? mjs_len(ctx, arr) : -1;
+            if (n < 0 || n > HL_MANIFEST_MAX_UNIX_SOCKETS) out->unix_invalid = 1;
+            for (int32_t i = 0; !out->unix_invalid && i < n; i++) {
+                JSValue elem = mjs_elem(ctx, arr, (uint32_t)i);
+                const char *str = JS_IsString(elem) ? mjs_str(ctx, elem) : NULL;
+                const char *copy = str ? hl_manifest_strdup(alloc, str) : NULL;
+                if (str) JS_FreeCString(ctx, str);
+                if (copy) out->unix_sockets[out->unix_socket_count++] = copy;
+                else out->unix_invalid = 1;
+                JS_FreeValue(ctx, elem);
+            }
+        }
+        JS_FreeValue(ctx, arr);
+    } else if (!JS_IsUndefined(unix_val) && !JS_IsNull(unix_val)) {
+        out->unix_invalid = 1;
+    }
+    JS_FreeValue(ctx, unix_val);
+
     /* limits: { vmThread, vmThreadGraceMs, vmThreadCeilingMs, requestMs,
      * callbackMs }: --vm-thread from the manifest, and the app's run
      * deadlines (cap/run_watchdog.h). The numbers as for wasm (at least 1,

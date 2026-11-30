@@ -231,7 +231,7 @@ declare namespace Hull {
         | "hull/inspect" | "hull/jobs" | "hull/json" | "hull/jwt" | "hull/kv" | "hull/log"
         | "hull/logx" | "hull/mime" | "hull/path" | "hull/qrcode" | "hull/retry"
         | "hull/search" | "hull/smtp" | "hull/sse-client" | "hull/ssh" | "hull/template"
-        | "hull/time" | "hull/timers" | "hull/tui" | "hull/uuid" | "hull/validate"
+        | "hull/time" | "hull/timers" | "hull/tui" | "hull/unix" | "hull/uuid" | "hull/validate"
         | "hull/web/attachment-serve" | "hull/web/auth-flows" | "hull/web/auth-health"
         | "hull/web/cookie" | "hull/web/flash" | "hull/web/form" | "hull/web/htmx"
         | "hull/web/htmx/confirm" | "hull/web/htmx/form" | "hull/web/htmx/inline-edit"
@@ -398,6 +398,17 @@ declare namespace Hull {
              * (`http+unix://%40state%2Finfer.sock/v1/infer`).
              */
             unixSockets?: string[];
+        };
+        /** Unix-domain sockets `hull:unix`'s `unix.exchange` may dial. */
+        unix?: {
+            /**
+             * At most 16: an absolute path, `"@state/<rel>"` or an app-relative
+             * path, as `http.unixSockets`; a component that is exactly `*`
+             * stands for one path component (`"/run/svc/*\/whole.sock"`), never
+             * the socket's own name. A non-empty list is what admits
+             * `hull/unix`.
+             */
+            sockets?: string[];
         };
         /** Content-Security-Policy `res.html` adds, or `false` for none. */
         csp?: string | false;

@@ -232,6 +232,11 @@ static inline uint64_t hl_work_mime_units(size_t len)
 #define HL_WORK_HTTP_REQUEST_UNITS   16384u
 /* ws.connect: the same DNS / socket / connect / TLS work (audit 40). */
 #define HL_WORK_WS_CONNECT_UNITS     HL_WORK_HTTP_REQUEST_UNITS
+/* unix.exchange (hull/unix): socket, connect, the loop's watcher and timer,
+ * the reads, close - no DNS, no TLS. ~20-40 us measured for a local socket
+ * that answers at once; charged as 64 us, plus the request (1 per 8 bytes)
+ * before and the answer (1 per 8 bytes) when it arrives. */
+#define HL_WORK_UNIX_EXCHANGE_UNITS   4096u
 #define HL_WORK_X509_UNITS            1024u
 #define HL_WORK_TUI_UNITS               64u
 

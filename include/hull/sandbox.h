@@ -79,6 +79,14 @@ typedef struct HlSandboxPolicy {
     const char *const *unix_sockets;
     int                unix_socket_count;
 
+    /* unix.sockets, resolved (hull/unix, cap/unix_sock.h): granted as the
+     * http ones are - Seatbelt network-outbound to exactly these sockets (an
+     * entry holding a "*" component as a regex in which it stands for one
+     * component not starting with '.'), the Linux `unix` promise. Paths must
+     * outlive the apply call. */
+    const char *const *local_sockets;
+    int                local_socket_count;
+
     /* GPU access. If gpu == 0, no GPU paths are unveiled.
      * If gpu == 1 and gpu_device_count == 0, all devices are allowed.
      * If gpu_device_count > 0, gpu_devices[0..gpu_device_count) lists
@@ -366,6 +374,15 @@ int hl_sandbox_resolve_grant(const char *app_dir, const char *relpath,
 #define HL_SANDBOX_TTY_PATH_MAX  32
 int hl_sandbox_tty_path_ok(const char *path);
 int hl_sandbox_own_ttys(char out[HL_SANDBOX_TTY_MAX][HL_SANDBOX_TTY_PATH_MAX]);
+
+/*
+ * The Seatbelt regex for a resolved unix.sockets entry that holds a "*"
+ * component: anchored, every regex metacharacter escaped, each "*" component
+ * as "[^/.][^/]*". 1 with the regex in @p out, 0 when @p path has no
+ * wildcard (grant it by literal), -1 on overflow or a byte a validated entry
+ * never holds ('"', '\\', a control character).
+ */
+int hl_sandbox_unix_socket_regex(const char *path, char *out, size_t out_size);
 
 /*
  * Test seam: build the macOS Seatbelt profile for @p policy (no app dir, no

@@ -695,6 +695,33 @@ int hl_manifest_extract_lua(lua_State *L, HlManifest *out, HlAllocator *alloc)
     }
     lua_pop(L, 1); /* pop http */
 
+    /* unix = { sockets = { ... } }: the sockets unix.exchange may dial
+     * (hull/unix). Anything but a table holding a list of at most the cap of
+     * strings marks it invalid: refused at load, not shortened. */
+    lua_getfield(L, manifest_idx, "unix");
+    if (lua_istable(L, -1)) {
+        lua_getfield(L, -1, "sockets");
+        if (lua_istable(L, -1)) {
+            int us = lua_gettop(L);
+            lua_Integer n = (lua_Integer)lua_rawlen(L, us);
+            if (n > HL_MANIFEST_MAX_UNIX_SOCKETS) out->unix_invalid = 1;
+            for (lua_Integer i = 1; !out->unix_invalid && i <= n; i++) {
+                lua_rawgeti(L, us, i);
+                const char *copy = lua_type(L, -1) == LUA_TSTRING
+                    ? hl_manifest_strdup(alloc, mstr(L, -1)) : NULL;
+                if (copy) out->unix_sockets[out->unix_socket_count++] = copy;
+                else out->unix_invalid = 1;
+                lua_pop(L, 1);
+            }
+        } else if (!lua_isnil(L, -1)) {
+            out->unix_invalid = 1;
+        }
+        lua_pop(L, 1); /* pop sockets */
+    } else if (!lua_isnil(L, -1)) {
+        out->unix_invalid = 1;
+    }
+    lua_pop(L, 1); /* pop unix */
+
     /* limits = { vm_thread = true, vm_thread_grace_ms = N,
      *            vm_thread_ceiling_ms = N, request_ms = N, callback_ms = N }:
      * --vm-thread from the manifest, and the app's run deadlines
