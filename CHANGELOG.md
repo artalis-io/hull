@@ -8,6 +8,16 @@ release-artifact layout).
 
 ## [Unreleased]
 
+### Added
+
+<!-- anchor: fs-absolute -->
+
+<!-- anchor: self-identity -->
+
+<!-- anchor: log-record -->
+
+<!-- anchor: unix-socket -->
+
 ### Fixed
 
 - **No migration notes about a database that is thrown away.** With no `-d`, Hull opens and
