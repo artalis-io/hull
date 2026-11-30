@@ -71,6 +71,7 @@
 #include <time.h>
 #include "hull/shared/async_backend.h"
 #include "log.h"                /* log_add_callback (lua_task tests) */
+#include "hull/shared/log_record.h"   /* hl_log_record_source */
 #include "hull/shared/async.h"      /* HlAsyncCont */
 #include "hull/worker_db.h"   /* hl_deep_copy_params */
 #include "hull/utils/alloc.h"   /* hl_free_const */
@@ -15102,6 +15103,155 @@ UTEST(lua_audit24, log_escapes_cr_lf)
         "for i = 1, 64 do log.debug(s) end return 1",
         100000, err, sizeof err), LUA_OK);
     log_set_quiet(false);
+    cleanup_lua_caps();
+}
+
+/* log.record (include/hull/shared/log_record.h): one bare JSON object per
+ * line, encoded in C from raw table reads. The collector takes the line the
+ * record event carries (the installed callbacks print exactly it). */
+static char g_lrec[1 << 17];
+static int  g_lrec_n;
+static void lrec_collect(log_Event *ev)
+{
+    if (ev->file != hl_log_record_source()) return;
+    const char *s = va_arg(ev->ap, const char *);
+    size_t n = strlen(g_lrec);
+    snprintf(g_lrec + n, sizeof g_lrec - n, "%s", s ? s : "");
+    g_lrec_n++;
+}
+
+static void lrec_reset(void)
+{
+    static int registered;
+    if (!registered) {
+        log_add_callback(lrec_collect, NULL, LOG_TRACE);
+        registered = 1;
+    }
+    g_lrec[0] = '\0';
+    g_lrec_n = 0;
+}
+
+UTEST(lua_log_record, one_bare_line_escaped_and_valid_utf8)
+{
+    init_lua_with_caps();
+    ASSERT_TRUE(lua_initialized);
+    lrec_reset();
+    char err[512];
+    log_set_quiet(true);
+    EXPECT_EQ_MSG(audit10_run(
+        "local log = require('hull.log') "
+        "log.record({ msg = 'a\\nb\\r\\t\\27[31m\\127\\194\\155\\0z', "
+        "  bad = 'x\\255\\192y', n = 42, neg = -7, f = 0.1, big = 1e300, "
+        "  inf = math.huge, ok = true, no = false, "
+        "  arr = { 1, 'two', { k = 'v' } }, empty = {}, "
+        "  ['q\"\\\\'] = 'utf8 \\u{e9}\\u{1F600}' }) "
+        "return 1",
+        HL_DEFAULT_INSTRUCTIONS, err, sizeof err), LUA_OK, err);
+    log_set_quiet(false);
+    EXPECT_EQ(g_lrec_n, 1);
+    /* Keys sorted, nested empty table an array, everything escaped. */
+    EXPECT_STREQ(g_lrec,
+        "{\"arr\":[1,\"two\",{\"k\":\"v\"}],\"bad\":\"x\\ufffd\\ufffdy\","
+        "\"big\":1e+300,\"empty\":[],\"f\":0.1,\"inf\":null,"
+        "\"msg\":\"a\\nb\\r\\t\\u001b[31m\\u007f\\u009b\\u0000z\","
+        "\"n\":42,\"neg\":-7,\"no\":false,\"ok\":true,"
+        "\"q\\\"\\\\\":\"utf8 \xc3\xa9\xf0\x9f\x98\x80\"}\n");
+    /* Exactly one line, no raw control byte. */
+    EXPECT_EQ(strchr(g_lrec, '\n'), g_lrec + strlen(g_lrec) - 1);
+    for (const char *p = g_lrec; *p && *p != '\n'; p++)
+        EXPECT_TRUE((unsigned char)*p >= 0x20 && (unsigned char)*p != 0x7f);
+
+    /* An empty top-level table is an object. */
+    lrec_reset();
+    log_set_quiet(true);
+    EXPECT_EQ(audit10_run("require('hull.log').record({}) return 1",
+                          HL_DEFAULT_INSTRUCTIONS, err, sizeof err), LUA_OK);
+    log_set_quiet(false);
+    EXPECT_STREQ(g_lrec, "{}\n");
+    cleanup_lua_caps();
+}
+
+UTEST(lua_log_record, metamethods_never_run)
+{
+    init_lua_with_caps();
+    ASSERT_TRUE(lua_initialized);
+    lrec_reset();
+    char err[512];
+    log_set_quiet(true);
+    EXPECT_EQ_MSG(audit10_run(
+        "local log = require('hull.log') "
+        "local inner = setmetatable({}, { __index = function() error('idx') end }) "
+        "log.record(setmetatable({ a = 1, i = inner }, { "
+        "  __pairs = function() error('pairs ran') end, "
+        "  __index = function() error('index ran') end, "
+        "  __len = function() error('len ran') end })) "
+        "return 1",
+        HL_DEFAULT_INSTRUCTIONS, err, sizeof err), LUA_OK, err);
+    log_set_quiet(false);
+    EXPECT_STREQ(g_lrec, "{\"a\":1,\"i\":[]}\n");
+    cleanup_lua_caps();
+}
+
+UTEST(lua_log_record, refusals_write_nothing)
+{
+    init_lua_with_caps();
+    ASSERT_TRUE(lua_initialized);
+    lrec_reset();
+    static const struct { const char *code, *msg; } cases[] = {
+        { "local t = {} t.self = t log.record(t)", "contains a cycle" },
+        { "local t = { a = {} } t.a.b = { c = t.a } log.record(t)",
+          "contains a cycle" },
+        { "local d = {} local c = d for i = 1, 40 do c.n = {} c = c.n end "
+          "log.record(d)", "nests deeper than 32" },
+        { "log.record({ s = string.rep('x', 65536) })", "larger than 65536" },
+        { "local a = {} for i = 1, 70000 do a[i] = 0 end log.record({ a = a })",
+          "larger than 65536" },
+        { "log.record({ 1, 2 })", "must be an object" },
+        { "log.record('s')", "must be an object" },
+        { "log.record(nil)", "must be an object" },
+        { "log.record({ f = print })", "cannot represent" },
+        { "log.record({ co = coroutine.create(print) })", "cannot represent" },
+        { "log.record({ [1] = 'a', b = 2 })", "non-string key" },
+        { "log.record({ [true] = 1 })", "non-string key" },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char code[512], err[512];
+        snprintf(code, sizeof code,
+                 "local log = require('hull.log') %s return 1", cases[i].code);
+        EXPECT_NE(audit10_run(code, HL_DEFAULT_INSTRUCTIONS, err, sizeof err),
+                  LUA_OK);
+        EXPECT_NE_MSG(strstr(err, "log.record: "), NULL, err);
+        EXPECT_NE_MSG(strstr(err, cases[i].msg), NULL, err);
+    }
+    EXPECT_EQ(g_lrec_n, 0);
+    /* Just under the cap fits: 65536 bytes of JSON in all. */
+    char err[512];
+    log_set_quiet(true);
+    EXPECT_EQ_MSG(audit10_run(
+        "require('hull.log').record({ s = string.rep('x', 65536 - 8) }) "
+        "return 1", HL_DEFAULT_INSTRUCTIONS, err, sizeof err), LUA_OK, err);
+    log_set_quiet(false);
+    EXPECT_EQ(g_lrec_n, 1);
+    EXPECT_EQ(strlen(g_lrec), (size_t)65536 + 1);
+    cleanup_lua_caps();
+}
+
+UTEST(lua_log_record, charged_to_the_budget)
+{
+    init_lua_with_caps();
+    ASSERT_TRUE(lua_initialized);
+    lrec_reset();
+    char err[512];
+    log_set_quiet(true);
+    /* An empty record costs the call and record floors: 1000 of them are
+     * past a 100000-instruction limit. */
+    EXPECT_NE(audit10_run(
+        "local log = require('hull.log') "
+        "for i = 1, 1000 do log.record({}) end return 1",
+        100000, err, sizeof err), LUA_OK);
+    log_set_quiet(false);
+    EXPECT_NE_MSG(strstr(err, "limit"), NULL, err);
+    EXPECT_LT(g_lrec_n, 1000);
     cleanup_lua_caps();
 }
 

@@ -2330,6 +2330,57 @@ deadline) disables abandonment. Cost: every entry is handed between two
 threads (about 15 us), which roughly halves the throughput of a trivial
 handler and is noise for one doing real work.
 
+### Structured log records (`log.record`)
+
+`log.info` / `warn` / `error` / `debug` write a log line with a time, a level
+and an `[app]` tag in front. For a log a program reads (one JSON object per
+request, stored by journald and read with `journalctl -u app -o cat | jq`),
+`log.record` writes the object itself as ONE line on stderr, with no prefix:
+
+```lua
+local log = require("hull.log")       -- manifest: "hull/log@1"
+log.record({ event = "request", path = req.path, status = 200, ms = 12.5 })
+-- {"event":"request","ms":12.5,"path":"/v1/chat","status":200}
+```
+
+```javascript
+import { log } from "hull:log";
+log.record({ event: "request", path: req.path, status: 200, ms: 12.5 });
+// {"event":"request","path":"/v1/chat","status":200,"ms":12.5}
+```
+
+Hull encodes the JSON in C; no app code runs while it does (no `__index`,
+`__pairs` or `__tostring` in Lua; no getter, `toJSON` or Proxy trap in JS).
+
+| | Lua | JavaScript |
+|---|---|---|
+| The record | a table that is an object (an empty table is `{}`) | a plain object (`{}`, a class instance, `Object.create(null)`) |
+| Objects | string keys only, written sorted | own enumerable string keys, in their order; an `undefined` property is left out |
+| Arrays | a table with keys exactly `1..#t` (a nested empty table is `[]`) | an array; a hole or `undefined` is `null` |
+| Numbers | integers as integers; NaN / inf as `null` | as `JSON.stringify` writes them; NaN / Infinity as `null`; a BigInt as its digits |
+| Refused | a function, userdata, coroutine; a table mixing array and string keys | a function, symbol, accessor, Proxy, Date, Map or any other non-plain object |
+
+Strings are written as valid JSON whatever their bytes: every control
+character (C0, DEL and the C1 range U+0080-U+009F) is a `\u` escape, and each
+byte that is not part of well-formed UTF-8 (a JS lone surrogate included) is
+`�`. The line holds no raw control byte, so it is also safe on a
+terminal.
+
+Limits: at most 65536 bytes of JSON, 65536 values (and keys) visited and 32
+levels of nesting; a cycle is refused. Past a limit, or for a refused value,
+the call raises (JS: `TypeError`, or `RangeError` for the size) and writes
+nothing. Each call is charged to the run's budget like a log record (the
+call and record floors, plus 1 unit per 8 bytes and 1 per value).
+
+The record is written under the log lock, so it never interleaves with
+another log line, even from a worker thread. It is filtered as an INFO
+record: `-l warn` / `-l error` hide it as they hide `log.info`; the default
+level and `-l debug` / `--verbose` show it, always bare. Under `hull test`
+and other `hull` subcommands it is shown where an `[app]` record is, except
+in the window where `hull build` evaluates the app's top level to read its
+manifest: there it is never printed, `--verbose` included (a bare line
+cannot carry the `[build-eval]` tag).
+
 ### Outbound SMTP (`smtp.send`, model-2 async)
 
 `smtp.send(msg)` delivers mail over the Keel-v3 transport. Under an active server
@@ -3056,6 +3107,51 @@ temp file is created 0600 and gets its final bits only after the data is
 written and flushed, right before the rename - the bytes are never readable by
 anyone but the owner while a write is in progress. The write's cost to the
 instruction budget is unchanged.
+
+### Reading outside the app directory (absolute `fs.read` grants)
+
+An `fs.read` grant may be an **absolute** path, for configuration another
+program owns (`/etc/myservice/`, a credential file under `/var/lib/...`). Such
+a grant is **read only**: `fs.read`, `fs.stat`, `fs.list` and `fs.mmap` reach
+it, and the same path in `fs.write` fails the manifest (`absolute_write`). The
+app names the file by the same absolute path:
+
+```lua
+app.manifest({
+    modules = { "hull/fs@1" },
+    fs = { read = { "/etc/myservice/infer/", "/var/lib/myservice/credentials.json",
+                    "/etc/myservice/policy/*.json" } },
+})
+local raw = fs.read("/etc/myservice/infer/qwen.json")
+```
+
+```javascript
+app.manifest({
+    modules: ["hull/fs@1"],
+    fs: { read: ["/etc/myservice/infer/", "/var/lib/myservice/credentials.json",
+                 "/etc/myservice/policy/*.json"] },
+});
+const raw = fs.read("/etc/myservice/infer/qwen.json");
+```
+
+| Grant | Reaches |
+|-------|---------|
+| `"/etc/x/dir/"` | the directory and everything under it; a symbolic link inside it cannot lead out of it |
+| `"/etc/x/file.json"` | that one file (a symbolic link there is refused); it may not exist yet, but its directory must |
+| `"/etc/x/*.json"` | the matching names in that directory; a pattern only in the last component |
+
+The grant's directory is resolved when the app starts (a link in the prefix,
+such as macOS's `/etc -> /private/etc`, is followed once, there) and must
+exist (`not_found` otherwise). Refused at start: `"/"` and any grant reaching
+the home directory or above or anything in `~/.hull` (`too_broad`), and one
+that overlaps the app directory or the state directory in either direction
+(`overlaps_app_root`: their `.hull` would be reachable - read app files by
+their relative names). The kernel sandbox grants read access to the real
+path (Seatbelt, unveil / Landlock); below it the capability layer is the
+boundary. A caller path that starts with `/` selects among absolute grants
+only, matched against the grant as written, not its real path. Not on
+Windows (`unsupported_on_host`). A DuckDB connection gets no access through
+an absolute grant.
 
 ### File owner and the process's own ids (`fs.stat`, `app.process`)
 

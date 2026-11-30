@@ -63,7 +63,7 @@ declare module "hull:fs" {
 
     /** Filesystem access; every call throws an `FsError` on failure. */
     export const fs: {
-        /** Read a whole file (refused past the VM heap limit). */
+        /** Read a whole file (refused past the VM heap limit). `path` is app-relative, `@state/...`, or absolute under an absolute `fs.read` grant. */
         read(path: string): ArrayBuffer;
         /** Write a file atomically (temp file + rename); returns `true`. */
         write(path: string, data: string | Hull.Bytes, opts?: FsWriteOptions): true;

@@ -126,6 +126,20 @@ typedef enum {
  * when first_pattern < n (a pattern is always terminal). `comp`/its strings are
  * owned by the grant's allocator; free with hl_fs_grant_free.
  */
+/* The root a grant (and the caller path selecting it) is under. ABSOLUTE
+ * (a grant spelled "/..."): READ ONLY (an fs.write one fails with
+ * "absolute_write"), each its own root - the directory it names ("dir/") or
+ * the one holding its last component - resolved with realpath at compile and
+ * refused when it reaches "/", the home directory or above, anything in
+ * ~/.hull ("too_broad"), or overlaps the app or state root
+ * ("overlaps_app_root"); a pattern only in the last component; the root
+ * must exist ("not_found"); refused on Windows ("unsupported_on_host"). A
+ * caller path starting with "/" selects among absolute entries only,
+ * matched against the grant AS WRITTEN (not its realpath). */
+#define HL_FS_ROOT_APP      0
+#define HL_FS_ROOT_STATE    1
+#define HL_FS_ROOT_ABSOLUTE 2
+
 typedef struct {
     char        **comp;
     size_t        n;
@@ -139,7 +153,7 @@ typedef struct {
      * a first component of exactly "@state" which is dropped from comp[].
      * Any other first component beginning with '@' is reserved
      * ("reserved_path"), so no app-relative path can collide. */
-    int           state;
+    int           state;            /* HL_FS_ROOT_APP / _STATE / _ABSOLUTE */
     HlAllocator  *alloc;            /* allocator that owns comp[]/strings (for _free) */
 } HlFsGrant;
 
@@ -340,6 +354,14 @@ int hl_fs_policy_compile_manifest_ex(const char *base_dir, const char *state_dir
  * string test, used by the kernel sandbox to skip the per-grant walk under
  * the app directory (the whole state directory is granted instead). */
 int hl_fs_grant_is_state(const char *raw);
+
+/* For the kernel sandbox: when @p raw is an ABSOLUTE grant, the real path
+ * to grant read access to - the directory for "dir/" and a pattern, the
+ * file for an existing file (its directory when it does not exist yet) -
+ * into @p out, and 1. 0 when @p raw is not absolute, -1 when it cannot be
+ * resolved (the capability layer then refuses the manifest anyway). The
+ * capability layer stays the boundary below that path. */
+int hl_fs_grant_abs_kernel_path(const char *raw, char *out, size_t cap);
 
 /*
  * Select the authorizing entry for `caller_path` (relative, no "..", no trailing

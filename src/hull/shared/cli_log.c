@@ -9,10 +9,13 @@
 #include "hull/shared/cli_log.h"
 
 #include "hull/shared/term_escape.h"   /* hl_term_high_unit (audit 42) */
+#include "hull/shared/json_term_safe.h"   /* hl_json_write_terminal_safe */
+#include "hull/shared/log_record.h"
 #include "log.h"
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 #include <string.h>
 
@@ -48,6 +51,63 @@ int hl_cli_log_is_native_source(const char *file)
     if (n >= 2 && file[n - 2] == '.' &&
         (file[n - 1] == 'c' || file[n - 1] == 'h'))
         return 1;
+    return 0;
+}
+
+/* ── log.record: one bare JSON line (include/hull/shared/log_record.h) ── */
+
+/* The marker a record carries as its log.c `file`. Compared by pointer, so
+ * no script chunk name can claim it. */
+static const char g_record_source[] = "[hull:record]";
+
+const char *hl_log_record_source(void) { return g_record_source; }
+
+static int is_record(const log_Event *ev)
+{
+    return ev->file == g_record_source;
+}
+
+/* A record's line (the JSON and its LF), the event's only argument. */
+static void write_record(log_Event *ev, FILE *f)
+{
+    const char *line = va_arg(ev->ap, const char *);
+    if (line) fwrite(line, 1, strlen(line), f);   /* one write, LF included */
+}
+
+typedef struct { char *p; size_t len, cap; } RecBuf;
+
+static int recbuf_write(void *ctx, const char *data, size_t len)
+{
+    RecBuf *b = (RecBuf *)ctx;
+    if (len > b->cap - b->len) return -1;
+    memcpy(b->p + b->len, data, len);
+    b->len += len;
+    return 0;
+}
+
+int hl_log_record_emit(const char *json, size_t len)
+{
+    if (!json || len > HL_LOG_RECORD_MAX_BYTES) return -1;
+    /* The writer's output escapes everything a terminal acts on, so the
+     * terminal-safe pass rewrites nothing; it is applied all the same, and
+     * room is left for its worst case (6 bytes per input byte). */
+    RecBuf b = { NULL, 0, len * 6 };
+    b.p = malloc(b.cap + 2);   /* + the LF and the NUL */
+    if (!b.p) return -1;
+    if (hl_json_write_terminal_safe(recbuf_write, &b, json, len) != 0) {
+        free(b.p);
+        return -1;
+    }
+    /* A raw CR / LF / tab between tokens would split the line: the writer
+     * emits none, so this only guards the invariant. */
+    for (size_t i = 0; i < b.len; i++)
+        if (b.p[i] == '\n' || b.p[i] == '\r' || b.p[i] == '\t') b.p[i] = ' ';
+    b.p[b.len++] = '\n';
+    b.p[b.len] = '\0';
+    /* Through log.c, so under the log lock and every installed callback
+     * decides as for an INFO record; the callbacks below print it bare. */
+    log_log(LOG_INFO, g_record_source, 0, "%s", b.p);
+    free(b.p);
     return 0;
 }
 
@@ -138,6 +198,14 @@ static void cli_log_callback(log_Event *ev)
      * unregister a callback, so this flag IS the removal. */
     if (g_suspended) return;
 
+    /* A log.record line: app output, shown as an [app] INFO record is, and
+     * bare. Not during the build-time app evaluation, even under --verbose
+     * (a bare line cannot carry the [build-eval] marker). */
+    if (is_record(ev)) {
+        if (!g_app_phase) write_record(ev, f);
+        return;
+    }
+
     int native = hl_cli_log_is_native_source(ev->file);
 
     if (!g_verbose) {
@@ -199,6 +267,12 @@ static void line_callback(log_Event *ev)
 {
     if (ev->level < g_line_native_min && hl_cli_log_is_native_source(ev->file))
         return;
+    /* A log.record line: bare, no time or level (log_record.h). The
+     * callback's own level (-l) already decided: INFO. */
+    if (is_record(ev)) {
+        write_record(ev, (FILE *)ev->udata);
+        return;
+    }
 
     char ts[16];
     ts[strftime(ts, sizeof(ts), "%H:%M:%S", ev->time)] = '\0';

@@ -52,6 +52,7 @@
 
 #include "hull/worker_db.h"   /* hl_worker_db_init */
 #include "log.h"              /* log_add_callback (js_task tests) */
+#include "hull/shared/log_record.h"   /* hl_log_record_source */
 #include "hull/entry.h"       /* HlEntry (js_audit9 compute.stream) */
 #ifdef HL_ENABLE_WASM
 #include "hull/cap/wasm.h"    /* HlWasmCache (js_audit9 compute.stream) */
@@ -15322,6 +15323,125 @@ UTEST(js_audit24, log_and_console_fail_on_a_throwing_tostring_and_escape_newline
     EXPECT_EQ(a10_run_tripped("globalThis.__a24big = 'x'.repeat(4000000);", 0), 0);
     g_a24_log_on = 0;
     EXPECT_EQ(a10_run_tripped("console.log(__a24big);", 100000), 1);
+    cleanup_js_caps();
+}
+
+/* log.record (include/hull/shared/log_record.h): one bare JSON object per
+ * line, encoded in C from own data properties. The collector takes the line
+ * the record event carries (the installed callbacks print exactly it). */
+static char g_jrec[1 << 17];
+static int  g_jrec_n;
+static void jrec_collect(log_Event *ev)
+{
+    if (ev->file != hl_log_record_source()) return;
+    const char *s = va_arg(ev->ap, const char *);
+    size_t n = strlen(g_jrec);
+    snprintf(g_jrec + n, sizeof g_jrec - n, "%s", s ? s : "");
+    g_jrec_n++;
+}
+
+static void jrec_reset(void)
+{
+    static int registered;
+    if (!registered) {
+        log_add_callback(jrec_collect, NULL, LOG_TRACE);
+        registered = 1;
+    }
+    g_jrec[0] = '\0';
+    g_jrec_n = 0;
+}
+
+UTEST(js_log_record, one_bare_line_escaped_and_valid_utf8)
+{
+    init_js_with_caps();
+    ASSERT_TRUE(js_initialized);
+    jrec_reset();
+    log_set_quiet(true);
+    EXPECT_EQ(a10_run_tripped(
+        "import { log } from 'hull:log';\n"
+        "log.record({ msg: 'a\\nb\\r\\t\\x1b[31m\\x7f\\u009b\\0z',"
+        " sur: 'x\\ud800y', n: 42, neg: -7, f: 0.1, big: 1e300, z: -0,"
+        " inf: Infinity, nan: NaN, ok: true, no: false, nul: null,"
+        " skip: undefined, bi: 12345678901234567890n,"
+        " arr: [1, , undefined, 'two', { k: 'v' }], empty: {}, ea: [],"
+        " 'q\"\\\\': 'utf8 \\u00e9\\u{1F600}' });\n", 0), 0);
+    log_set_quiet(false);
+    EXPECT_EQ(g_jrec_n, 1);
+    /* Own key order, undefined property left out, holes null. */
+    EXPECT_STREQ(g_jrec,
+        "{\"msg\":\"a\\nb\\r\\t\\u001b[31m\\u007f\\u009b\\u0000z\","
+        "\"sur\":\"x\\ufffd\\ufffd\\ufffdy\",\"n\":42,\"neg\":-7,\"f\":0.1,"
+        "\"big\":1e+300,\"z\":0,\"inf\":null,\"nan\":null,\"ok\":true,"
+        "\"no\":false,\"nul\":null,\"bi\":12345678901234567890,"
+        "\"arr\":[1,null,null,\"two\",{\"k\":\"v\"}],\"empty\":{},\"ea\":[],"
+        "\"q\\\"\\\\\":\"utf8 \xc3\xa9\xf0\x9f\x98\x80\"}\n");
+    EXPECT_EQ(strchr(g_jrec, '\n'), g_jrec + strlen(g_jrec) - 1);
+    for (const char *p = g_jrec; *p && *p != '\n'; p++)
+        EXPECT_TRUE((unsigned char)*p >= 0x20 && (unsigned char)*p != 0x7f);
+    cleanup_js_caps();
+}
+
+UTEST(js_log_record, refusals_write_nothing_and_run_no_app_code)
+{
+    init_js_with_caps();
+    ASSERT_TRUE(js_initialized);
+    jrec_reset();
+    EXPECT_EQ(a10_run_tripped(
+        "import { log } from 'hull:log';\n"
+        "globalThis.__ran = 0;\n"
+        "const msg = (v) => { try { log.record(v); return 'ok'; }"
+        " catch (e) { return e.name + ':' + e.message; } };\n"
+        "const cyc = {}; cyc.self = cyc;\n"
+        "let deep = {}; let cur = deep;"
+        " for (let i = 0; i < 40; i++) { cur.n = {}; cur = cur.n; }\n"
+        "const trap = new Proxy({}, { ownKeys() { __ran++; return []; } });\n"
+        "class K { toJSON() { __ran++; return 1; } }\n"
+        "const holes = []; holes.length = 100000;\n"
+        "globalThis.__r = [msg(cyc), msg(deep),"
+        " msg({ s: 'x'.repeat(65536) }), msg({ h: holes }), msg([1, 2]),"
+        " msg('s'), msg(undefined), msg(null), msg({ f: () => 1 }),"
+        " msg({ s: Symbol('x') }), msg(trap), msg({ p: trap }),"
+        " msg({ get g() { __ran++; return 1; } }), msg({ d: new Date(0) }),"
+        " msg({ m: new Map() }), msg({ k: new K() })].join('|');\n", 0), 0);
+    char *r = eval_str("globalThis.__r + '#' + globalThis.__ran");
+    const char *want =
+        "TypeError:log.record: record contains a cycle|"
+        "TypeError:log.record: record nests deeper than 32|"
+        "RangeError:log.record: record larger than 65536 bytes of JSON or 65536 values|"
+        "RangeError:log.record: record larger than 65536 bytes of JSON or 65536 values|"
+        "TypeError:log.record: record must be an object|"
+        "TypeError:log.record: record must be an object|"
+        "TypeError:log.record: record must be an object|"
+        "TypeError:log.record: record must be an object|"
+        "TypeError:log.record: record holds a value JSON cannot represent|"
+        "TypeError:log.record: record holds a value JSON cannot represent|"
+        "TypeError:log.record: record must be an object|"
+        "TypeError:log.record: record holds a value JSON cannot represent|"
+        "TypeError:log.record: record holds an accessor property|"
+        "TypeError:log.record: record holds a value JSON cannot represent|"
+        "TypeError:log.record: record holds a value JSON cannot represent|"
+        "ok#0";
+    EXPECT_TRUE(r && strcmp(r, want) == 0);
+    if (r && strcmp(r, want) != 0) printf("  got: %s\n", r);
+    free(r);
+    /* Only the class instance (walked by its own properties, no toJSON)
+     * was written. */
+    EXPECT_EQ(g_jrec_n, 1);
+    EXPECT_STREQ(g_jrec, "{\"k\":{}}\n");
+    cleanup_js_caps();
+}
+
+UTEST(js_log_record, charged_to_the_budget)
+{
+    init_js_with_caps();
+    ASSERT_TRUE(js_initialized);
+    jrec_reset();
+    log_set_quiet(true);
+    EXPECT_EQ(a10_run_tripped(
+        "import { log } from 'hull:log';\n"
+        "for (let i = 0; i < 1000; i++) log.record({});\n", 100000), 1);
+    log_set_quiet(false);
+    EXPECT_LT(g_jrec_n, 1000);
     cleanup_js_caps();
 }
 

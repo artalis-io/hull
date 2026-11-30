@@ -21,6 +21,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <limits.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
@@ -101,7 +102,13 @@ UTEST(fs_policy, parse_ok_and_rejections)
     hl_fs_grant_free(&g);
 
     /* rejections */
-    ASSERT_EQ(-1, hl_fs_grant_parse("/etc/passwd", 11, &a, &g, &err)); ASSERT_STREQ("invalid_path", err);
+    /* an absolute grant parses (read only, checked at compile) */
+    ASSERT_EQ(0, hl_fs_grant_parse("/etc/passwd", 11, &a, &g, &err));
+    ASSERT_EQ(HL_FS_ROOT_ABSOLUTE, g.state); ASSERT_EQ((size_t)2, g.n);
+    hl_fs_grant_free(&g);
+    ASSERT_EQ(-1, hl_fs_grant_parse("/", 1, &a, &g, &err));            ASSERT_STREQ("too_broad", err);
+    ASSERT_EQ(-1, hl_fs_grant_parse("/a/*/b", 6, &a, &g, &err));       ASSERT_STREQ("unsupported_pattern", err);
+    ASSERT_EQ(-1, hl_fs_grant_parse("\\x", 2, &a, &g, &err));          ASSERT_STREQ("invalid_path", err);
     ASSERT_EQ(-1, hl_fs_grant_parse("a/../b", 6, &a, &g, &err));       ASSERT_STREQ("invalid_path", err);
     ASSERT_EQ(-1, hl_fs_grant_parse("", 0, &a, &g, &err));             ASSERT_STREQ("invalid_path", err);
     ASSERT_EQ(-1, hl_fs_grant_parse("data\0/x", 7, &a, &g, &err));     ASSERT_STREQ("invalid_path", err); /* embedded NUL */
@@ -775,6 +782,197 @@ UTEST(fs_policy, state_root_is_a_second_namespace)
     ASSERT_EQ((size_t)0, hl_alloc_used(&a));
     { char cmd[700]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", state); (void)system(cmd); }
     teardown();
+}
+
+/* ── absolute read grants (HL_FS_ROOT_ABSOLUTE) ─────────────────────────────── */
+
+/* A directory outside the app root (a sibling of it, not inside), with
+ * files and a symbolic link out of it. */
+static char ext[300];
+static void ext_setup(void)
+{
+    snprintf(ext, sizeof ext, "%s_ext", base);
+    mkdir(ext, 0755);
+    char p[512];
+    const char *files[] = { "a.json", "b.txt", "sub/c.json" };
+    snprintf(p, sizeof p, "%s/sub", ext); mkdir(p, 0755);
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        snprintf(p, sizeof p, "%s/%s", ext, files[i]);
+        FILE *f = fopen(p, "wb"); if (f) { fputs("x", f); fclose(f); }
+    }
+    snprintf(p, sizeof p, "%s/out", ext);
+    char t[512]; snprintf(t, sizeof t, "%s/secret.txt", base);
+    unlink(p); symlink(t, p);                          /* a link out of the grant */
+    snprintf(p, sizeof p, "%s/sub/esc", ext);          /* one INSIDE the granted dir */
+    unlink(p); symlink(t, p);
+    snprintf(p, sizeof p, "%s/sub/up", ext);
+    unlink(p); symlink("../b.txt", p);                 /* relative, climbing out */
+}
+static void ext_teardown(void)
+{ char cmd[700]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", ext); (void)system(cmd); }
+
+static int read_selected(const HlFsSelection *s)
+{
+    const char *e = NULL;
+    int fd = hl_fs_open_at(s->entry->anchor_fd, s->residual, HL_FS_OPEN_READ, 0, &e);
+    if (fd >= 0) close(fd);
+    return fd >= 0;
+}
+
+UTEST(fs_policy, absolute_read_grants_select_and_confine)
+{
+    setup(); build_tree(); ext_setup();
+    HlAllocator a; hl_alloc_init(&a, 0);
+    HlFsPolicy p = HL_FS_POLICY_INIT; const char *err = NULL;
+    char g_dir[400], g_file[400], g_pat[400];
+    snprintf(g_dir, sizeof g_dir, "%s/sub/", ext);
+    snprintf(g_file, sizeof g_file, "%s/a.json", ext);
+    snprintf(g_pat, sizeof g_pat, "%s/*.txt", ext);
+    const char *rd[] = { g_dir, g_file, g_pat, "data" };
+    ASSERT_EQ(0, hl_fs_policy_compile_manifest(base, &a, rd, 4, NULL, 0, &p, &err));
+
+    char sc[512], cp[512];
+    /* the directory grant: a file under it */
+    snprintf(cp, sizeof cp, "%s/sub/c.json", ext);
+    HlFsSelection s = hl_fs_policy_select(&p, cp, HL_FS_OPEN_READ, sc, sizeof sc);
+    ASSERT_TRUE(s.entry != NULL); EXPECT_EQ(HL_FS_ROOT_ABSOLUTE, s.entry->state);
+    EXPECT_STREQ("c.json", s.residual); EXPECT_TRUE(read_selected(&s));
+    /* the exact file, and the pattern */
+    s = hl_fs_policy_select(&p, g_file, HL_FS_OPEN_READ, sc, sizeof sc);
+    ASSERT_TRUE(s.entry != NULL); EXPECT_TRUE(read_selected(&s));
+    snprintf(cp, sizeof cp, "%s/b.txt", ext);
+    s = hl_fs_policy_select(&p, cp, HL_FS_OPEN_READ, sc, sizeof sc);
+    ASSERT_TRUE(s.entry != NULL); EXPECT_TRUE(read_selected(&s));
+    /* a sibling no grant names, and the link out of the grant's directory */
+    snprintf(cp, sizeof cp, "%s/b.json", ext);
+    s = hl_fs_policy_select(&p, cp, HL_FS_OPEN_READ, sc, sizeof sc);
+    EXPECT_TRUE(s.entry == NULL); EXPECT_STREQ("permission", s.err);
+    snprintf(cp, sizeof cp, "%s/out", ext);
+    s = hl_fs_policy_select(&p, cp, HL_FS_OPEN_READ, sc, sizeof sc);
+    EXPECT_TRUE(s.entry == NULL);
+    /* a link inside the granted directory cannot lead out of it: the entry
+     * selects it, the resolver (rooted at the grant) refuses or contains it */
+    snprintf(cp, sizeof cp, "%s/sub/esc", ext);
+    s = hl_fs_policy_select(&p, cp, HL_FS_OPEN_READ, sc, sizeof sc);
+    ASSERT_TRUE(s.entry != NULL); EXPECT_FALSE(read_selected(&s));
+    snprintf(cp, sizeof cp, "%s/sub/up", ext);
+    s = hl_fs_policy_select(&p, cp, HL_FS_OPEN_READ, sc, sizeof sc);
+    ASSERT_TRUE(s.entry != NULL); EXPECT_FALSE(read_selected(&s));
+    /* ".." never climbs out */
+    snprintf(cp, sizeof cp, "%s/sub/../b.json", ext);
+    s = hl_fs_policy_select(&p, cp, HL_FS_OPEN_READ, sc, sizeof sc);
+    EXPECT_TRUE(s.entry == NULL); EXPECT_STREQ("invalid_path", s.err);
+    /* never written, and the two namespaces stay apart */
+    snprintf(cp, sizeof cp, "%s/sub/c.json", ext);
+    s = hl_fs_policy_select(&p, cp, HL_FS_OPEN_WRITE, sc, sizeof sc);
+    EXPECT_TRUE(s.entry == NULL);
+    s = hl_fs_policy_select(&p, "data/a.csv", HL_FS_OPEN_READ, sc, sizeof sc);
+    ASSERT_TRUE(s.entry != NULL); EXPECT_EQ(HL_FS_ROOT_APP, s.entry->state);
+    snprintf(cp, sizeof cp, "%s/data/a.csv", base);              /* the app root, absolutely */
+    s = hl_fs_policy_select(&p, cp, HL_FS_OPEN_READ, sc, sizeof sc);
+    EXPECT_TRUE(s.entry == NULL); EXPECT_STREQ("permission", s.err);
+    /* lists */
+    snprintf(cp, sizeof cp, "%s/sub", ext);
+    HlFsListSelection l = hl_fs_policy_select_list(&p, cp, sc, sizeof sc);
+    ASSERT_TRUE(l.entry != NULL); EXPECT_STREQ(".", l.residual);
+
+    hl_fs_policy_free(&p);
+    ASSERT_EQ((size_t)0, hl_alloc_used(&a));
+    ext_teardown(); teardown();
+}
+
+UTEST(fs_policy, absolute_grant_through_a_linked_prefix)
+{
+    setup(); build_tree(); ext_setup();
+    char link[400]; snprintf(link, sizeof link, "%s_lnk", base);
+    unlink(link); ASSERT_EQ(0, symlink(ext, link));            /* as /etc -> /private/etc */
+    HlAllocator a; hl_alloc_init(&a, 0);
+    HlFsPolicy p = HL_FS_POLICY_INIT; const char *err = NULL;
+    char g_file[400]; snprintf(g_file, sizeof g_file, "%s/a.json", link);
+    char g_dir[400];  snprintf(g_dir, sizeof g_dir, "%s/sub/", link);
+    const char *rd[] = { g_file, g_dir };
+    ASSERT_EQ(0, hl_fs_policy_compile_manifest(base, &a, rd, 2, NULL, 0, &p, &err));
+    char sc[512], cp[512];
+    HlFsSelection s = hl_fs_policy_select(&p, g_file, HL_FS_OPEN_READ, sc, sizeof sc);
+    ASSERT_TRUE(s.entry != NULL); EXPECT_STREQ("a.json", s.residual); EXPECT_TRUE(read_selected(&s));
+    snprintf(cp, sizeof cp, "%s/sub/c.json", link);
+    s = hl_fs_policy_select(&p, cp, HL_FS_OPEN_READ, sc, sizeof sc);
+    ASSERT_TRUE(s.entry != NULL); EXPECT_TRUE(read_selected(&s));
+    /* a leaf that is itself a link is refused, as for any exact grant */
+    char g_out[400]; snprintf(g_out, sizeof g_out, "%s/out", ext);
+    const char *rd2[] = { g_out };
+    HlFsPolicy q = HL_FS_POLICY_INIT;
+    EXPECT_EQ(-1, hl_fs_policy_compile_manifest(base, &a, rd2, 1, NULL, 0, &q, &err));
+    hl_fs_policy_free(&p);
+    ASSERT_EQ((size_t)0, hl_alloc_used(&a));
+    unlink(link); ext_teardown(); teardown();
+}
+
+UTEST(fs_policy, absolute_grants_refused_at_compile)
+{
+    setup(); build_tree(); ext_setup();
+    HlAllocator a; hl_alloc_init(&a, 0);
+    HlFsPolicy p = HL_FS_POLICY_INIT; const char *err = NULL;
+    char g[400];
+    /* the app root itself, an ancestor of it, a path inside it */
+    snprintf(g, sizeof g, "%s/", base);
+    const char *r1[] = { g };
+    EXPECT_EQ(-1, hl_fs_policy_compile_manifest(base, &a, r1, 1, NULL, 0, &p, &err));
+    EXPECT_STREQ("overlaps_app_root", err);
+    char parent[400]; snprintf(parent, sizeof parent, "%s", base);
+    char *sl = strrchr(parent, '/'); ASSERT_TRUE(sl != NULL); sl[1] = '\0';
+    const char *r2[] = { parent };
+    EXPECT_EQ(-1, hl_fs_policy_compile_manifest(base, &a, r2, 1, NULL, 0, &p, &err));
+    snprintf(g, sizeof g, "%s/data/a.csv", base);
+    const char *r3[] = { g };
+    EXPECT_EQ(-1, hl_fs_policy_compile_manifest(base, &a, r3, 1, NULL, 0, &p, &err));
+    EXPECT_STREQ("overlaps_app_root", err);
+    /* a root that does not exist */
+    snprintf(g, sizeof g, "%s/nope/x.json", ext);
+    const char *r4[] = { g };
+    EXPECT_EQ(-1, hl_fs_policy_compile_manifest(base, &a, r4, 1, NULL, 0, &p, &err));
+    EXPECT_STREQ("not_found", err);
+    /* the home directory */
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/') {
+        snprintf(g, sizeof g, "%s/", home);
+        const char *r5[] = { g };
+        EXPECT_EQ(-1, hl_fs_policy_compile_manifest(base, &a, r5, 1, NULL, 0, &p, &err));
+        EXPECT_STREQ("too_broad", err);
+    }
+    /* fs.write */
+    snprintf(g, sizeof g, "%s/sub/", ext);
+    const char *w1[] = { g };
+    EXPECT_EQ(-1, hl_fs_policy_compile_manifest(base, &a, NULL, 0, w1, 1, &p, &err));
+    EXPECT_STREQ("absolute_write", err);
+    /* Windows */
+    hl_host_test_force_windows(1);
+    const char *r6[] = { g };
+    EXPECT_EQ(-1, hl_fs_policy_compile_manifest(base, &a, r6, 1, NULL, 0, &p, &err));
+    EXPECT_STREQ("unsupported_on_host", err);
+    hl_host_test_force_windows(0);
+    ASSERT_EQ((size_t)0, hl_alloc_used(&a));
+    ext_teardown(); teardown();
+}
+
+UTEST(fs_policy, absolute_kernel_path)
+{
+    setup(); ext_setup();
+    /* realpath's buffer is PATH_MAX: glibc's _FORTIFY_SOURCE aborts on less. */
+    char out[PATH_MAX], g[400], real[PATH_MAX];
+    EXPECT_EQ(0, hl_fs_grant_abs_kernel_path("data/x", out, sizeof out));
+    ASSERT_TRUE(realpath(ext, real) != NULL);
+    snprintf(g, sizeof g, "%s/sub/", ext);
+    ASSERT_EQ(1, hl_fs_grant_abs_kernel_path(g, out, sizeof out));
+    char want[PATH_MAX + 32]; snprintf(want, sizeof want, "%s/sub", real); EXPECT_STREQ(want, out);
+    snprintf(g, sizeof g, "%s/*.txt", ext);
+    ASSERT_EQ(1, hl_fs_grant_abs_kernel_path(g, out, sizeof out)); EXPECT_STREQ(real, out);
+    snprintf(g, sizeof g, "%s/a.json", ext);
+    ASSERT_EQ(1, hl_fs_grant_abs_kernel_path(g, out, sizeof out));
+    snprintf(want, sizeof want, "%s/a.json", real); EXPECT_STREQ(want, out);
+    snprintf(g, sizeof g, "%s/missing.json", ext);                /* not there yet: its dir */
+    ASSERT_EQ(1, hl_fs_grant_abs_kernel_path(g, out, sizeof out)); EXPECT_STREQ(real, out);
+    ext_teardown(); teardown();
 }
 
 UTEST(fs_policy, hull_dir_caller_paths_are_refused)

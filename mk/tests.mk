@@ -1675,6 +1675,13 @@ e2e-refusal-codes: $(BUILDDIR)/hull
 e2e-host-denied: $(BUILDDIR)/hull
 	sh tests/e2e_host_denied.sh
 
+# log.record writes one bare JSON object per line on stderr, parseable by
+# python3 json whatever control bytes or invalid UTF-8 the values hold;
+# -l warn hides it as it hides log.info. Both runtimes, app.main + a handler.
+.PHONY: e2e-log-record
+e2e-log-record: $(BUILDDIR)/hull
+	sh tests/e2e_log_record.sh
+
 # A "host:port" manifest.hosts entry admits that port only (#1227): the
 # app reaches its own server through it, and the same host on another port
 # is refused coded denied (http.fetch, sync http.get, ws.connect); a
@@ -1913,6 +1920,12 @@ e2e-cli-interrupt: $(BUILDDIR)/hull
 .PHONY: e2e-state-dir
 e2e-state-dir: $(BUILDDIR)/hull
 	HULL_BIN=$(BUILDDIR)/hull sh tests/e2e_state_dir.sh
+
+# Absolute, read-only fs grants (fs_policy.h HL_FS_ROOT_ABSOLUTE) under the
+# kernel sandbox, both runtimes.
+.PHONY: e2e-fs-absolute
+e2e-fs-absolute: $(BUILDDIR)/hull
+	HULL_BIN=$(BUILDDIR)/hull sh tests/e2e_fs_absolute.sh
 
 # A rootless BUILT tool (gap 3, PR 3): everything under @state/, run from the
 # home directory and from /. Needs the platform library to build it with.
