@@ -1921,6 +1921,12 @@ e2e-cli-interrupt: $(BUILDDIR)/hull
 e2e-state-dir: $(BUILDDIR)/hull
 	HULL_BIN=$(BUILDDIR)/hull sh tests/e2e_state_dir.sh
 
+# Absolute, read-only fs grants (fs_policy.h HL_FS_ROOT_ABSOLUTE) under the
+# kernel sandbox, both runtimes.
+.PHONY: e2e-fs-absolute
+e2e-fs-absolute: $(BUILDDIR)/hull
+	HULL_BIN=$(BUILDDIR)/hull sh tests/e2e_fs_absolute.sh
+
 # A rootless BUILT tool (gap 3, PR 3): everything under @state/, run from the
 # home directory and from /. Needs the platform library to build it with.
 .PHONY: e2e-state-dir-built

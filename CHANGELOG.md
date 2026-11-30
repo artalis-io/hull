@@ -12,6 +12,16 @@ release-artifact layout).
 
 <!-- anchor: fs-absolute -->
 
+- **Absolute, read-only `fs.read` grants.** An `fs.read` entry may now be an absolute path
+  (`"/etc/myservice/infer/"`, `"/var/lib/myservice/credentials.json"`,
+  `"/etc/myservice/policy/*.json"`), for configuration another program owns; the app reads it
+  by the same path. Each is its own root, resolved at start and held as a directory
+  descriptor, so a link inside a granted directory cannot lead out of it. Refused: in
+  `fs.write` (`absolute_write`), `"/"`, the home directory or above, anything in `~/.hull`
+  (`too_broad`), anything overlapping the app or state directory (`overlaps_app_root`), a
+  missing directory (`not_found`), Windows (`unsupported_on_host`). The kernel sandbox grants
+  the real path read-only. `tests/e2e_fs_absolute.sh` (`make e2e-fs-absolute`).
+
 <!-- anchor: self-identity -->
 
 <!-- anchor: log-record -->

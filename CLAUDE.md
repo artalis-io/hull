@@ -2597,7 +2597,11 @@ HULL_CACHE_DIR and HULL_STATE_DIR). The fs policy has a SECOND root (`HlFsPolicy
 exactly `@state` selects among state entries, dropped from the components; any other `@...`
 first component is `reserved_path`; a `@state/` grant with no state directory is
 `state_dir_missing`. The state root is registered with `hl_fs_reserve_root` (its `.hull` is
-reserved too). The kernel sandbox takes `HlSandboxPolicy.state_dir`: Seatbelt `subpath`
+reserved too). A THIRD root kind is the ABSOLUTE read-only grant (`HL_FS_ROOT_ABSOLUTE`, `"/etc/x/"`):
+its own root, realpath'd and held at compile (`compile_absolute`), refused in `fs.write`, for `/`, the
+home or above, `~/.hull`, and any overlap with the app or state root, and granted read-only to the
+kernel sandbox through `hl_fs_grant_abs_kernel_path`; a caller path starting with `/` selects among
+those entries only. The kernel sandbox takes `HlSandboxPolicy.state_dir`: Seatbelt `subpath`
 read-write + a `.hull` deny after, unveil `rwc` + `.hull` hidden; `@state/` grants are skipped
 by the per-grant walk under the app directory (`hl_fs_grant_is_state`). `HlFsConfig.state_dir`
 serves the consumers that build an absolute path through `hl_cap_fs_root_for` (the ONE place
