@@ -8,6 +8,16 @@ release-artifact layout).
 
 ## [Unreleased]
 
+### Added
+
+<!-- anchor: fs-absolute -->
+
+<!-- anchor: self-identity -->
+
+<!-- anchor: log-record -->
+
+<!-- anchor: unix-socket -->
+
 - **`hull/net/unix-socket`: one request / response exchange over a declared Unix-domain
   socket.** A local service that answers over a plain (non-HTTP) socket can now be reached:
   `exchange(path, { request, max_bytes, timeout_ms })` (Lua `require("hull.net.unix-socket")`;
@@ -30,6 +40,20 @@ release-artifact layout).
   the sockets. Tests: `test_unix_sock`, the Seatbelt regex and a kernel-level connect check in
   `test_sandbox_grant`, `fuzz_unix_match`, and `tests/e2e_unix_exchange.sh`
   (`make e2e-unix-exchange`).
+
+### Fixed
+
+- **No migration notes about a database that is thrown away.** With no `-d`, Hull opens and
+  migrates an implicit default (`<app_dir>/data.db`, or in memory from `/` or the home) before
+  it can read the manifest; when the manifest's `databases.named.default` replaces it, that
+  database is removed. Its `[hull:migrate] applied: ...` lines were still logged, so a built
+  `app.main` tool keeping its database under `@state/` printed one per migration on every run,
+  `--version` included (a CLI's log is quieted to warnings only after the app loads, and the
+  implicit default is migrated before). Those notes are now held until the manifest has been
+  read: dropped when the implicit default is replaced, logged as before when it is kept (a web
+  app, or a tool with no manifest default). The persistent database was never migrated twice;
+  only the notes were misleading. New `hl_migrate_run_ex` / `hl_migrate_log_flush` /
+  `hl_migrate_log_drop`.
 
 ## [0.30.1] - 2026-11-29
 
