@@ -1,151 +1,132 @@
 ---------------------------- MODULE GatewayQueue ----------------------------
 (***************************************************************************)
-(* The gateway's admission queue on hull.waiter(), req.signal and          *)
-(* req.state (docs/design/gateway_server_gaps.md D2, D3, §5): an           *)
-(* APPLICATION pattern, not Hull code. Hull provides no inference          *)
-(* resource; the gateway keeps its own reservation ledger.                 *)
+(* The gateway's admission ledger and queue on hull.waiter(), req.signal   *)
+(* and req.state (docs/design/gateway_server_gaps.md §5): an APPLICATION   *)
+(* pattern, not Hull code. Hull holds no inference resource.              *)
 (*                                                                         *)
-(* The ledger is authoritative: res[r] says whether r has a slot offered   *)
-(* (handed over by wake, not yet claimed) or held. Release(r) is           *)
-(* idempotent: it frees r's entry if there is one and hands the slot on.   *)
-(* The fast paths are best effort: onUndelivered (a woken request died     *)
-(* before resuming) and onabort (a running request's client hung up) call  *)
-(* Release, but either can fail (throw, trip its budget) and a failed run  *)
-(* gets no notification at all. Recovery: a periodic sweep releases every  *)
-(* entry whose owner has ended (req.state is not "active").               *)
+(* The ledger is keyed by SLOT: owner[s] is the request the slot is        *)
+(* reserved for, or NoOne. Every transfer is ONE assignment of owner[s]    *)
+(* (Release): the only step that must be atomic, and one a budget trip or *)
+(* an exception cannot split (a single property store on a preallocated   *)
+(* slot record; nothing is allocated). Everything else is recoverable:     *)
+(*  - Release can be interrupted BEFORE the assignment (nothing changed;  *)
+(*    a later attempt or the sweep repeats it) or AFTER it, before the     *)
+(*    wake hint is sent (LoseHint): the offered request finds its slot by  *)
+(*    polling the ledger on its next wait timeout (Claim);                 *)
+(*  - tickets are never popped before the assignment: a ticket leaves the  *)
+(*    queue only when its owner claims, and dead tickets are skipped;      *)
+(*  - every fast path (the handler's own release, onabort, onUndelivered)  *)
+(*    can fail or never run: the sweep releases every slot whose owner's   *)
+(*    req.state is not "active" (Release's guard).                         *)
+(* A slot is never reclaimed while its owner may still execute (req.state  *)
+(* "active", including after an early stream close).                       *)
 (*                                                                         *)
-(* Teardown is not modelled: the ledger is process memory and ends with   *)
-(* the process.                                                            *)
+(* Teardown is not modelled: the ledger is process memory.                 *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS Req, C          \* requests; inference slots (C >= 1)
+CONSTANTS Req, Slots, NoOne
 
-ASSUME C \in Nat /\ C >= 1
+ASSUME NoOne \notin Req /\ Slots # {}
 
-Phases == {"init", "queued", "pending", "run", "done", "gone"}
-Entry  == {"none", "offered", "held"}
+Phases == {"init", "queued", "run", "done", "gone"}
 
 VARIABLES
-    ph,     \* ph[r]: the request's phase; "done"/"gone" = req.state not "active"
-    q,      \* the FIFO of tickets (dead ones skipped lazily)
-    free,   \* unreserved slots
-    res,    \* res[r]: r's ledger entry
-    und,    \* und[r] = 1: r's onUndelivered call is queued
-    ab      \* ab[r] = 1: r's onabort call is queued
+    ph,     \* ph[r]; "done"/"gone" = req.state no longer "active"
+    owner,  \* owner[s] \in Req \cup {NoOne}: the ledger
+    q,      \* ticket FIFO (a ticket leaves only when its owner claims)
+    pend,   \* requests whose wake hint the releaser has yet to send
+    hint    \* hint[r] = 1: a wake was delivered to r's waiter
 
-vars == <<ph, q, free, res, und, ab>>
+vars == <<ph, owner, q, pend, hint>>
 
-Live(phX, s) == SelectSeq(s, LAMBDA x : phX[x] = "queued")
+Owns(r)     == \E s \in Slots : owner[s] = r
+Ended(r)    == ph[r] \in {"done", "gone"}
+InQ(r)      == \E i \in 1..Len(q) : q[i] = r
+Candidates  == SelectSeq(q, LAMBDA x : ph[x] = "queued" /\ ~Owns(x))
 
 TypeOK ==
-    /\ ph \in [Req -> Phases] /\ free \in 0..C /\ res \in [Req -> Entry]
-    /\ und \in [Req -> 0..1] /\ ab \in [Req -> 0..1]
+    /\ ph \in [Req -> Phases] /\ owner \in [Slots -> Req \cup {NoOne}]
+    /\ pend \subseteq Req /\ hint \in [Req -> 0..1]
 
 Init ==
-    /\ ph = [r \in Req |-> "init"] /\ q = <<>> /\ free = C
-    /\ res = [r \in Req |-> "none"]
-    /\ und = [r \in Req |-> 0] /\ ab = [r \in Req |-> 0]
-
-(* Release r's entry (no-op if it has none), then hand the slot to the first
-   live ticket - its wake is accepted, the slot is offered to it - or free
-   it. Wakes to dead waiters return false; their tickets are dropped. *)
-Release(r, phX) ==
-    IF res[r] = "none"
-    THEN /\ ph' = phX /\ UNCHANGED <<q, free, res>>
-    ELSE LET live == Live(phX, q) IN
-         IF Len(live) > 0
-         THEN LET h == Head(live) IN
-              /\ q' = Tail(live)
-              /\ ph' = [phX EXCEPT ![h] = "pending"]
-              /\ res' = [res EXCEPT ![r] = "none", ![h] = "offered"]
-              /\ free' = free
-         ELSE /\ q' = <<>> /\ ph' = phX
-              /\ res' = [res EXCEPT ![r] = "none"]
-              /\ free' = free + 1
+    /\ ph = [r \in Req |-> "init"] /\ owner = [s \in Slots |-> NoOne]
+    /\ q = <<>> /\ pend = {} /\ hint = [r \in Req |-> 0]
 
 Arrive(r) ==
     /\ ph[r] = "init"
-    /\ IF free > 0 /\ Len(Live(ph, q)) = 0
-       THEN /\ ph' = [ph EXCEPT ![r] = "run"] /\ res' = [res EXCEPT ![r] = "held"]
-            /\ free' = free - 1 /\ q' = q
-       ELSE /\ ph' = [ph EXCEPT ![r] = "queued"] /\ q' = Append(q, r)
-            /\ UNCHANGED <<free, res>>
-    /\ UNCHANGED <<und, ab>>
+    /\ IF (\E s \in Slots : owner[s] = NoOne) /\ Len(SelectSeq(q, LAMBDA x : ph[x] = "queued")) = 0
+       THEN LET s == CHOOSE s \in Slots : owner[s] = NoOne IN
+            /\ owner' = [owner EXCEPT ![s] = r] /\ ph' = [ph EXCEPT ![r] = "run"] /\ q' = q
+       ELSE /\ ph' = [ph EXCEPT ![r] = "queued"] /\ q' = Append(q, r) /\ owner' = owner
+    /\ UNCHANGED <<pend, hint>>
 
-(* The wake's delivery runs the woken request: it claims its offered slot. *)
-Resume(r) ==
-    /\ ph[r] = "pending"
-    /\ ph' = [ph EXCEPT ![r] = "run"]
-    /\ res' = [res EXCEPT ![r] = "held"]
-    /\ UNCHANGED <<q, free, und, ab>>
+(* THE atomic step: hand slot s from an ended owner to the first live,
+   slot-less ticket, or free it. One assignment of owner[s]. The wake hint
+   is queued for the releaser to send next (Hint / LoseHint). *)
+Release(s) ==
+    /\ owner[s] \in Req
+    /\ IF Len(Candidates) > 0
+       THEN LET h == Head(Candidates) IN
+            /\ owner' = [owner EXCEPT ![s] = h] /\ pend' = pend \cup {h}
+       ELSE /\ owner' = [owner EXCEPT ![s] = NoOne] /\ pend' = pend
+    /\ UNCHANGED <<ph, q, hint>>
+
+(* The releaser's continuation sends the wake (accepted, delivered later),
+   or is interrupted first (exception, budget trip) and the hint is lost. *)
+Hint(r) ==
+    /\ r \in pend /\ pend' = pend \ {r}
+    /\ hint' = IF ph[r] = "queued" THEN [hint EXCEPT ![r] = 1] ELSE hint
+    /\ UNCHANGED <<ph, owner, q>>
+LoseHint(r) ==
+    /\ r \in pend /\ pend' = pend \ {r}
+    /\ UNCHANGED <<ph, owner, q, hint>>
+
+(* A queued request finds a slot offered to it: on its wake, or by polling
+   the ledger when its wait times out. It claims it and leaves the queue. *)
+Claim(r) ==
+    /\ ph[r] = "queued" /\ Owns(r)
+    /\ ph' = [ph EXCEPT ![r] = "run"] /\ hint' = [hint EXCEPT ![r] = 0]
+    /\ q' = SelectSeq(q, LAMBDA x : x # r)
+    /\ UNCHANGED <<owner, pend>>
 
 Finish(r) ==
-    /\ ph[r] = "run"
-    /\ Release(r, [ph EXCEPT ![r] = "done"])
-    /\ UNCHANGED <<und, ab>>
+    /\ ph[r] = "run" /\ ph' = [ph EXCEPT ![r] = "done"]
+    /\ UNCHANGED <<owner, q, pend, hint>>
 
-(* The client hangs up: Hull commits the abort and queues the notifications
-   (onUndelivered if a value was handed over and not delivered, onabort).
-   The ledger is the application's: nothing is released here. *)
-Hangup(r) ==
-    /\ ph[r] \in {"queued", "pending", "run"}
-    /\ ph' = [ph EXCEPT ![r] = "gone"]
-    /\ und' = IF ph[r] = "pending" THEN [und EXCEPT ![r] = 1] ELSE und
-    /\ ab'  = IF ph[r] \in {"pending", "run"} THEN [ab EXCEPT ![r] = 1] ELSE ab
-    /\ UNCHANGED <<q, free, res>>
+(* The world: a hangup (aborted) or a failed run. Either way req.state is no
+   longer "active"; any notification may fail, so none is relied on. *)
+End(r) ==
+    /\ ph[r] \in {"queued", "run"} /\ ph' = [ph EXCEPT ![r] = "gone"]
+    /\ UNCHANGED <<owner, q, pend, hint>>
 
-(* The run fails (uncatchable error, budget, held transaction): req.state
-   becomes "failed"; no notification is sent. *)
-Fail(r) ==
-    /\ ph[r] \in {"pending", "run"}
-    /\ ph' = [ph EXCEPT ![r] = "gone"]
-    /\ UNCHANGED <<q, free, res, und, ab>>
+Next ==
+    \/ \E r \in Req : Arrive(r) \/ Hint(r) \/ LoseHint(r) \/ Claim(r) \/ Finish(r) \/ End(r)
+    \/ \E s \in Slots : Release(s)
 
-(* A queued notification runs: the callback releases r (OK), or it throws
-   or trips its budget before releasing (Fail). Either way it is consumed. *)
-NotifyOK(r) ==
-    /\ und[r] + ab[r] > 0
-    /\ und' = [und EXCEPT ![r] = 0] /\ ab' = [ab EXCEPT ![r] = 0]
-    /\ Release(r, ph)
-NotifyFail(r) ==
-    /\ und[r] + ab[r] > 0
-    /\ und' = [und EXCEPT ![r] = 0] /\ ab' = [ab EXCEPT ![r] = 0]
-    /\ UNCHANGED <<ph, q, free, res>>
-
-(* The recovery sweep (a timer): release an entry whose owner has ended. *)
-Sweep(r) ==
-    /\ res[r] # "none"
-    /\ Release(r, ph)
-    /\ UNCHANGED <<und, ab>>
-
-Next == \E r \in Req :
-    Arrive(r) \/ Resume(r) \/ Finish(r) \/ Hangup(r) \/ Fail(r)
-    \/ NotifyOK(r) \/ NotifyFail(r) \/ Sweep(r)
-
-(* Liveness assumptions (each is a WF below):
-   - every request arrives, and a running one finishes (the relay's own
-     deadlines guarantee it) unless it hangs up or fails;
-   - the runtime delivers a wake (Resume) and runs queued notifications
-     (NotifyOK \/ NotifyFail: the call happens; its success is NOT assumed);
-   - the sweep timer keeps running and a sweep pass completes.
-   Hangup and Fail are the world's choice, not assumed. *)
+(* Liveness assumptions (weak fairness):
+   - requests arrive; a running one finishes unless it ends (the relay's
+     deadlines guarantee that); a request with an offered slot eventually
+     claims it - its wait times out and it polls, so no wake is needed;
+   - Release of an ended owner's slot is eventually performed: the sweep
+     timer keeps running and a pass completes (fast paths are not assumed);
+   - the releaser's continuation either sends or loses the hint.
+   End is the world's choice and is not fair. *)
 Spec == Init /\ [][Next]_vars
-        /\ \A r \in Req : /\ WF_vars(Arrive(r)) /\ WF_vars(Resume(r)) /\ WF_vars(Finish(r))
-                          /\ WF_vars(NotifyOK(r) \/ NotifyFail(r)) /\ WF_vars(Sweep(r))
+        /\ \A r \in Req : WF_vars(Arrive(r)) /\ WF_vars(Claim(r)) /\ WF_vars(Finish(r))
+                          /\ WF_vars(Hint(r) \/ LoseHint(r))
+        /\ \A s \in Slots : WF_vars(Release(s))
 
-Done == \A r \in Req : ph[r] \in {"done", "gone"} /\ res[r] = "none"
-                       /\ und[r] = 0 /\ ab[r] = 0
+Done == \A r \in Req : Ended(r) /\ \A s \in Slots : owner[s] = NoOne
 
-(* The ledger accounts for every slot: never lost, never invented. *)
-SlotConservation == free + Cardinality({r \in Req : res[r] # "none"}) = C
-(* Never more requests running or about to run than slots. *)
-NoOverAdmit == Cardinality({r \in Req : ph[r] \in {"pending", "run"}}) <= C
-(* A live request that runs or was woken has its entry. *)
-LiveHasEntry == \A r \in Req : ph[r] \in {"pending", "run"} => res[r] # "none"
-(* An ended request never comes back. *)
-NoResurrect == [][\A r \in Req : ph[r] \in {"done", "gone"} => ph'[r] = ph[r]]_vars
+(* A request holds at most one slot; a running request holds one. *)
+OneSlotEach == \A r \in Req : Cardinality({s \in Slots : owner[s] = r}) <= 1
+RunOwns     == \A r \in Req : ph[r] = "run" => Owns(r)
+(* A slot is never taken from a request that may still execute. *)
+NoReclaimLive == [][\A s \in Slots :
+                      (owner[s] \in Req /\ ~Ended(owner[s])) => owner'[s] = owner[s]]_vars
+NoResurrect   == [][\A r \in Req : Ended(r) => ph'[r] = ph[r]]_vars
 
 Terminates   == <>Done
-AllFreeAtEnd == [](Done => free = C)
+AllFreeAtEnd == [](Done => \A s \in Slots : owner[s] = NoOne)
 =============================================================================
