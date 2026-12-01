@@ -12,7 +12,10 @@
      DONE       the connection was given back to Keel
      GONE       Keel cancelled the suspended op: the client hung up
 
-   `linked` is Keel's own view: the op that suspends the connection. A frame
+   `linked` is Keel's own view: the op that suspends the connection, or
+   <<"read", r>> while a body read is parked (the connection reads on; nothing
+   is suspended). A run may end and leave that read behind: nothing owes the
+   request an answer then but the frame that ends it. A frame
    is <<kind, r>>: "handler", "op" (inside Keel's completion of the holding
    op) or "det" (a detached op's resume: not a Keel frame). *)
 EXTENDS Naturals
@@ -129,6 +132,14 @@ StartOp(r) ==
     /\ UNCHANGED <<cur, started, frame, run, stream, committed, due, answers, fin, undriven, bad>> /\ inCompletion' = FALSE
     /\ UNCHANGED <<refused, settles>>
 
+(* req.multipart(): a read that needs more body. It takes the connection. *)
+ParkRead(r) ==
+    /\ InFrame(r) /\ run[r] = "running" /\ owner[r] = "FREE" /\ KeelFrame(r)
+    /\ det[r] = 0 /\ ops[r] < MaxOps
+    /\ ops' = [ops EXCEPT ![r] = @ + 1]
+    /\ owner' = Set(owner, r, "OP") /\ linked' = <<"read", r>>
+    /\ UNCHANGED <<cur, started, frame, run, stream, committed, det, due, answers, fin, undriven, bad, refused, settles>> /\ inCompletion' = FALSE
+
 (* res.stream(): FREE arms the holder, HOLDER adopts it; in OP it is refused. *)
 Open(r) ==
     /\ InFrame(r) /\ run[r] = "running" /\ stream[r] = "none"
@@ -220,6 +231,9 @@ FrameEnd(r) ==
               [] owner[r] = "HOLDER" ->        \* never sends here: the loop does
                    /\ owner' = Set(owner, r, "RELEASING") /\ due' = Set(due, r, TRUE)
                    /\ Settle(r) /\ UNCHANGED <<linked, answers, bad>>
+              [] owner[r] = "OP" /\ linked = <<"read", r>> ->   \* a read left behind
+                   /\ owner' = Set(owner, r, "DONE") /\ linked' = None /\ Settle(r)
+                   /\ Answer(r, FALSE) /\ UNCHANGED due
               [] owner[r] = "OP" ->            \* its resume ends the request
                    UNCHANGED <<owner, linked, due, answers, bad, fin, run, stream, settles>>
               [] OTHER ->                      \* RELEASING, DONE, GONE: the run alone
@@ -241,7 +255,7 @@ Continue(r, last) ==
     \/ /\ (run[r] # "waiting" \/ undriven[r] \/ ~last) /\ UNCHANGED run
 
 OpResume(r) ==
-    /\ frame = None /\ linked = <<"op", r>>
+    /\ frame = None /\ linked \in {<<"op", r>>, <<"read", r>>}
     /\ linked' = None
     /\ owner' = Set(owner, r, "FREE")
     /\ frame' = <<"op", r>>
@@ -260,7 +274,7 @@ DetResume(r) ==
 Next ==
     \/ NextRequest
     \/ \E r \in Reqs :
-         \/ Start(r) \/ Hangup(r) \/ Release(r) \/ StartOp(r) \/ Open(r) \/ OpenRefused(r)
+         \/ Start(r) \/ Hangup(r) \/ Release(r) \/ StartOp(r) \/ ParkRead(r) \/ Open(r) \/ OpenRefused(r)
          \/ OpenHeadFails(r) \/ OpRefused(r) \/ Close(r)
          \/ Await(r) \/ AwaitUndriven(r) \/ EndRun(r) \/ FrameEnd(r)
          \/ OpResume(r) \/ DetResume(r)
@@ -268,7 +282,7 @@ Next ==
 (* Fair: what Hull and Keel do by themselves. The client (Hangup) and the
    next request are not. A run in a frame leaves it (budget and deadline). *)
 Fairness == \A r \in Reqs :
-    /\ WF_vars(FrameEnd(r)) /\ WF_vars(Release(r)) /\ WF_vars(OpResume(r))
+    /\ WF_vars(FrameEnd(r)) /\ WF_vars(Release(r)) /\ WF_vars(linked = <<"op", r>> /\ OpResume(r))
     /\ WF_vars(DetResume(r)) /\ WF_vars(EndRun(r) \/ Await(r) \/ AwaitUndriven(r))
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -281,7 +295,7 @@ NothingBad     == bad = "ok"
 SettledOnce    == \A r \in Reqs : settles[r] <= 1
 AnsweredOnce   == \A r \in Reqs : answers[r] <= 1
 OwnerIsKeels   == \A r \in Reqs :
-    /\ (owner[r] = "OP") <=> (linked = <<"op", r>>)
+    /\ (owner[r] = "OP") <=> (linked \in {<<"op", r>>, <<"read", r>>})
     /\ (owner[r] \in {"HOLDER", "RELEASING"}) <=> (linked = <<"holder", r>>)
 FreeOnlyInFrame == \A r \in Reqs : owner[r] = "FREE" => KeelFrame(r)
 DueIsReleasing == \A r \in Reqs : due[r] <=> owner[r] = "RELEASING"
@@ -295,6 +309,10 @@ NoUndrivenHold == \A r \in Reqs :
 (* Answered, and not by an early close(): the run was settled with it. *)
 AnsweredSettled == \A r \in Reqs : (answers[r] > 0 /\ ~committed[r]) => fin[r]
 
+(* A run that ended does not wait for a body nobody reads. *)
+NoReadHoldsEnd == \A r \in Reqs :
+    (run[r] = "ended" /\ ~InFrame(r)) => linked # <<"read", r>>
+
 (* A hang-up after the response was committed never ends the run. *)
 CommittedSurvives == [][\A r \in Reqs :
     (committed[r] /\ owner[r] # "GONE" /\ owner'[r] = "GONE") => run'[r] = run[r]]_vars
@@ -305,6 +323,7 @@ NoRegain == [][\A r \in Reqs :
 RefusalChangesNothing == [][refused' # refused =>
     UNCHANGED <<owner, linked, due, stream, committed, answers, det, run>>]_vars
 (* Every started request is answered or its client is gone, and its run ends. *)
-Resolved == \A r \in Reqs : started[r] ~> (answers[r] = 1 \/ owner[r] = "GONE")
-RunEnds  == \A r \in Reqs : started[r] ~> fin[r]
+Resolved == \A r \in Reqs : started[r] ~>
+    (answers[r] = 1 \/ owner[r] = "GONE" \/ linked = <<"read", r>>)   \* awaiting the client's body
+RunEnds  == \A r \in Reqs : started[r] ~> (fin[r] \/ linked = <<"read", r>>)
 =============================================================================
