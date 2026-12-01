@@ -1,10 +1,10 @@
 # Design: What the herding-sparks gateway needs from Hull's server side
 
-- **Status:** Decisions taken (2026-12-01, §8). D1-D3 and D5 are ready for implementation review.
+- **Status:** Decisions taken (2026-12-01, §8, two review rounds). D1-D3 and D5 are ready for implementation review.
   D4 waits on its own security review (§4.4). Nothing here is built.
 - **Owner:** TBD
 - **Related:**
-  - herding-sparks `scripts/gateway.py` (hs-gateway, 4476 lines) and its `docs/stack-review.md` §6.
+  - herding-sparks `scripts/gateway.py` (hs-gateway, 4476 lines) and its stack review (`stack-review.md` §6, in the herding-sparks repository).
   - [platform_gaps_hsctl.md](platform_gaps_hsctl.md): the `@state/` root.
   - The gateway gaps closed in v0.30.2:
     - absolute `fs.read` grants (#1258);
@@ -82,15 +82,16 @@ A request's **life** (`HlReqLife`) has exactly one terminal transition:
 
 Whichever commits first wins, and the others are no-ops. A hangup after the response was
 committed is not an abort. A hangup between the handler's return and Keel's flush happens after
-commit, so it is not an abort either.
+commit, so it is not an abort either. The terminal is readable at any time as `req.state` (D2):
+`"active"` until one of the three commits.
 
 **Abort is processed in two phases. Cancellation is committed before any notification.**
 
-1. **Commit**, inside the holder's `on_cancel`. No app code runs here.
+1. **Commit**, inside the holder's `on_cancel`. No app code runs here, and nothing in it waits.
    - (a) Mark the life aborted, with its reason.
-   - (b) Retire every runtime-owned resource of the request, synchronously (§3.1).
+   - (b) **Logically cancel** every runtime-owned resource of the request (§3.1): flip it to a state that refuses further use, and **initiate** its transport abort, if any. Each step is a non-blocking call that returns at once. Physical I/O retirement and storage reclamation happen later (§3.2).
    - (c) Queue the notifications, in this order: each waiter's `onUndelivered` for a value it held (D3), then the request's `onabort` (D2).
-2. **Notify.** A 0 ms backend timer runs each queued notification as an entry of its own (§3.2).
+2. **Notify.** A 0 ms backend timer runs each queued notification as an entry of its own (§3.3).
 
 **Runtime-owned resources of a request** are those created while the request's live life was the
 active one. That is the existing ownership rule for ops (CLAUDE.md "an op belongs to a request
@@ -119,18 +120,34 @@ is deferred to a separate design and audit (§9).
 
 ### 3.1 Retirement
 
-| Resource | Retired by |
-|---|---|
-| response stream | stream state becomes `cancelled`; Keel already closed the connection |
-| parked Hull op | its continuation is cancelled (existing path: `hl_async_ctx_cancel`, Lua abandoned-coroutine mark) |
-| outbound HTTP | the Keel client connection is aborted (transport abort, no graceful close); a parked read on it is cancelled with the run |
-| waiter wait | waiter becomes `dead`; a value it held is queued for `onUndelivered` (D3) |
-| multipart read | existing path |
-| lock | released (D4) |
+| Resource | Logical cancellation (at commit, synchronous) | Physical retirement and reclamation (later; owner) |
+|---|---|---|
+| response stream | state `cancelled`; writable edge removed (`kl_http_response_stream_on_writable(res, NULL, NULL)`); the response pointer dropped; a parked write's continuation cancelled | Keel is already closing the connection (its `on_cancel` path); Keel frees the connection and response. The write's held copy is freed when its continuation is destroyed (§D1 "Retained references"). |
+| parked Hull op | its continuation is cancelled (existing `hl_async_ctx_cancel`; Lua abandoned-coroutine mark) | Work the op started (a pool job, a timer) may still be outstanding. Keel's `on_cancel` contract (`async.h:89-98`) is followed: the ctx is marked dead and freed by whichever of the work and the cancel finishes last. This is the existing `HlAsyncCtx` machinery. |
+| outbound HTTP | `hl_http_stream_close` / the fetch's equivalent: the stream state becomes `CLOSED`, timers cancelled, `kl_http_client_cancel` (Keel: "removes watcher, closes socket") + `kl_http_client_free`, the backend op cancelled. That it never waits on the peer, TLS included, is asserted by `signal.commit_nonblocking` (§6.2) | The kernel finishes the close. The JS / Lua object is reclaimed by the collector, its finalizer seeing a closed stream. |
+| waiter wait | waiter `dead`; deadline timer cancelled; a held value queued for `onUndelivered` | Slot freed by the last of object / ctx / timers (D3) |
+| multipart read | existing path | existing path |
+| lock | `flock(LOCK_UN)` and descriptor closed (D4) | - |
 
-Each retirement runs once. A resource retired earlier (closed by the app, completed) is skipped.
+Each logical cancellation runs once. A resource retired earlier (closed by the app, completed) is
+skipped.
 
-### 3.2 Notification entries
+### 3.2 Logical cancellation is synchronous; physical retirement is not awaited
+
+Commit makes every resource **unusable** and **starts** its teardown. It never waits for the
+teardown to finish: no `poll`, no join, no flush, no `close_notify`. The event loop goes on at
+once. What finishes later is owned by the existing mechanisms that already own it:
+- Keel's connection release, after `on_cancel` returns;
+- the `HlAsyncCtx` dead-mark and refcount for work still in flight;
+- the kernel's socket close;
+- the garbage collector for script objects.
+
+After commit, nothing Hull holds can produce a byte to the client, send another byte upstream,
+resume the handler or run app code, other than the queued notifications. That is the property the
+tests check (§6). Physical resources (memory, descriptors held by in-flight pool work) are
+reclaimed within the bound of that work's own deadline, which is unchanged from today.
+
+### 3.3 Notification entries
 
 `onabort` and `onUndelivered` each run as a new entry kind. They follow the entry contract:
 
@@ -143,7 +160,13 @@ Each retirement runs once. A resource retired earlier (closed by the app, comple
 - They have no request and no response. `res` and stream writes raise `closed`.
 
 A notification that throws, trips its budget or holds a transaction is logged once and is not
-retried. What it was told about is gone anyway: the resources were retired in phase 1.
+retried. What it was told about is gone anyway: Hull's own resources were retired in phase 1.
+**A notification is best effort for the application.** Its failure is not a Hull fault, but the
+application must not rely on it for correctness. The gateway's ledger recovers without it (§5).
+
+At most one `onabort` entry runs per request (D2), and at most one `onUndelivered` entry per
+accepted value (D3). So the notifications a request can cause are bounded by the request and its
+waiters, never by app code repeating a registration.
 
 ## 4. Design
 
@@ -196,12 +219,45 @@ open ──close() ok──────────▶ ended      (terminal: kl_
 
 **Bounded backpressure.**
 - Every write goes through `kl_http_response_stream_try_writev`, admitted whole or not at all.
-- What Keel holds for a response is bounded by its `stream_capacity`.
-- Hull buffers nothing beyond that:
-  - On `WOULD_BLOCK` the write parks on the writable edge (`kl_http_response_stream_on_writable`) and retries.
-  - **At most one write may be parked per stream.** A write made while another is parked is refused with code `busy` instead of being queued. JS code must `await` each write, and Lua writes yield.
-- So per stream, memory is at most the capacity plus one write's bytes, the latter held by the caller.
-- A write larger than the capacity is split by Hull into capacity-sized pieces, each admitted in turn. An `event` or `comment` stays one piece unless it alone exceeds the capacity.
+- On `WOULD_BLOCK` the write parks on the writable edge (`kl_http_response_stream_on_writable`) and retries from the piece that was refused.
+- **At most one write may be in progress per stream**, parked or not. A write made while another is in progress is refused with code `busy` instead of being queued. JS code must `await` each write, and a Lua write yields.
+
+**Buffer ownership.** A write **copies** its argument when it is called, before it returns or parks.
+- The caller may reuse or change its string, `ArrayBuffer`, typed array, `MappedBuffer` or `WasmBuffer` as soon as the call returns. A JS `await` is not needed for that, only for ordering.
+- The copy is taken after the binding's last app code, as every JS binding takes buffer bytes (CLAUDE.md "A JS binding takes buffer bytes after its last app code"), so a getter cannot detach or resize the source under it.
+- An `event` or `comment` is formatted into the same copy (below).
+
+**Memory bound.** Nothing is unbounded, and both terms reuse limits that already exist:
+- **In Keel, per stream:** at most `stream_capacity` (`KlHttpServerConfig.stream_capacity`, 1 MiB by default, applied to every streamed response, `app.sse` included) of accepted, unsent bytes. A write larger than the capacity is admitted as capacity-sized pieces, one at a time, so Keel never holds more than the capacity.
+- **In Hull, per stream:** the one in-progress write's copy, until its last piece is accepted.
+- **Per VM, for all streams:** every copy is held on the VM's off-heap total (`HlOffheapHold`, `shared/offheap.h`), the same budget that bounds async compute inputs, `http.fetch` bodies and `db.async` copies, capped at the VM heap limit. A write that does not fit is refused with code `too_large` before anything is copied. So no write is larger than the heap limit, and all in-progress writes of a VM together stay under it.
+- **For the process:** at most `--max-connections` × `stream_capacity` in Keel, plus the heap limit off the heap, per VM.
+- A write is charged to the run's budget before the copy (`hl_work_send_units` / `hl_work_sse_units`), so a loop of writes pays for what it copies.
+
+**Partial-write failure.** A write split into pieces can fail after some pieces were accepted (`ERROR`, or `CLOSED` because the client went away). Then:
+- the stream becomes `failed` (on `ERROR`) or `cancelled` (on `CLOSED`), never `ended`;
+- the write rejects (JS) or raises (Lua) with code `closed`;
+- the rest of the copy is freed;
+- the client never sees a clean end after a partial write. The terminal is `kl_async_cancel` (truncation), or the connection was already gone.
+
+An `event` or `comment` is one piece unless it alone exceeds the capacity, so in practice an event is never cut at a frame boundary the client can see.
+
+**SSE framing and validation.** `event` and `comment` format exactly as Keel's `kl_http_sse_event` / `kl_http_sse_comment` do (`vendor/keel/src/protocols/http/http_sse.c`), into the write's copy. Keel's helpers write through the unbounded stream writer, so Hull cannot call them on a bounded stream; a conformance test checks Hull's bytes against Keel's for the same input.
+- `event(name, data, id)`: an `event:` line, an `id:` line, then one `data:` line per line of `data`, and a blank line.
+  - `data` is split on LF, CR and CRLF, as the SSE parser splits.
+  - A `name` or `id` holding CR or LF is refused with code `invalid` (Keel refuses it too: it would inject fields).
+  - An `id` holding NUL is refused, since clients ignore such an id.
+  - A NUL in `data` is passed through: it is data.
+- `comment(text)`: one `: ` line per line of `text`, split the same way.
+- `write(bytes)` is not validated. It is raw, and the app owns its framing.
+
+**Retained references.** On any terminal state (`ended`, `failed`, `cancelled`):
+- the writable edge is removed;
+- the stream's `KlHttpResponse` pointer is dropped and never used again, since Keel reuses it for the connection's next request (Keel's streaming contract, "Lifetime", in `vendor/keel`);
+- the in-progress write's copy is freed, and its off-heap hold given back;
+- the JS / Lua stream object keeps only its terminal state, so a later call raises `closed`, and its finalizer frees nothing twice.
+
+The handler's `req` and `res` objects already follow the request's life (`HlReqLife`), and are unchanged.
 
 **Safe downstream cancellation.**
 - The stream is the request's holder while it is open: opening it suspends the connection with the stream's op.
@@ -216,7 +272,6 @@ open ──close() ok──────────▶ ended      (terminal: kl_
 - Status must be 200-599, and not 204 or 304.
 - No compression is applied.
 - Every call goes through the binding dispatcher.
-- Each write is charged before admission: `hl_work_send_units`, or `hl_work_sse_units` for an event or comment.
 - A parked write runs the wait gates first, so it is refused inside a transaction or in middleware, and its parked time is excluded from the meter.
 - The run deadline (`request_ms`) bounds each uninterrupted stretch.
 - `hull test`'s in-process dispatch has no connection, so there `res.stream()` collects the bytes into the test response, and a write never parks.
@@ -239,27 +294,48 @@ req:aborted()            -- nil, then "client_gone"
 req:on_abort(function(reason) queue.drop(ticket); log.record({ status = 499 }) end)
 ```
 
-**Registration**
-- One callback per request. A later assignment replaces it, and setting `null` removes it.
-- **Already aborted:** registering after the commit schedules the callback for the next notification run. It is never called inline from the registering code, and it still runs once.
-- A request that completed or failed never aborts: its callback is dropped with the request.
+**`req.state`** (Lua `req:state()`): `"active"`, then exactly one of `"completed"`,
+`"aborted"` or `"failed"`, the §3 terminal. It is readable after the request, from any entry
+holding the `req` object. It is what an application's recovery path checks to tell a finished
+request from a live one, because a **failed** run (an uncatchable error, a tripped budget, a
+held transaction) never aborts and so gets no `onabort` (§5). It is read-only. Two small changes carry it:
+- `HlReqLife` gains a `terminal` field. Today it records only `live` (0 / 1, `shared/req_life.h`). Each of the three commits sets the field once.
+- The `req` object holds a reference to the life, in both runtimes. Today only multipart iterators hold one; the plain JS `req` object made by `hl_js_make_request` does not.
 
-**Ordering and races**
-- `aborted` flips at commit (phase 1).
-- `onabort` and the promise run at notification (phase 2). The promise is resolved at the start of `onabort`'s entry, so its reactions run in that entry's drain.
+A life is a small heap record, freed by its last reference, so a `req` kept in a closure keeps
+only that record alive.
+
+**One notification per request, and a registration cutoff.** The signal has a notification state
+with three stages: *armed* (from request start), *scheduled* (an entry is queued) and *done*
+(the entry ran, or will never run).
+
+| When | Assign `onabort` (or Lua `on_abort`) | Read `promise` |
+|---|---|---|
+| active | stored; a later assignment replaces it, `null` removes it; nothing is scheduled | a pending promise is created |
+| aborted, not yet scheduled | stored, and **the one** notification entry is scheduled | created, and the entry is scheduled |
+| aborted, scheduled | replaces / removes the stored callback; **no second entry**. The scheduled entry calls whatever is stored when it runs, possibly nothing | the existing promise |
+| aborted, done (**the cutoff**) | ignored: nothing is stored or scheduled | an already-resolved promise; its reactions run in the reading run's own drain, not as a notification |
+| completed or failed | ignored; never called | a promise that never settles (the request did not abort) |
+
+- **At commit**, the notification entry is scheduled only if a callback is stored or the promise was created. Otherwise the stage goes straight to *done*, and nothing is allocated for a request nobody watches.
+- **The entry** resolves the promise first (with the reason; its reactions run in this entry's drain), then calls the stored callback, if any, with the reason. It then drops both, and the stage is *done*.
+- **Bounded:** a request schedules at most one notification entry over its whole life, whatever the app assigns, how often, or when. Repeated late registration after *done* is ignored, and so is any registration on a request that did not abort.
+- **Callback failure** (it throws, trips its budget, holds a transaction) is logged once. The promise was resolved before the call, so it is not affected. Nothing is retried (§3.3). It cannot leak a runtime resource: those were retired at commit.
+- Lua has no promise. `req:aborted()` is the flag, and `req:on_abort(fn)` follows the same table.
+
+**Ordering**
+- `aborted` and `req.state` flip at commit (phase 1).
+- The promise and the callback run at notification (phase 2), never inline from the code that triggered or registered them.
 - A request completed before its hangup is never aborted (§3).
-- **Callback failure** is logged once and not retried (§3.2). It cannot leak a runtime resource: those were retired at commit.
 
-**Retirement of the signal**
-- The notification state is freed once `onabort` ran, or at commit when none is set.
-- The `req` object and its `signal` may outlive the request in app closures. `aborted` and `reason` keep answering, and assigning `onabort` then schedules nothing.
+**Retirement of the signal.** The callback reference and the promise's resolving functions are released when the stage reaches *done*, or when the request completes or fails. The `req` object may outlive the request in closures. `aborted`, `reason` and `state` keep answering from the life's record, which the `req` object holds (above).
 
 **Explicit links to other resources.** For an operation that is not request-owned (§3, started outside the request) but should stop with it, pass `{ signal: req.signal }`. This works for `http.fetch`, `http.async.*`, `hull.sleep` and `waiter.wait`. An operation given an already-aborted signal is refused before it starts, with code `aborted`.
 
 ### D3. `hull.waiter()`: single consumer, single resolution
 
 ```javascript
-const w = hull.waiter({ onUndelivered: (slot) => capacity.release(slot) });
+const w = hull.waiter({ onUndelivered: (resv) => ledger.release(resv) });   // best effort
 queue.push({ principal, w });
 for (;;) {
     const r = await w.wait(15000);           // { woken: true, value } | { woken: false }
@@ -268,13 +344,13 @@ for (;;) {
 }
 // in the request that finishes:
 for (let next; (next = queue.shift()); )
-    if (next.w.wake(slot)) break;            // false: that waiter is dead or already resolved
+    if (next.w.wake(resv)) break;            // false: that waiter is dead or already resolved
 ```
 
 ```lua
-local w = hull.waiter({ on_undelivered = function(slot) capacity.release(slot) end })
+local w = hull.waiter({ on_undelivered = function(resv) ledger.release(resv) end })
 local woken, value = w:wait(15000)
-if next_ticket.w:wake(slot) then ... end
+if next_ticket.w:wake(resv) then ... end
 ```
 
 **States:** `idle`, `waiting`, `latched`, `pending`, `delivered`, `dead`. The model is
@@ -288,7 +364,8 @@ if next_ticket.w:wake(slot) then ... end
 | waiting | `wake(v)` | pending | `true`; delivery is deferred to a 0 ms timer |
 | pending | the timer runs | delivered | `wait` returns `{ woken: true, value: v }` |
 | latched | `wait(ms)` | delivered | returns at once |
-| pending | the deadline fires | pending | **timeout vs wake:** the wake was accepted first and wins; the deadline timer is cancelled at accept |
+| pending | the deadline fires | pending | **timeout vs wake:** the wake was accepted first and wins. The deadline timer is cancelled at accept, and one already in the loop's firing batch (too late to cancel) runs as a no-op |
+| any later wait | an earlier wait's deadline runs | unchanged | **stale deadline:** each deadline belongs to one wait (an id); one that runs after its wait was woken, cancelled or replaced does nothing. A new wait can only start after the previous one's own deadline has run, so a stale deadline of an earlier wait cannot end a later one (`FiredIsCurrent`) |
 | latched, pending | the waiter is cancelled | dead | **wake before delivery:** the value goes to `onUndelivered(v)` (§3 phase 1c) |
 | idle, waiting | the waiter is cancelled | dead | nothing to return |
 | any | `wake(v)` once a value was accepted (latched, pending, delivered) | unchanged | **duplicate wake:** `false`; the caller keeps `v` |
@@ -309,25 +386,31 @@ if next_ticket.w:wake(slot) then ... end
 **Values**
 - A value is any same-VM value: a Lua registry reference, or a JS dup. The waiter holds it from accept until delivery or `onUndelivered`, and releases it after.
 
-**Guarantee: a successful `wake` does not guarantee eventual delivery.** It guarantees that the value reaches exactly one of `wait` or `onUndelivered`, once. The model checks this as `Conservation`, `AtMostOnce` and `EventuallyResolved`. Teardown is the only exception, and capacity held in process memory ends with the process.
+**Guarantee: a successful `wake` does not guarantee eventual delivery.** It guarantees that the
+value reaches exactly one of `wait` or `onUndelivered`, once, unless the process is torn down
+first. The model checks this as `Conservation`, `SingleResolution`, `AtMostOnce` and
+`EventuallyResolved`.
+- **Value delivery is not application success.** `onUndelivered(v)` is called with the value; that is all Hull promises. The callback may throw or trip its budget before it does anything with it (§3.3). Anything whose correctness matters (a reservation) must be recoverable without the callback, as in §5.
+- **Teardown** is the one exception to resolution. Queued deliveries and notifications are dropped and nothing runs. Values held then are gone with the process, and so is any in-memory state they referred to.
 
-**The capacity-leak case**
-- A finishing request hands its slot to the next ticket with `wake(slot)`.
-- The woken request hangs up before its continuation runs.
-- The slot then comes back through `onUndelivered`, and the gateway releases it, which wakes the next ticket.
-- A dead ticket's `wake` returns `false`, so the releaser tries the next one.
+**The capacity case is the application's, not Hull's.** Hull holds no inference resource and no
+reservation. The gateway keeps an authoritative ledger of its own (§5). A wake hands it nothing
+more than a value. The ledger, not the callback, is what keeps a slot from leaking when the woken
+request dies before it resumes.
 
-[tla/GatewayQueue.tla](tla/GatewayQueue.tla) models this application pattern with N requests and C
-slots and checks four things:
-- `SlotConservation`: no slot is lost or invented;
-- `NoOverAdmit`;
-- `HeldOnlyLive`;
-- `Terminates` / `AllFreeAtEnd`: every request ends, and all slots are then free.
+[tla/GatewayQueue.tla](tla/GatewayQueue.tla) models that application pattern with N requests and C
+slots, with these adversities:
+- hangups at every phase;
+- runs that fail with no notification;
+- notifications that fail (`NotifyFail`).
 
-That holds under hangups at every phase. It is the gateway's pattern, not Hull code.
+It checks `SlotConservation`, `NoOverAdmit`, `LiveHasEntry` and `NoResurrect`, plus the liveness
+properties `Terminates` and `AllFreeAtEnd` under the fairness assumptions stated in §6. It is
+the gateway's pattern, not Hull code.
 
 **Implementation.** One heap slot is shared by the waiter object, the parked op's ctx, the delivery
-timer and the deadline timer, and is freed by whichever releases it last. This is how Lua's
+timer and the deadline timer, and is freed by whichever releases it last. Each wait's deadline
+carries the wait's id, and it acts only if that id is still the parked wait's. This is how Lua's
 `HlParkSlot` already works. JS gets a twin. The private `hull._token` / `_park` / `_wake` stay
 as they are.
 
@@ -427,6 +510,21 @@ A lock is **not** released when the run merely waits: it is held across its own 
    - Lock-file creation in a shared directory.
    - Release on every scope end (§4.3), including the Lua abandoned-coroutine and JS failed-tag paths.
 7. **Interaction with `--verify-sig`**, the manifest seal, and `hull inspect` disclosure.
+8. **Stable lock-file identity.** `flock` locks an inode, not a name. If the lock file is unlinked or replaced while held, two lockers hold "the lock" on different inodes. To review:
+   - Hull never removes or replaces a `lock: true` file. `fs.remove` and the atomic-replace write refuse it.
+   - After `flock` succeeds, Hull compares `fstat` of the descriptor with a fresh `fstatat` (dev, ino) of the name. On a mismatch it unlocks and retries within `timeoutMs`.
+   - The Python gateway does not do this check, so mixed operation is only as safe as the Python side: no one may delete the `.lock`.
+9. **Crash durability.**
+   - A write is durable once it returns: the temp file is fsynced, renamed over, and the directory fsynced. That is today's `fs.write` path (`cap/fs.c`, `hl_meter_fsync` of the file and of the parent), unchanged.
+   - A crash before the rename leaves the old file intact plus an orphaned temp. The review must decide whether the orphan is swept, by name pattern and age, or left.
+   - A crash releases every `flock` (the kernel drops it with the descriptor), so a crashed holder never wedges the lock.
+   - `fs.remove` is not fsynced by default. To decide: an option, or always.
+10. **Capability-layer enforcement versus kernel granularity.** The boundary differs per kernel, and the review must state it per platform:
+    - The capability layer enforces the grant exactly: one file name, its temp names, the lock flag, mode and group.
+    - Seatbelt can express a file grant as a `literal` plus the temp names.
+    - Landlock can only grant the directory (file rules cannot create a sibling).
+    - unveil grants a path.
+    - So on Linux a compromised VM that bypassed the capability layer could write any name in a granted directory. For each grant the review checks whether that wider kernel grant is acceptable, or the file belongs in a directory of its own.
 
 #### 4.5 Out of scope
 
@@ -473,24 +571,85 @@ The 64 cap stays unless that peak comes within a margin of it.
 
 ## 5. The gateway on top (application code)
 
-The gateway's request handler then runs these steps:
+The gateway keeps an **authoritative reservation ledger** in its own memory. Hull holds no
+inference resource:
+- Each slot of an alias is either free or held by one entry `{ id, owner: req, state: "offered" | "held" }`.
+- **`release(id)` is idempotent.** It frees the entry if it still exists, then hands the slot to the first live ticket by `wake(id)` (state `offered`), or marks it free. A second release of the same id does nothing.
+- **Fast paths, best effort:**
+  - `onUndelivered(id)`: a woken request died before it resumed;
+  - `onabort`: a running request's client hung up;
+  - the handler's own end.
 
+  Each calls `release(id)`, and any of them may fail or never run (§3.3, D3).
+- **Recovery:** a periodic sweep (`app.every`, e.g. each second) calls `release(id)` for every entry whose owner's `req.state` is not `"active"`. This covers a failed notification, a failed run (which gets no notification) and an application bug that forgot a release. A live owner's entry is never touched.
+- **Claiming:** a woken request resumes and moves its entry from `offered` to `held`. A sweep runs only between entries on the one loop thread, so it never interleaves with the claim.
+
+The request handler then runs these steps:
 1. Authenticate.
 2. Apply the per-principal caps.
 3. Call `res.stream()` early if it will queue.
-4. Queue on a `hull.waiter`, with `onUndelivered` releasing a slot, sending `: queued` on each timeout.
-5. Run `/tokenize` and admission.
-6. Open `http.async.stream` to the backend. It is request-owned, so it is aborted on hangup.
-7. Relay events through `hull/sse-client`, with `: keepalive` when a read idles 15 s.
-8. Record usage and the audit line, and release the slot, at the end. On a hangup the same release and the `499` record run in `onabort` instead of after the relay.
+4. Queue on a `hull.waiter`, sending `: queued` on each timeout.
+5. Claim the slot.
+6. Run `/tokenize`.
+7. Open `http.async.stream` to the backend. It is request-owned, so it is aborted at commit on a hangup.
+8. Relay events through `hull/sse-client`, with `: keepalive` when a read idles 15 s.
+9. Record usage and the audit line, and release, at the end. On a hangup, the `499` record and the release run in `onabort`, and the sweep backs that up.
+
+**Liveness assumptions** (the WF conditions of GatewayQueue.tla), stated so a deployment knows what
+it relies on:
+- every request arrives, and a running one finishes unless it hangs up or fails (the relay's own deadlines guarantee that);
+- Hull delivers a wake and calls a queued notification (its success is **not** assumed);
+- the sweep timer keeps running and a sweep pass completes.
+
+Teardown is outside the model: the ledger is process memory and ends with the process.
 
 Everything else uses what v0.30.2 added. The admin verbs are `app.main` in the same binary (D4).
 
 ## 6. Qualification
 
-The TLA+ models are checked with TLC ([tla/README.md](tla/README.md): both clean, and each
-caught five injected faults). `make check-tla` is a new target; a CI job runs it when
-`docs/design/tla/` changes.
+### 6.1 The models
+
+`make check-tla` (`scripts/check_tla.sh`) checks both models and every fault variant. The setup is
+documented in [tla/README.md](tla/README.md).
+
+**Toolchain**
+- TLC is pinned to **tla2tools.jar v1.7.4 (TLC 2.19, 2024-08-08)**, a fixed release, by SHA-256 (`936a2620...0e88`, in the script).
+- The script fetches it once into `build/tla/`. `TLA_JAR=` uses a local copy, which is still checked.
+- It needs Java 11 or later: `brew install openjdk`, `apt install default-jre-headless`, or `JAVA=` pointing at a JDK.
+- The tlaplus `v1.8.0` download is a rolling pre-release, so it is not pinned.
+- CI runs the same script with the same pin (PR 3).
+
+**Results (2026-12-01, TLC 2.19)**
+
+| Model | Distinct states | Result |
+|---|---|---|
+| `HullWaiter` (3 waits, 2 refused wakes) | 200 | clean |
+| `GatewayQueue` (4 requests, 2 slots) | 9,448 | clean |
+
+**Fault variants** (`tla/mutants/`, one directory each, with the violation it must produce in
+`EXPECT`): all nine are caught.
+
+| Variant | Fault | Caught by |
+|---|---|---|
+| `W1_duplicate_wake` | a second wake is accepted | `Conservation` |
+| `W2_cancel_drops_value` | cancellation loses a held value | `Conservation` |
+| `W3_deliver_to_dead` | a value is delivered to a dead waiter | `Conservation` |
+| `W4_stale_deadline_across_waits` | a deadline both ends its wait at expiry and runs again later, ending the next wait | `FiredIsCurrent` |
+| `W5_deadline_beats_wake` | a deadline in the firing batch ends a wait an accepted wake made pending | `HeldMatchesState` |
+| `G1_no_sweep` | the ledger has no recovery sweep (notifications can fail) | `Terminates` (liveness) |
+| `G2_release_not_idempotent` | a second release frees a slot again | `SlotConservation` |
+| `G3_sweep_live_owner` | the sweep releases a live request's entry | `LiveHasEntry` |
+| `G4_wake_dead_ticket` | the releaser hands a slot to a dead ticket | `NoResurrect` |
+
+**Fairness assumptions**
+- **HullWaiter:** only the runtime's own deferred steps are fair. These are the 0 ms delivery (`Resume`), the deferred `onUndelivered` call, and an armed deadline timer expiring and running. The application's steps (`Wait`, `Wake`), the world's (`Cancel`) and `Teardown` are not fair.
+- **GatewayQueue:** as listed in §5. `NotifyOK` and `NotifyFail` are fair only as a pair: the call happens, and its success is not assumed.
+
+**Exceptions to the liveness properties**
+- **Teardown.** In HullWaiter, `EventuallyResolved`, `QueuedNotified` and `WaitEnds` each hold "unless torn down". Values held at teardown are counted in `torn` (`TornOnlyAtTeardown`).
+- **GatewayQueue** does not model teardown: its ledger ends with the process.
+
+### 6.2 Qualifying both runtimes
 
 **Both runtimes run one test per model transition and race**, in Lua and JS:
 
@@ -499,21 +658,27 @@ caught five injected faults). `make check-tla` is a new target; a CI job runs it
 | wait, timeout, wait again | `waiter.timeout_then_wait` |
 | wake before wait (latched) | `waiter.wake_before_wait` |
 | wake while waiting, delivery by timer | `waiter.wake_delivers_deferred` (checks no inline resume: the waker's code after `wake` runs first) |
-| deadline fires after an accepted wake | `waiter.wake_beats_deadline` |
+| deadline fires after an accepted wake | `waiter.wake_beats_deadline` (and with the deadline already in the firing batch: both timers due in one loop tick) |
+| an earlier wait's deadline after a later wait started | `waiter.stale_deadline_ignored` |
 | duplicate wake | `waiter.duplicate_wake_refused` (caller keeps the value) |
 | wake to dead | `waiter.wake_dead_refused` |
 | wake, then abort before delivery | `waiter.undelivered_on_abort` (`onUndelivered` once; `wait` never returns) |
 | latched, then collected / closed | `waiter.undelivered_on_close` |
 | second parked wait | `waiter.second_wait_busy` |
 | wait in a transaction / middleware | `waiter.wait_refused_*` |
+| `onUndelivered` throws / trips its budget | `waiter.undelivered_callback_fails` (logged once, not retried, value released) |
 | teardown with a pending delivery | `waiter.teardown_no_notify` (`e2e_teardown.sh` leg) |
+| `onabort` assigned before / after commit / after done, replaced, removed | `signal.registration_table` (one test per row of D2's table; at most one entry) |
+| `onabort` throws; promise still resolved | `signal.callback_fails` |
+| `req.state` for each terminal | `request.state_terminal` |
+| commit retires without waiting | `signal.commit_nonblocking` (a stalled peer: the loop serves another request at once) |
 
 **End to end**, `e2e_gateway_primitives.sh` exercises the primitives with a fake backend that
 counts disconnects. Both runtimes and `--vm-thread`:
 - C = 1 with three clients;
 - a hangup while queued, while pending after a wake, and while relaying;
 - assertions:
-  - the slot always returns;
+  - the slot always returns, with `onUndelivered` and `onabort` made to throw (the sweep recovers it);
   - the backend sees the disconnect within 100 ms;
   - `onabort` runs once;
   - no byte is written after a hangup;
@@ -527,8 +692,8 @@ The five PRs are kept. Each covers both runtimes and includes TypeScript declara
 | PR | Content | Depends on |
 |---|---|---|
 | 1 | D1 `res.stream()` | - |
-| 2 | D2 `req.signal`; §3 commit / notify; request-owned resource retirement (upstream abort) | 1 (the stream is a holder) |
-| 3 | D3 `hull.waiter()`, `onUndelivered`; TLA+ in CI; the qualification matrix | 2 (§3 phase 1c) |
+| 2 | D2 `req.signal`, `req.state`; §3 commit / notify; logical cancellation of request-owned resources (upstream abort) | 1 (the stream is a holder) |
+| 3 | D3 `hull.waiter()`, `onUndelivered`; `make check-tla` in CI (pinned TLC); the qualification matrix | 2 (§3 phase 1c) |
 | 4 | D4, after its security review | - |
 | 5 | D5 | - |
 
@@ -547,6 +712,16 @@ PRs 1-3 are built in that order after this design is reviewed. 4 and 5 are indep
 5. **D5:** a configurable 1 h head-timeout maximum, `hostname`, and `hull/compress` with bounded decompression.
 6. **D6:** the per-client limits are off behind cloudflared, and the global bounds are kept. Measure before deciding `limits.http_inflight`. Transport, gateway queue and inference capacity are kept separate.
 7. Hull and Keel get no inference-specific behaviour.
+
+**Second review (2026-12-01), narrow revision:**
+1. Application cleanup is separate from value delivery. Notifications are best effort. The gateway's correctness rests on an idempotent, recoverable reservation ledger of its own (§5). Hull holds no inference resource. `req.state` (D2) is the generic fact recovery needs. GatewayQueue.tla models failing notifications and failed runs, and states its liveness assumptions.
+2. D2's registration has a cutoff and allows at most one notification entry per request, with the promise settling independently of the callback (the D2 table).
+3. D1 has a complete memory bound on existing budgets (Keel `stream_capacity`, the VM off-heap total). Writes copy at the call. Partial-write failure, SSE validation as Keel's, and the release of retained references are defined.
+4. §3 separates synchronous logical cancellation (and initiating a transport abort) from physical retirement, which is never awaited and is owned by Keel, `HlAsyncCtx`, the kernel and the collector.
+5. The models cover notification failure, teardown (qualified), and a deadline already in the loop's firing batch; fairness is documented; nine fault variants are kept and reproducible (`make check-tla`).
+6. The D4 checklist adds lock-file identity, crash durability, and capability versus kernel granularity. D4 stays blocked on its review.
+7. The five-PR plan is unchanged. There is no cancellation unwinding, no HTTP/2 serving, and no generic resource framework.
+8. TLC is pinned (v1.7.4 / TLC 2.19, SHA-256) and the toolchain is documented.
 
 ## 9. Deferred
 
