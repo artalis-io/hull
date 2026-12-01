@@ -226,8 +226,12 @@ int hl_js_dispatch(HlJS *js, int handler_id,
 
     /* Suspended: the continuations hold the life now. Otherwise the handler
      * is done with its request. Either way dispatch drops its own ref. */
-    if (result != 1)
+    if (result != 1) {
+        /* This frame answers it, unless an op the handler left un-awaited
+         * has the connection: Keel then answers when that op resumes. */
+        (void)hl_owner_frame_sends(&life->owner);
         hl_req_life_kill(life);
+    }
     hl_req_life_release(life);
 
     /* result == 1: handler suspended; async resume completes it (and

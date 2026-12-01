@@ -1805,6 +1805,11 @@ e2e-vm-thread-all: $(BUILDDIR)/hull
 # Request concurrency caps (audit convergence §6.4): a client's 9th request in
 # flight gets 429 while other clients are served, a route limit answers 503,
 # a spoofed X-Forwarded-For does not pick the key, --max-requests-per-ip.
+.PHONY: e2e-owner-trace
+# Who had each response's connection, transition by transition; needs a
+# strict build (make EXTRA_CFLAGS=-DHL_OWNER_STRICT), else it skips.
+e2e-owner-trace: $(BUILDDIR)/hull
+	RT="$(if $(filter lua js,$(RUNTIME)),$(RUNTIME),lua js)" sh tests/e2e_owner_trace.sh
 .PHONY: e2e-concurrency
 e2e-concurrency: $(BUILDDIR)/hull
 	RUNTIME=$(RUNTIME) sh tests/e2e_concurrency.sh

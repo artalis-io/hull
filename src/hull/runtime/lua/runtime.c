@@ -1661,6 +1661,7 @@ static int vt_lua_main_interrupt_impl(HlRuntime *rt, int sig)
     KlHttpConn     *save_conn       = lua->active_conn;
     KlHttpRequest  *save_req        = lua->active_req;
     void           *save_timer      = lua->active_timer;
+    struct HlReqLife *save_oc_life = lua->active_life;
     void          (*save_oc)(struct HlLua *, void *) = lua->active_on_complete;
     void           *save_oc_ctx     = lua->active_on_complete_ctx;
     HlLuaBudget     save_budget     = lua->budget;
@@ -1674,6 +1675,7 @@ static int vt_lua_main_interrupt_impl(HlRuntime *rt, int sig)
     lua->active_req             = NULL;
     lua->active_timer           = NULL;
     lua->active_on_complete     = NULL;
+    lua->active_life            = NULL;
     lua->active_on_complete_ctx = NULL;
 
     hl_db_registry_guard_stale_txns(lua->base.db_registry);
@@ -1700,6 +1702,7 @@ static int vt_lua_main_interrupt_impl(HlRuntime *rt, int sig)
     lua->active_req             = save_req;
     lua->active_timer           = save_timer;
     lua->active_on_complete     = save_oc;
+    lua->active_life            = save_oc_life;
     lua->active_on_complete_ctx = save_oc_ctx;
     lua->budget                 = save_budget;
     hl_run_watch_restore(&lua->run_watch, save_deadline);
@@ -2213,12 +2216,14 @@ int hl_lua_test_run_main(lua_State *L)
     KlHttpConn    *saved_conn  = lua->active_conn;
     KlHttpRequest *saved_req   = lua->active_req;
     void          *saved_timer = lua->active_timer;
+    struct HlReqLife *saved_oc_life = lua->active_life;
     void (*saved_oc)(struct HlLua *, void *) = lua->active_on_complete;
     void          *saved_oc_ctx = lua->active_on_complete_ctx;
     int            saved_kind  = lua->run_kind;
     lua->active_req             = NULL;
     lua->active_timer           = NULL;
     lua->active_on_complete     = NULL;
+    lua->active_life            = NULL;
     lua->active_on_complete_ctx = NULL;
     int hold = hl_db_registry_open_txn(lua->base.db_registry) != NULL;
     if (hold) hl_db_registry_guard_hold(1);
@@ -2264,6 +2269,7 @@ int hl_lua_test_run_main(lua_State *L)
     lua->active_req             = saved_req;
     lua->active_timer           = saved_timer;
     lua->active_on_complete     = saved_oc;
+    lua->active_life            = saved_oc_life;
     lua->active_on_complete_ctx = saved_oc_ctx;
     lua->run_kind               = saved_kind;
     int nested_tripped = lua->budget.tripped;

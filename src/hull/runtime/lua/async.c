@@ -10,6 +10,7 @@
 #include "refusal.h"
 #include "hull/runtime/lua.h"
 #include "internal.h"
+#include "hull/shared/req_life.h"
 #include "protected.h"
 #include "hull/http_feature.h"  /* hl_lua_http_error_response (HTTP-feature seam) */
 #include "hull/shared/async.h"
@@ -57,6 +58,8 @@ typedef struct HlLuaAsyncCont {
     int                settled;       /* resumed or cancelled */
     int                is_main;       /* co is app.main's: its ref is vt_lua_run_main's */
     int                run_kind;      /* HlRunKind of the run that parked */
+    struct HlReqLife  *life;          /* its request (ref held), or NULL */
+    int                holds;         /* took the connection (req_owner.h OP) */
 } HlLuaAsyncCont;
 
 /*
@@ -583,6 +586,21 @@ static void hl_lua_async_resume(HlAsyncCont *self, void *driver)
     hl_lua_async_resume_impl(self, driver);
 }
 
+/* The end of a resume's frame with the run over (req_owner.h FrameEnd): does
+ * this frame answer the request? Only when the request's connection is
+ * free: anything else would answer over a suspended op, or the next request
+ * on the connection. */
+static int lua_frame_may_send(HlLuaAsyncCont *lc)
+{
+    if (!lc->life) return 1;
+    if (hl_owner_frame_end(lc->life->owner, 1) == HL_FRAME_SEND)
+        return hl_owner_send(&lc->life->owner);
+    HL_OWNER_NEVER("a resume may not answer");
+    log_error("[hull:c] a resumed request's connection is not its run's to "
+              "answer; nothing is sent from this resume");
+    return 0;
+}
+
 static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
 {
     HlLuaAsyncCont *lc = (HlLuaAsyncCont *)self;
@@ -597,6 +615,12 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         return;
     }
     if (!co) return;
+    /* The op that had the connection is over: this resume is a Keel frame
+     * of the request (req_owner.h OpResume). */
+    if (lc->holds) {
+        lc->holds = 0;
+        HL_OWNER_EXPECT(hl_owner_op_resumed(&lc->life->owner));
+    }
     /* Defence in depth (audit 39): only a coroutine suspended on this wait
      * is resumed. One that is not suspended (running, dead, closed) or no
      * longer carries the parked mark is not this continuation's to run:
@@ -616,6 +640,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
     lua->active_co = co;
     lua->active_conn = conn;
     lua->active_req = lc->req;
+    lua->active_life = lc->life;
     lua->active_thread_ref = lc->thread_ref;
     /* Re-arm the deferred-teardown hook so a further yield inside the handler
      * carries it onto the next continuation. */
@@ -690,6 +715,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
     }
 
     lua->active_timer           = saved_timer;
+    lua->active_life            = NULL;
     lua->active_on_complete     = NULL;
     lua->active_on_complete_ctx = NULL;
 
@@ -736,7 +762,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
          * on the poll backend (kl_async_complete alone does not drive a resumed
          * handler's send) and on the streaming-async multipart route resumed from
          * the body reader's on_data. */
-        if (conn)
+        if (conn && lua_frame_may_send(lc))
             hl_lua_http_resume_send(lua, conn, lc->req);
 
         /* Timer async completion: clear in_flight and reschedule.
@@ -805,7 +831,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         }
 
 #ifdef HL_ENABLE_HTTP_SERVER
-        if (conn)
+        if (conn && lua_frame_may_send(lc))
             hl_lua_http_resume_error(lua, conn, lc->req);  /* 500 + send, behind the seam */
 #endif
 
@@ -836,6 +862,11 @@ static void hl_lua_async_cancel(HlAsyncCont *self)
     HlLuaAsyncCont *lc = (HlLuaAsyncCont *)self;
     HlLua *lua = lc->lua;
     lc->settled = 1;
+    /* Keel cancelled the op that had the connection (req_owner.h Hangup). */
+    if (lc->holds) {
+        lc->holds = 0;
+        HL_OWNER_EXPECT(hl_owner_gone(&lc->life->owner));
+    }
 
     if (lc->is_main) {
         /* app.main's coroutine is owned by vt_lua_run_main, which releases
@@ -901,6 +932,9 @@ static void hl_lua_async_destroy(HlAsyncCont *self)
      * refused coroutine.resume / close for good. */
     if (!lc->settled && (!lc->is_main || lc->lua->cli_main_co == lc->co))
         hl_lua_set_parked(lc->co, 0);
+    if (lc->holds)   /* never suspended: the frame has its connection back */
+        HL_OWNER_EXPECT(hl_owner_undo_op(&lc->life->owner));
+    hl_req_life_release(lc->life);
     hl_alloc_free(lc->alloc, lc, sizeof(HlLuaAsyncCont));
 }
 
@@ -921,6 +955,20 @@ HlAsyncCont *hl_lua_async_cont_create(HlLua *lua, HlAllocator *alloc,
     lc->lua         = lua;
     lc->alloc       = alloc;
     lc->push_result = push_result;
+    lc->life        = lua->active_life;
+    lc->holds       = 0;
+    /* Every wait of a request with its connection takes it here, a parked
+     * body read too, before its op is armed: undone if it never is. */
+    if (lua->active_conn && lc->life && !hl_owner_take_op(&lc->life->owner)) {
+        HL_OWNER_NEVER("a wait was refused");
+        log_error("[hull:c] a wait was refused: the request's connection is "
+                  "not its run's to suspend");
+        hl_alloc_free(alloc, lc, sizeof(HlLuaAsyncCont));
+        return NULL;
+    }
+    lc->holds = lua->active_conn != NULL && lc->life != NULL;
+    HL_OWNER_NOTE(lc->life ? &lc->life->owner : NULL, lc->holds ? "wait conn=1" : "wait conn=0");
+    hl_req_life_retain(lc->life);
 
     /* Capture per-request coroutine state so multiple connections can
      * be suspended concurrently without clobbering each other */
@@ -963,6 +1011,15 @@ static int lua_in_no_conn_request(lua_State *L, const HlLua *lua)
     return lua->test_req_co != NULL && L == lua->test_req_co;
 }
 
+/* A request's wait takes its connection (req_owner.h): not while something
+ * else has it. Every wait asks before it makes anything, so the refusal has
+ * its code; hl_lua_async_cont_create refusing is the backstop. */
+static int lua_owner_refuses_wait(const HlLua *lua)
+{
+    return lua->active_conn && lua->active_life &&
+           lua->active_life->owner != HL_OWNER_FREE;
+}
+
 int hl_lua_can_wait(lua_State *L)
 {
     lua_getfield(L, LUA_REGISTRYINDEX, "__hull_lua");
@@ -973,6 +1030,8 @@ int hl_lua_can_wait(lua_State *L)
     if (lua->base.shutting_down)   /* audit 29, see hl_lua_check_can_wait */
         return 0;
     if (lua_in_no_conn_request(L, lua))   /* audit 45 */
+        return 0;
+    if (lua_owner_refuses_wait(lua))
         return 0;
     if (hl_lua_budget_charge(L, 0) != 0)   /* C audit L1, see below */
         return 0;
@@ -998,6 +1057,9 @@ int hl_lua_check_can_wait(lua_State *L, const char *what)
      * after the teardown sweep would be stranded. One gate for every wait
      * (sleep, http.fetch, db.async, compute, gpu, ssh, smtp,
      * worker.dispatch, tui.poll). */
+    if (lua_owner_refuses_wait(lua))
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT "%s cannot wait: the request's "
+                          "connection is not its handler's to suspend", what);
     if (lua->base.shutting_down)
         return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT "%s cannot wait: the runtime is shutting down",
                           what);
@@ -1184,6 +1246,7 @@ static void task_hook_run(HlLua *lua, const char *msg)
     KlHttpConn    *saved_conn = lua->active_conn;
     KlHttpRequest *saved_req  = lua->active_req;
     void          *saved_tmr  = lua->active_timer;
+    struct HlReqLife *saved_oc_life = lua->active_life;
     void         (*saved_oc)(struct HlLua *, void *) = lua->active_on_complete;
     void          *saved_oc_ctx = lua->active_on_complete_ctx;
     HlLuaBudget    saved_budget = lua->budget;
@@ -1200,6 +1263,7 @@ static void task_hook_run(HlLua *lua, const char *msg)
     lua->active_req             = NULL;
     lua->active_timer           = NULL;
     lua->active_on_complete     = NULL;
+    lua->active_life            = NULL;
     lua->active_on_complete_ctx = NULL;
 
     hl_db_registry_guard_stale_txns(lua->base.db_registry);
@@ -1221,6 +1285,7 @@ static void task_hook_run(HlLua *lua, const char *msg)
     lua->active_req             = saved_req;
     lua->active_timer           = saved_tmr;
     lua->active_on_complete     = saved_oc;
+    lua->active_life            = saved_oc_life;
     lua->active_on_complete_ctx = saved_oc_ctx;
     lua->budget                 = saved_budget;
     hl_run_watch_restore(&lua->run_watch, saved_deadline);
@@ -1368,6 +1433,7 @@ int lua_hull_spawn(lua_State *L)
     KlHttpConn     *saved_conn       = lua->active_conn;
     KlHttpRequest  *saved_req        = lua->active_req;
     void           *saved_timer      = lua->active_timer;
+    struct HlReqLife *saved_oc_life = lua->active_life;
     void          (*saved_oc)(struct HlLua *, void *) = lua->active_on_complete;
     void           *saved_oc_ctx     = lua->active_on_complete_ctx;
 
@@ -1377,6 +1443,7 @@ int lua_hull_spawn(lua_State *L)
     lua->active_req             = NULL;
     lua->active_timer           = NULL;
     lua->active_on_complete     = NULL;
+    lua->active_life            = NULL;
     lua->active_on_complete_ctx = NULL;
 
     int nres = 0;
@@ -1391,6 +1458,7 @@ int lua_hull_spawn(lua_State *L)
     lua->active_req             = saved_req;
     lua->active_timer           = saved_timer;
     lua->active_on_complete     = saved_oc;
+    lua->active_life            = saved_oc_life;
     lua->active_on_complete_ctx = saved_oc_ctx;
 
     if (sr == LUA_OK) {
@@ -1531,6 +1599,7 @@ static void lua_task_fire_impl(void *user)
     KlHttpConn     *save_conn       = lua->active_conn;
     KlHttpRequest  *save_req        = lua->active_req;
     void           *save_timer      = lua->active_timer;
+    struct HlReqLife *save_oc_life = lua->active_life;
     void          (*save_oc)(struct HlLua *, void *) = lua->active_on_complete;
     void           *save_oc_ctx     = lua->active_on_complete_ctx;
     HlLuaBudget     save_budget     = lua->budget;
@@ -1550,6 +1619,7 @@ static void lua_task_fire_impl(void *user)
     lua->active_req             = NULL;
     lua->active_timer           = NULL;
     lua->active_on_complete     = NULL;
+    lua->active_life            = NULL;
     lua->active_on_complete_ctx = NULL;
 
     hl_db_registry_guard_stale_txns(lua->base.db_registry);   /* audit 6 M1 */
@@ -1576,6 +1646,7 @@ static void lua_task_fire_impl(void *user)
     lua->active_req             = save_req;
     lua->active_timer           = save_timer;
     lua->active_on_complete     = save_oc;
+    lua->active_life            = save_oc_life;
     lua->active_on_complete_ctx = save_oc_ctx;
     lua->budget                 = save_budget;
     hl_run_watch_restore(&lua->run_watch, save_deadline);

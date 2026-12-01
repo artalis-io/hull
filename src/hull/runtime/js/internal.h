@@ -392,21 +392,17 @@ int hl_js_log_args(JSContext *ctx, int level, const char *file,
 int hl_js_async_gate(JSContext *ctx, HlJS *js, const char *what);
 
 /* A resume whose handler has settled while an op of its run (one it did not
- * await) still has the request's connection suspended (life->held, and not
+ * await) still has the request's connection suspended (life->owner OP, not
  * by the run's hold op): wire the continuations made in this resume
  * (js->last_async_cont) into the run, so the holder completes it - the
  * response is never sent over a live suspension. 1 = deferred (treat the run
  * as still pending), 0 = not. */
 int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, struct HlReqLife *life);
 
-/* Defence in depth (audit 8 H1): 1 - logged - when an op still has @p conn
- * suspended in Keel at the point a resume would send its request's response.
- * The run's own ops are deferred to before that (hl_js_run_defer_to_holder,
- * the hold op), so this one is not accounted for: sending drove the
- * connection to SENDING over its live suspension, and its completion later
- * drove a recycled slot (audit 6 H3). The caller does not send; Keel sends
- * the response as it stands when that op completes. */
-int hl_js_conn_held_elsewhere(HlJS *js, KlHttpConn *conn);
+/* May this resume's frame answer its request (req_owner.h FrameEnd)? */
+struct HlReqLife;
+int hl_js_frame_may_send(HlJS *js, struct KlHttpConn *conn,
+                         const struct HlReqLife *life);
 
 /* A run is about to wait (its handler returned / re-yielded pending with a
  * continuation, or a multipart read re-parks). The creation-time check

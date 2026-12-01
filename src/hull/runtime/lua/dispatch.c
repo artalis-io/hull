@@ -131,6 +131,7 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
      * life ends when the handler finally completes, or is cancelled. */
     lua->active_on_complete     = hl_lua_req_life_end_cb;
     lua->active_on_complete_ctx = life;
+    lua->active_life            = life;
 
     /* Resume coroutine: handler(req, res) */
     int nres = 0;
@@ -141,8 +142,11 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
 
     lua->active_on_complete     = NULL;
     lua->active_on_complete_ctx = NULL;
-    if (status != LUA_YIELD)
+    lua->active_life            = NULL;
+    if (status != LUA_YIELD) {
+        HL_OWNER_EXPECT(hl_owner_send(&life->owner));   /* this frame answers it */
         hl_req_life_end(life);
+    }
 
     if (status == LUA_OK) {
         /* Synchronous completion - same as lua_pcall path */
