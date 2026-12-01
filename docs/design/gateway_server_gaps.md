@@ -85,7 +85,7 @@ request state, not the lifetime of every continuation that came from it (fourth 
 - **Request-owned execution** is the handler's run while the request is active. Only it may use the response, the request body, the request's waits and resources.
 - **Detached execution** is code that came from the handler and runs after the terminal: an un-awaited chain of a completed handler, or a handler waiting on a promise Hull does not drive, whose request ends with its frame. Hull lets it run, as today. It has no request authority: `res`, the body and `res.stream()` refuse it, its ops are detached and owned by no request, and no terminal ever changes back.
 - A continuation that another request's drain runs is detached execution too. It must not take that request's authority or be cancelled with it (`hl_js_run_foreign`). It does still borrow that request's budget and middleware restriction, which is a separate, existing defect (#1268).
-- **The gateway uses only Hull-driven waits for work that owns a reservation**, so such work is always request-owned.
+- **The gateway uses only Hull-driven waits for work that owns a reservation**, so such work is always request-owned. Before it starts inference it checks that its reservation is still the one it was given (identity, not only the slot) and that its own `req.state` is `active`, and it releases by identity. A stale continuation then neither uses a reclaimed reservation nor releases a successor's. This is gateway policy; Hull does not enforce it.
 
 Two events are kept apart:
 - **Response committed:** the client has everything it will get. For a buffered response this is when the run ends: Hull sends `res` as the handler left it. For a stream it is a successful `close()`.
@@ -325,7 +325,7 @@ server crash and a use-after-free. This section replaces the inference with one 
 | `FREE` | a Keel frame of this request is on the stack | nothing suspended |
 | `OP` | one Hull op of the run has the connection | suspended by that op |
 | `HOLDER` | the request's single holder op has it | suspended by the holder |
-| `RELEASING` | the response is final; a 0 ms timer will complete the holder | suspended by the holder |
+| `RELEASING` | the response is final; the holder's own deadline is due, and the event loop completes it | suspended by the holder |
 | `DONE` | given back to Keel | - |
 | `GONE` | Keel cancelled the suspended op | - |
 
@@ -342,8 +342,8 @@ roles are one op: opening a stream in `HOLDER` adopts it, with no Keel call.
 | `stream_open` | `FREE`, `HOLDER` | `HOLDER` (else refused) | `res.stream()` |
 | `commit` | `HOLDER` | `RELEASING` | `close()` |
 | `frame_end` | see below | | the end of **every** frame: handler, op resume, detached resume |
-| `released` | `RELEASING` | `DONE` | the timer, outside any frame: the only completion of the holder |
-| `hangup` | `OP`, `HOLDER`, `RELEASING` | `GONE` | the suspended op's `on_cancel`; cancels the timer |
+| `released` | `RELEASING` | `DONE` | the holder's `on_deadline`, outside any frame: the only completion of the holder |
+| `hangup` | `OP`, `HOLDER`, `RELEASING` | `GONE` | the suspended op's `on_cancel`, from the loop or from inside a frame |
 
 **`frame_end` is one rule.** The run is *over* when it ended or failed, or when it waits only on a
 promise Hull does not drive and none of its ops is left.
@@ -359,6 +359,24 @@ A send happens in exactly two places: `frame_end` in `FREE`, and `released`. Fin
 (ending or cutting the stream, logging its error, its terminal) does not depend on the owner, so a
 run that ends after `close()` is finished like any other.
 
+**Releasing cannot fail.** `commit` and `frame_end` set the holder op's `deadline_ms` to a past time.
+Keel's loop then calls `on_deadline`, which completes the op (`kl_async_sweep_deadlines`, at loop
+level, `dispatch_depth` 0). This replaces the 0 ms timer first planned here: registering a timer
+allocates, and the only fallback when that fails is completing inline, which is a defect (O6, O17).
+Setting a field cannot fail, needs no lifetime of its own, and dies with the op on a hang-up.
+
+**Failures**
+- *The holder cannot be armed by `res.stream()`*: the call raises, nothing changed. The holder is armed **before** the head is sent.
+- *The head fails after the holder was armed* (part of it may be out): the stream is cut and released, and the call raises `closed`. It is never reported as `unsupported`, after which a second head could be sent.
+- *`frame_end` cannot arm the holder for a run waiting on detached ops*: the run is failed and settled, its other ops no longer continue it, and the frame answers 500.
+- *An op cannot be started*: the call raises, the owner is unchanged.
+- *A hang-up inside a frame* (Keel cancels on a failed write): `GONE` at once; the code runs on to the frame's end, which settles the run.
+
+**Exactly once.** A run is settled once, however many of its ops resume later; a refused call changes
+nothing; `DONE` and `GONE` are final, so a released response never regains the connection or touches
+the next request. Owner, terminal (`req.state`), run lifetime and execution context are four separate
+things: the owner says nothing about which context a continuation runs in (#1268).
+
 **API changes this requires**
 - **`res.stream()` is refused with code `busy` while an op of the request holds the connection** (`OP`). Such an op was started before the stream and not yet awaited. Open the stream first, or await the op. This replaces "the hold is handed over when that op resumes", and is what makes `close()` always release the connection. After `Promise.all` or any wait, opening works (`FREE` or `HOLDER`).
 - **`res.stream()` is refused with code `unsupported` on a streaming-multipart route.** A parked body read and a suspended connection are different Keel states that overwrite each other. Combining them is a separate design.
@@ -371,8 +389,9 @@ run that ends after `close()` is finished like any other.
 - **A failed write** (Keel `ERROR`) commits the failure at once (`HOLDER` to `RELEASING`), so the client sees the truncation without waiting for the run.
 
 **Model.** `tla/ResponseOwner.tla` covers the state machine: two requests on one connection, the
-first request's run possibly going on while the second is served. Clean at 25,222 states. Each
-defect is a variant that TLC catches:
+first request's run possibly going on while the second is served. Clean at 153,111 states.
+`ResponseOwner.reach` lists 16 states it must reach, checked by `make check-tla`. Each defect is a
+variant that TLC catches:
 
 | Variant | Defect |
 |---|---|
@@ -382,11 +401,19 @@ defect is a variant that TLC catches:
 | `O4_undriven_not_checked_when_held` | F6: an undriven wait under the holder |
 | `O5_open_under_an_op` | F10: a stream opened while an op holds |
 | `O6_release_inline` | the holder completed from inside a frame |
-| `O7_hangup_keeps_timer` | a hang-up leaves the release timer armed |
+| `O7_hangup_keeps_timer` | a hang-up leaves the release due |
 | `O8_hangup_ends_committed_run` | a hang-up after `close()` ends the run |
 | `O9_two_releases` | a run's end answers again after `close()` released |
 | `O10_op_takes_released_connection` | the old run's op suspends the next request's connection |
 | `O11_no_hold_for_detached_wait` | nothing keeps the connection for detached ops |
+| `O12_settled_twice` | a late resume settles the run again |
+| `O13_refused_open_arms_the_holder` | a refused `res.stream()` changes the owner |
+| `O14_failed_hold_leaves_the_run` | the hold cannot be armed and the answered run stays active |
+| `O15_failed_head_not_released` | the head fails after arming and the holder stays |
+| `O16_hangup_in_frame_not_settled` | a hang-up inside a frame never settles the run |
+| `O17_release_falls_back_inline` | a release that completes from inside the frame |
+| `O18_deadline_not_set` | `close()` without the deadline |
+| `O19_gone_request_takes_the_connection` | a request whose client left opens a stream |
 
 **What the model does not cover**, and native tests must: request bodies and multipart (F2 and F8
 become refusals, F4 is the access rule), concurrent writers (F7), `--vm-thread` (F9), TLS, memory
@@ -399,8 +426,8 @@ unchanged, qualified by the existing suites on its own; then the stream on top.
 
 **Native tests, each seen failing on tree `1e220444` first:** F1 to F6, F8 to F10 and F12 (probes
 exist), on keep-alive and pipelined connections and over TLS; F7; hang-up at each owner state;
-teardown with an open stream, a parked write and a pending release; and off-heap bytes back to
-zero. Source mutants of each `frame_end` cell run in both runtimes.
+teardown with an open stream, a parked write and a pending release; each allocation in the path
+failing in turn; and off-heap bytes back to zero. Source mutants of each `frame_end` cell run in both runtimes.
 
 ### D2. `req.signal`: deferred notification, no unwinding
 
