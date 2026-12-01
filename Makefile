@@ -3904,6 +3904,12 @@ check-invariants:                           ## gate: INV-1..INV-17 invariant lin
 check-invariants-selftest:                  ## prove each invariant rule bites on its fixtures
 	@sh tests/check_invariants_selftest.sh
 
+# TLA+ models of docs/design/tla (TLC pinned in the script; needs Java 11+):
+# every model clean, every fault variant under mutants/ caught.
+.PHONY: check-tla
+check-tla:                                  ## model-check docs/design/tla (models clean, mutants caught)
+	@sh scripts/check_tla.sh
+
 lint: lint-lua lint-js check-sdk-headers check-docs-integrity check-no-emdash check-no-milestone-narration check-site-consistency check-keel-flags check-cosmo-fat-repair check-dry-run-inert check-module-deps check-invariants
 
 # ── API documentation (two-tier: source comments + generated HTML) ──

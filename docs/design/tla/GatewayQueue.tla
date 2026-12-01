@@ -1,18 +1,21 @@
 ---------------------------- MODULE GatewayQueue ----------------------------
 (***************************************************************************)
-(* The gateway's admission queue built on hull.waiter() and req.signal     *)
-(* (docs/design/gateway_server_gaps.md D2, D3): an APPLICATION pattern,    *)
-(* not Hull code. It shows that the primitives let the gateway keep every  *)
-(* inference slot accounted for when a request hangs up at any point - in *)
-(* particular after a finishing request handed it a slot by wake() and     *)
-(* before its continuation ran (the slot then comes back through the       *)
-(* waiter's onUndelivered callback).                                      *)
+(* The gateway's admission queue on hull.waiter(), req.signal and          *)
+(* req.state (docs/design/gateway_server_gaps.md D2, D3, §5): an           *)
+(* APPLICATION pattern, not Hull code. Hull provides no inference          *)
+(* resource; the gateway keeps its own reservation ledger.                 *)
 (*                                                                         *)
-(* Runtime behaviour modelled (from HullWaiter): a wake to a live waiter   *)
-(* is accepted and delivered later (Resume); a wake to a dead one is       *)
-(* refused, and the releaser tries the next ticket; a hangup commits the   *)
-(* cancellation first (the waiter dies, a held value moves to its          *)
-(* onUndelivered notification) and notifies later (OnAbort, Notify).       *)
+(* The ledger is authoritative: res[r] says whether r has a slot offered   *)
+(* (handed over by wake, not yet claimed) or held. Release(r) is           *)
+(* idempotent: it frees r's entry if there is one and hands the slot on.   *)
+(* The fast paths are best effort: onUndelivered (a woken request died     *)
+(* before resuming) and onabort (a running request's client hung up) call  *)
+(* Release, but either can fail (throw, trip its budget) and a failed run  *)
+(* gets no notification at all. Recovery: a periodic sweep releases every  *)
+(* entry whose owner has ended (req.state is not "active").               *)
+(*                                                                         *)
+(* Teardown is not modelled: the ledger is process memory and ends with   *)
+(* the process.                                                            *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -21,118 +24,128 @@ CONSTANTS Req, C          \* requests; inference slots (C >= 1)
 ASSUME C \in Nat /\ C >= 1
 
 Phases == {"init", "queued", "pending", "run", "done", "gone"}
+Entry  == {"none", "offered", "held"}
 
 VARIABLES
-    ph,     \* ph[r]: the request's phase
-    q,      \* the FIFO of tickets (requests that queued; dead ones skipped lazily)
+    ph,     \* ph[r]: the request's phase; "done"/"gone" = req.state not "active"
+    q,      \* the FIFO of tickets (dead ones skipped lazily)
     free,   \* unreserved slots
-    held,   \* held[r] = 1: r's slot (pending in its waiter, or running)
-    ret,    \* ret[r] = 1: r's onUndelivered notification is queued, holding a slot
-    ab      \* ab[r] = 1: r's onabort is queued, holding r's running slot
+    res,    \* res[r]: r's ledger entry
+    und,    \* und[r] = 1: r's onUndelivered call is queued
+    ab      \* ab[r] = 1: r's onabort call is queued
 
-vars == <<ph, q, free, held, ret, ab>>
+vars == <<ph, q, free, res, und, ab>>
 
-Live(s) == SelectSeq(s, LAMBDA x : ph[x] = "queued")
+Live(phX, s) == SelectSeq(s, LAMBDA x : phX[x] = "queued")
 
 TypeOK ==
-    /\ ph \in [Req -> Phases]
-    /\ free \in 0..C
-    /\ held \in [Req -> 0..1] /\ ret \in [Req -> 0..1] /\ ab \in [Req -> 0..1]
+    /\ ph \in [Req -> Phases] /\ free \in 0..C /\ res \in [Req -> Entry]
+    /\ und \in [Req -> 0..1] /\ ab \in [Req -> 0..1]
 
 Init ==
-    /\ ph = [r \in Req |-> "init"]
-    /\ q = <<>>
-    /\ free = C
-    /\ held = [r \in Req |-> 0] /\ ret = [r \in Req |-> 0] /\ ab = [r \in Req |-> 0]
+    /\ ph = [r \in Req |-> "init"] /\ q = <<>> /\ free = C
+    /\ res = [r \in Req |-> "none"]
+    /\ und = [r \in Req |-> 0] /\ ab = [r \in Req |-> 0]
 
-(* Hand one released slot on: wake the first live ticket (wakes to dead
-   waiters return false and their tickets are dropped), or free it. Used by
-   every action that gives a slot back, so its result is the rest of that
-   action's next state for ph, q, free, held. *)
-Release(phX, heldX) ==
-    LET live == SelectSeq(q, LAMBDA x : phX[x] = "queued")
-    IN  IF Len(live) > 0
-        THEN LET h == Head(live) IN
-             /\ q' = Tail(live)
-             /\ ph' = [phX EXCEPT ![h] = "pending"]
-             /\ held' = [heldX EXCEPT ![h] = 1]
-             /\ free' = free
-        ELSE /\ q' = <<>>
-             /\ ph' = phX
-             /\ held' = heldX
-             /\ free' = free + 1
+(* Release r's entry (no-op if it has none), then hand the slot to the first
+   live ticket - its wake is accepted, the slot is offered to it - or free
+   it. Wakes to dead waiters return false; their tickets are dropped. *)
+Release(r, phX) ==
+    IF res[r] = "none"
+    THEN /\ ph' = phX /\ UNCHANGED <<q, free, res>>
+    ELSE LET live == Live(phX, q) IN
+         IF Len(live) > 0
+         THEN LET h == Head(live) IN
+              /\ q' = Tail(live)
+              /\ ph' = [phX EXCEPT ![h] = "pending"]
+              /\ res' = [res EXCEPT ![r] = "none", ![h] = "offered"]
+              /\ free' = free
+         ELSE /\ q' = <<>> /\ ph' = phX
+              /\ res' = [res EXCEPT ![r] = "none"]
+              /\ free' = free + 1
 
 Arrive(r) ==
     /\ ph[r] = "init"
-    /\ IF free > 0 /\ Len(Live(q)) = 0
-       THEN /\ ph' = [ph EXCEPT ![r] = "run"] /\ held' = [held EXCEPT ![r] = 1]
+    /\ IF free > 0 /\ Len(Live(ph, q)) = 0
+       THEN /\ ph' = [ph EXCEPT ![r] = "run"] /\ res' = [res EXCEPT ![r] = "held"]
             /\ free' = free - 1 /\ q' = q
        ELSE /\ ph' = [ph EXCEPT ![r] = "queued"] /\ q' = Append(q, r)
-            /\ UNCHANGED <<free, held>>
-    /\ UNCHANGED <<ret, ab>>
+            /\ UNCHANGED <<free, res>>
+    /\ UNCHANGED <<und, ab>>
 
-(* The wake's 0 ms timer runs the woken request's continuation. *)
+(* The wake's delivery runs the woken request: it claims its offered slot. *)
 Resume(r) ==
     /\ ph[r] = "pending"
     /\ ph' = [ph EXCEPT ![r] = "run"]
-    /\ UNCHANGED <<q, free, held, ret, ab>>
+    /\ res' = [res EXCEPT ![r] = "held"]
+    /\ UNCHANGED <<q, free, und, ab>>
 
 Finish(r) ==
     /\ ph[r] = "run"
-    /\ Release([ph EXCEPT ![r] = "done"], [held EXCEPT ![r] = 0])
-    /\ UNCHANGED <<ret, ab>>
+    /\ Release(r, [ph EXCEPT ![r] = "done"])
+    /\ UNCHANGED <<und, ab>>
 
-(* The client hangs up. Hull commits the cancellation now (the waiter dies;
-   a slot handed to it moves to its onUndelivered notification) and defers
-   the notifications. A queued request holds nothing; its ticket is skipped. *)
+(* The client hangs up: Hull commits the abort and queues the notifications
+   (onUndelivered if a value was handed over and not delivered, onabort).
+   The ledger is the application's: nothing is released here. *)
 Hangup(r) ==
     /\ ph[r] \in {"queued", "pending", "run"}
     /\ ph' = [ph EXCEPT ![r] = "gone"]
-    /\ held' = [held EXCEPT ![r] = 0]
-    /\ ret' = IF ph[r] = "pending" THEN [ret EXCEPT ![r] = 1] ELSE ret
-    /\ ab'  = IF ph[r] = "run"     THEN [ab  EXCEPT ![r] = 1] ELSE ab
-    /\ UNCHANGED <<q, free>>
+    /\ und' = IF ph[r] = "pending" THEN [und EXCEPT ![r] = 1] ELSE und
+    /\ ab'  = IF ph[r] \in {"pending", "run"} THEN [ab EXCEPT ![r] = 1] ELSE ab
+    /\ UNCHANGED <<q, free, res>>
 
-(* The waiter's onUndelivered(value) entry: the gateway releases the slot. *)
-Notify(r) ==
-    /\ ret[r] = 1
-    /\ ret' = [ret EXCEPT ![r] = 0]
-    /\ Release(ph, held)
-    /\ UNCHANGED ab
+(* The run fails (uncatchable error, budget, held transaction): req.state
+   becomes "failed"; no notification is sent. *)
+Fail(r) ==
+    /\ ph[r] \in {"pending", "run"}
+    /\ ph' = [ph EXCEPT ![r] = "gone"]
+    /\ UNCHANGED <<q, free, res, und, ab>>
 
-(* req.signal.onabort of a running request: the gateway releases its slot. *)
-OnAbort(r) ==
-    /\ ab[r] = 1
-    /\ ab' = [ab EXCEPT ![r] = 0]
-    /\ Release(ph, held)
-    /\ UNCHANGED ret
+(* A queued notification runs: the callback releases r (OK), or it throws
+   or trips its budget before releasing (Fail). Either way it is consumed. *)
+NotifyOK(r) ==
+    /\ und[r] + ab[r] > 0
+    /\ und' = [und EXCEPT ![r] = 0] /\ ab' = [ab EXCEPT ![r] = 0]
+    /\ Release(r, ph)
+NotifyFail(r) ==
+    /\ und[r] + ab[r] > 0
+    /\ und' = [und EXCEPT ![r] = 0] /\ ab' = [ab EXCEPT ![r] = 0]
+    /\ UNCHANGED <<ph, q, free, res>>
+
+(* The recovery sweep (a timer): release an entry whose owner has ended. *)
+Sweep(r) ==
+    /\ res[r] # "none" /\ ph[r] \in {"done", "gone"}
+    /\ Release(r, ph)
+    /\ UNCHANGED <<und, ab>>
 
 Next == \E r \in Req :
-    Arrive(r) \/ Resume(r) \/ Finish(r) \/ Hangup(r) \/ Notify(r) \/ OnAbort(r)
+    Arrive(r) \/ Resume(r) \/ Finish(r) \/ Hangup(r) \/ Fail(r)
+    \/ NotifyOK(r) \/ NotifyFail(r) \/ Sweep(r)
 
-Done == \A r \in Req : ph[r] \in {"done", "gone"} /\ ret[r] = 0 /\ ab[r] = 0
-
-(* Hangup is the world's choice (not fair); every other step is. *)
+(* Liveness assumptions (each is a WF below):
+   - every request arrives, and a running one finishes (the relay's own
+     deadlines guarantee it) unless it hangs up or fails;
+   - the runtime delivers a wake (Resume) and runs queued notifications
+     (NotifyOK \/ NotifyFail: the call happens; its success is NOT assumed);
+   - the sweep timer keeps running and a sweep pass completes.
+   Hangup and Fail are the world's choice, not assumed. *)
 Spec == Init /\ [][Next]_vars
-        /\ \A r \in Req : WF_vars(Arrive(r)) /\ WF_vars(Resume(r)) /\ WF_vars(Finish(r))
-                          /\ WF_vars(Notify(r)) /\ WF_vars(OnAbort(r))
+        /\ \A r \in Req : /\ WF_vars(Arrive(r)) /\ WF_vars(Resume(r)) /\ WF_vars(Finish(r))
+                          /\ WF_vars(NotifyOK(r) \/ NotifyFail(r)) /\ WF_vars(Sweep(r))
 
-Sum(f) == LET S[R \in SUBSET Req] ==
-                 IF R = {} THEN 0 ELSE LET x == CHOOSE x \in R : TRUE IN f[x] + S[R \ {x}]
-          IN S[Req]
+Done == \A r \in Req : ph[r] \in {"done", "gone"} /\ res[r] = "none"
+                       /\ und[r] = 0 /\ ab[r] = 0
 
-(* No slot is ever lost or invented. *)
-SlotConservation == free + Sum(held) + Sum(ret) + Sum(ab) = C
-(* Never more running or about to run than slots. *)
+(* The ledger accounts for every slot: never lost, never invented. *)
+SlotConservation == free + Cardinality({r \in Req : res[r] # "none"}) = C
+(* Never more requests running or about to run than slots. *)
 NoOverAdmit == Cardinality({r \in Req : ph[r] \in {"pending", "run"}}) <= C
-(* A slot is held only by a request that can still use it. *)
-HeldOnlyLive == \A r \in Req : held[r] = 1 => ph[r] \in {"pending", "run"}
-
-(* A request that hung up or finished never comes back (no slot is handed
-   to a dead ticket). *)
+(* A live request that runs or was woken has its entry. *)
+LiveHasEntry == \A r \in Req : ph[r] \in {"pending", "run"} => res[r] # "none"
+(* An ended request never comes back. *)
 NoResurrect == [][\A r \in Req : ph[r] \in {"done", "gone"} => ph'[r] = ph[r]]_vars
 
-(* Every request ends, and then every slot is free again. *)
-Terminates == <>Done
+Terminates   == <>Done
 AllFreeAtEnd == [](Done => free = C)
 =============================================================================
