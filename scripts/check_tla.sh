@@ -43,6 +43,29 @@ for m in HullWaiter GatewayQueue ResponseOwner; do
     fi
 done
 
+# Reachability: each predicate of <module>.reach, negated as the only
+# invariant, must be violated. A model that never reaches the states it is
+# about passes for nothing.
+for f in "$DIR"/*.reach; do
+    m=$(basename "$f" .reach)
+    grep -v '^#' "$f" > "$work/reach.list"
+    while IFS='|' read -r name pred; do
+        [ -n "$name" ] || continue
+        mkdir -p "$work/reach"
+        sed '/^====/d' "$DIR/$m.tla" > "$work/reach/$m.tla"
+        printf 'Reach == ~(%s)\n====\n' "$pred" >> "$work/reach/$m.tla"
+        sed -e 's/^INVARIANTS.*/INVARIANTS Reach/' -e '/^PROPERTIES/d' "$DIR/$m.cfg" > "$work/reach/$m.cfg"
+        out=$(tlc "$work/reach" "$m" < /dev/null)
+        if printf '%s\n' "$out" | grep -qF 'Invariant Reach is violated'; then
+            echo "PASS: $m reaches: $name"
+        elif ! printf '%s\n' "$out" | grep -qF 'No error has been found'; then
+            echo "FAIL: $m: \"$name\" could not be checked"; printf '%s\n' "$out" | grep -E 'rror' | head -3; fail=1
+        else
+            echo "FAIL: $m never reaches: $name"; fail=1
+        fi
+    done < "$work/reach.list"
+done
+
 for d in "$DIR"/mutants/*/; do
     name=$(basename "$d"); expect=$(cat "$d/EXPECT")
     mod=$(basename "$(ls "$d"/*.tla)" .tla)
