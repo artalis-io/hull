@@ -9,6 +9,7 @@
 
 #include "hull/runtime/js.h"
 #include "internal.h"
+#include "res_stream.h"   /* res.stream(): the request's stream holder */
 #include "db_wait.h"   /* hl_js_db_refuse_wait */
 #include "hull/shared/req_life.h"
 #include "hull/http_feature.h"  /* hl_js_http_error_response (HTTP-feature seam) */
@@ -244,6 +245,12 @@ int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, HlReqLife *life)
     if (!life || !hl_req_life_live(life) || !life->held ||
         (link->once && link->once->hold))
         return 0;
+#ifdef HL_ENABLE_HTTP_SERVER
+    /* The holder is the request's open stream (res.stream()): it never
+     * resumes on its own, so the run completes here and ends the stream. */
+    if (hl_js_res_stream_holds(life))
+        return 0;
+#endif
     if (js->last_async_cont) {
         hl_js_run_wire(hl_js_cont_link((HlAsyncCont *)js->last_async_cont),
                        js->ctx, link->handler_promise, link->once);
@@ -807,6 +814,12 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
      * Lua path. */
     js->active_conn = conn;
     js->active_req  = jc->req;
+    /* The response is committed (a stream closed early, §3): the run goes on
+     * with no connection - none of its code may name the released one. */
+    if (jc->life && jc->life->responded) {
+        js->active_conn = NULL;
+        js->active_req  = NULL;
+    }
     /* A continuation made before this resume (an un-awaited op a finished
      * synchronous handler left behind) is not part of this run: chained to
      * it, the stale one was handed this run's handler promise and could
@@ -1000,6 +1013,11 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
         js->active_conn = NULL;
         js->active_req  = NULL;
 
+#ifdef HL_ENABLE_HTTP_SERVER
+        /* An open res.stream() ends with the run, cleanly (its holder, if it
+         * held the connection, completes and drives the send). */
+        if (conn) (void)hl_js_res_stream_finish(jc->life, 1);
+#endif
         /* Handler that awaited has now completed - its request objects (res,
          * an SSE stream) are done, and run any deferred-teardown hook (e.g.
          * ws on_close conn teardown). */
@@ -1038,6 +1056,11 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
         (void)cancelled;
 #endif
     } else if (state == JS_PROMISE_REJECTED) {
+#ifdef HL_ENABLE_HTTP_SERVER
+        /* An open res.stream() fails with the run: no clean end, so the
+         * client sees the body cut short (the head went out, no 500 can). */
+        if (conn) (void)hl_js_res_stream_finish(jc->life, 0);
+#endif
         /* Handler error - extract message, write 500. A tripped run cannot
          * run a toString, and its promise may not even be rejected. */
         const char *msg = NULL;
@@ -1128,8 +1151,27 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
          * the run completes: Keel otherwise sends the response as it stands
          * when this resume returns (an empty 200), while the handler goes on
          * to write into a connection that serves another client by then. */
-        if (conn && wired && jc->life && hl_req_life_live(jc->life)) {
-            if (!jc->life->held && !was_holder) {
+        if (conn && wired && jc->life && hl_req_life_live(jc->life) &&
+            jc->life->responded) {
+            /* Committed early (§3): nothing to keep suspended for the
+             * response. The run's own hold op, if it holds the connection
+             * and no op of the run is left, is released now (an undriven
+             * wait after close() would otherwise pin it, review 6). */
+            if (run && run->hold && jc->life->attached == 0)
+                release = (HlAsyncCtx *)run->hold;
+        } else if (conn && wired && jc->life && hl_req_life_live(jc->life)) {
+#ifdef HL_ENABLE_HTTP_SERVER
+            /* The op that held the connection resumed and the run goes on:
+             * an open res.stream() takes the hold (its holder keeps the
+             * connection until the stream ends). */
+            int stream_holds = !jc->life->held &&
+                               hl_js_res_stream_take_hold(jc->life);
+#else
+            int stream_holds = 0;
+#endif
+            if (stream_holds) {
+                /* held by the stream now */
+            } else if (!jc->life->held && !was_holder) {
                 /* Nothing suspends it, and this resume is not inside Keel's
                  * completion of it: no way left to answer it. */
                 hl_req_life_kill(jc->life);
@@ -1162,6 +1204,18 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
                 run->done = 1;
                 release = (HlAsyncCtx *)run->hold;
             }
+#ifdef HL_ENABLE_HTTP_SERVER
+            else if (jc->life->attached == 0 && hl_js_res_stream_holds(jc->life)) {
+                /* Only the stream keeps it, and no op of the run is left: the
+                 * handler waits on a promise Hull does not drive. The stream
+                 * fails (the client sees it cut short) and the request ends. */
+                log_warn("[hull:c] handler awaits a promise Hull does not "
+                         "drive; its stream is cut short and the request ends");
+                (void)hl_js_res_stream_finish(jc->life, 0);
+                hl_req_life_kill(jc->life);
+                if (run) run->done = 1;
+            }
+#endif
         }
         /* A detached run (a timer, a ws on_close) waiting on nothing Hull
          * drives: this resume wired no continuation, and no other one of the
@@ -1391,6 +1445,13 @@ HlAsyncCont *hl_js_async_cont_create(HlJS *js,
      * out over that live suspension, and the op's completion drove whatever
      * the slot served next (audit 8 H1). Such an op runs detached. */
     if (!jc->life || !hl_req_life_live(jc->life)) {
+        jc->conn = NULL;
+        jc->req  = NULL;
+    }
+    /* The response is committed (a stream closed early, §3 of
+     * docs/design/gateway_server_gaps.md): the connection was released, and
+     * the run goes on with no connection - its ops suspend nothing. */
+    if (jc->life && jc->life->responded) {
         jc->conn = NULL;
         jc->req  = NULL;
     }

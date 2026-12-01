@@ -1026,11 +1026,13 @@ ifeq ($(HL_ENABLE_HTTP_CLIENT)$(HL_ENABLE_HTTP_SERVER),00)
 endif
 ifeq ($(HL_ENABLE_HTTP_SERVER),0)
   # SERVER-only capability sources - body reader (request bodies) +
-  # WebSocket server. cap/test.c (in-process HTTP harness) is handled
-  # separately below.
+  # WebSocket server + streamed responses (res.stream). cap/test.c
+  # (in-process HTTP harness) is handled separately below.
   CAP_SRCS := $(filter-out \
       $(SRCDIR)/hull/cap/ws.c \
-      $(SRCDIR)/hull/cap/body.c, \
+      $(SRCDIR)/hull/cap/body.c \
+      $(SRCDIR)/hull/cap/res_stream.c \
+      $(SRCDIR)/hull/cap/sse_format.c, \
       $(CAP_SRCS))
 endif
 ifeq ($(HL_ENABLE_TUI),0)
@@ -1209,6 +1211,7 @@ ifeq ($(HL_ENABLE_HTTP_SERVER),0)
       $(SRCDIR)/hull/runtime/js/mod_ws_client.c \
       $(SRCDIR)/hull/runtime/js/mod_http_server.c \
       $(SRCDIR)/hull/runtime/js/mod_sse.c \
+      $(SRCDIR)/hull/runtime/js/res_stream.c \
       $(SRCDIR)/hull/runtime/js/mod_test.c \
       $(SRCDIR)/hull/runtime/js/routes.c \
       $(SRCDIR)/hull/runtime/js/dispatch.c \
@@ -1254,6 +1257,7 @@ ifeq ($(HL_ENABLE_HTTP_SERVER),0)
       $(SRCDIR)/hull/runtime/lua/mod_ws_client.c \
       $(SRCDIR)/hull/runtime/lua/mod_http_server.c \
       $(SRCDIR)/hull/runtime/lua/mod_sse.c \
+      $(SRCDIR)/hull/runtime/lua/res_stream.c \
       $(SRCDIR)/hull/runtime/lua/mod_test.c \
       $(SRCDIR)/hull/runtime/lua/routes.c \
       $(SRCDIR)/hull/runtime/lua/dispatch.c \

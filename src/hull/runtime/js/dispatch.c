@@ -10,6 +10,7 @@
  */
 
 #include "internal.h"
+#include "res_stream.h"
 #include "hull/shared/req_life.h"
 #include "hull/http_feature.h"  /* hl_js_http_error_response (HTTP-feature seam) */
 
@@ -172,6 +173,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
                   : JS_Call(js->ctx, handler, JS_UNDEFINED, 2, argv);
 
     int result = 0;
+    int undriven = 0;   /* waits on a promise Hull does not drive */
     if (JS_IsException(ret)) {
         js->active_life = NULL;
         hl_js_dump_error(js);
@@ -204,6 +206,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
              * (it used to stay usable, onto a finished request). */
             log_warn("[hull:c] handler awaits a promise Hull does not "
                      "drive; the request ends now and its res is closed");
+            undriven = 1;
         } else if (st == JS_PROMISE_REJECTED) {
             /* Async handler threw - the Promise is rejected (not an
              * exception). Log and return -1 so the caller writes a 500. */
@@ -223,6 +226,12 @@ int hl_js_dispatch(HlJS *js, int handler_id,
     JS_FreeValue(js->ctx, js_req);
     JS_FreeValue(js->ctx, handler);
     JS_FreeValue(js->ctx, store);
+
+    /* Not suspended: an open res.stream() ends with the handler, cleanly or
+     * (it failed) cut short. Its holder completes inside this handler's
+     * frame; Keel sends or closes when the frame returns. */
+    if (result != 1)
+        (void)hl_js_res_stream_finish(life, result == 0 && !undriven);
 
     /* Suspended: the continuations hold the life now. Otherwise the handler
      * is done with its request. Either way dispatch drops its own ref. */

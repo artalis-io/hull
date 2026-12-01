@@ -1648,6 +1648,65 @@ app.sse("/sse/events", async (req, stream) => {
 
 **Implementation:** Uses Keel's `kl_sse_begin` / `kl_sse_event` / `kl_sse_end` over chunked transfer encoding. The handler runs as a coroutine (Lua) or async function (JS) that can yield with `hull.sleep()` between events.
 
+### Streamed responses (`res.stream()`)
+
+Any route can stream its body, a POST included: `res.stream(opts)` sends the head at once and
+returns a stream whose writes follow as the handler goes on. It is the SSE endpoint of a proxy, a
+long-poll that sends keep-alives while it waits, a large export written as it is produced.
+Design: [design/gateway_server_gaps.md](design/gateway_server_gaps.md) D1.
+
+```javascript
+app.post("/v1/chat/completions", async (req, res) => {
+    const s = res.stream({ status: 200, headers: {
+        "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
+    await s.comment("queued");                  // ": queued\n\n"
+    await s.event("tick", JSON.stringify(x));   // "event: tick\ndata: ...\n\n"
+    await s.write(bytes);                       // raw bytes, unframed
+    s.close();                                  // optional: the run's end closes it
+});
+```
+
+```lua
+app.post("/events", function(req, res)
+    local s = res:stream({ status = 200, headers = { ["Content-Type"] = "text/event-stream" } })
+    s:comment("queued")
+    s:event("tick", json.encode(x))
+    s:write(bytes)
+end)
+```
+
+- **`opts`**: `status` 200-599 other than 204 and 304 (default 200); `headers`, string values,
+  added as `res.header` adds them (headers set with `res.header` before also go out). After
+  `res.stream()` the other body calls and a second `res.stream()` throw.
+- **Writes**: `write(data)` (a string or bytes: `ArrayBuffer`, a typed array, `MappedBuffer`,
+  `WasmBuffer`), `event(name, data, id)` and `comment(text)` frame SSE exactly as `app.sse`
+  does (data split on CR, LF and CRLF; a name or id holding CR, LF or NUL is refused coded
+  `invalid`). The bytes are copied when the call is made, so the caller may reuse its buffer at
+  once.
+- **Backpressure**: a write resolves (Lua: returns) once the client has room for it; a slow
+  client parks the writer instead of growing a buffer. One write may be in progress per stream:
+  a second is refused coded `busy` (JS: `await` each write). What Hull holds for a stream is
+  bounded by the server's stream capacity (1 MiB) plus the one write's copy, which counts on the
+  VM's off-heap total under the heap limit (a write too large for it is refused coded
+  `too_large`). A write larger than the capacity is sent in pieces.
+- **Ending**: the stream ends cleanly when the handler's run ends, or earlier with `close()`
+  (`true` when that call ended it). After `close()` the client has the whole response and the
+  connection is released, but the handler may go on running; a client hanging up after that
+  changes nothing.
+- **Failure is visible** (until `close()`; an error after a clean close changes nothing): a handler that fails after the head went out (an uncaught error, the
+  instruction or time limit) cannot answer 500; the stream is cut short instead - no terminating
+  chunk, the connection closes - so the client can tell. Send your own error event first if the
+  client should know why.
+- **Client hang-up**: a write on a stream whose client went away rejects (raises) coded `closed`.
+- **Where**: a handler's own response, from its own run: `res.stream()` is refused in middleware
+  and on a `res` kept from another request.
+- **Limits**: writes wait like any Hull wait, so they are refused inside a database transaction
+  and in middleware. HTTP/1.1 only today (Hull does not serve HTTP/2). Under `hull test`,
+  `test.get` captures the streamed bytes as the response body.
+
+`app.sse` is unchanged; use `res.stream()` when the endpoint is not a GET, needs the request body,
+or must send its head before it knows what to send.
+
 ### Streaming Multipart Uploads
 
 Routes can opt into streaming `multipart/form-data` parsing via `opts.multipart` on `app.<verb>(...)`. The handler runs before the body is buffered and pulls bytes out of the socket on demand via an iterator. There is no `req.body` for these routes - `req:multipart()` / `req.multipart()` is the only way to read the body.

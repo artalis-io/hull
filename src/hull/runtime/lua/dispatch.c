@@ -9,6 +9,7 @@
  */
 
 #include "hull/shared/req_life.h"
+#include "res_stream.h"
 #include "internal.h"
 #include "hull/http_feature.h"  /* hl_lua_http_error_response (HTTP-feature seam) */
 
@@ -131,6 +132,7 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
      * life ends when the handler finally completes, or is cancelled. */
     lua->active_on_complete     = hl_lua_req_life_end_cb;
     lua->active_on_complete_ctx = life;
+    lua->active_life            = life;
 
     /* Resume coroutine: handler(req, res) */
     int nres = 0;
@@ -141,6 +143,12 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
 
     lua->active_on_complete     = NULL;
     lua->active_on_complete_ctx = NULL;
+    lua->active_life            = NULL;
+    /* Not parked: an open res:stream() ends with the handler, cleanly or
+     * (it failed) cut short. Its holder completes inside this handler's
+     * frame; Keel sends or closes when the frame returns. */
+    if (status != LUA_YIELD)
+        (void)hl_lua_res_stream_finish(life, status == LUA_OK);
     if (status != LUA_YIELD)
         hl_req_life_end(life);
 

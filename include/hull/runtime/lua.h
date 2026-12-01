@@ -192,6 +192,7 @@ typedef struct HlLua {
     KlHttpServer   *server;             /* set once during wire_routes_server */
     KlHttpConn     *active_conn;        /* current connection (per dispatch) */
     KlHttpRequest  *active_req;         /* current request (for compression check) */
+    struct HlReqLife *active_life;      /* the active request's life (res.stream, §3) */
     int         active_thread_ref;  /* registry ref to coroutine (LUA_NOREF = none) */
     lua_State  *active_co;          /* coroutine state (NULL = none) */
 

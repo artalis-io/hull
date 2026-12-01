@@ -34,7 +34,9 @@ FEATURE_SMTP_OBJS := $(BUILDDIR)/cap_smtp.o $(BUILDDIR)/cap_smtp_transport.o \
                      $(BUILDDIR)/cap_smtp_async.o
 FEATURE_HTTP_OBJS := $(BUILDDIR)/cap_http.o $(BUILDDIR)/cap_http_async.o \
                      $(BUILDDIR)/cap_http_stream.o \
-                     $(BUILDDIR)/cap_ws.o $(BUILDDIR)/cap_body.o $(FEATURE_SMTP_OBJS)
+                     $(BUILDDIR)/cap_ws.o $(BUILDDIR)/cap_body.o \
+                     $(BUILDDIR)/cap_res_stream.o $(BUILDDIR)/cap_sse_format.o \
+                     $(FEATURE_SMTP_OBJS)
 
 # libhull_feature-http.a: the runtime-agnostic HTTP CORE as a composable feature
 # archive (issue #114). Bundles the HTTP capability objects - client
@@ -59,7 +61,7 @@ $(eval $(call define-feature-archive,http,$(FEATURE_HTTP_OBJS)))
 # runtime archive into libhull_feature-http-<rt>.a, composed only when an app
 # needs HTTP; the pure runtime references a few of their symbols and the base
 # http_weakstub.o satisfies that link when the web archive is not composed.
-FEATURE_HTTP_RT_NAMES := mod_ws_server mod_ws_client mod_http_server mod_sse \
+FEATURE_HTTP_RT_NAMES := mod_ws_server mod_ws_client mod_http_server mod_sse res_stream \
     mod_test routes dispatch sse ws timers mod_request bindings bindings_response \
     http_register mod_http_client mod_smtp
 FEATURE_HTTP_LUA_OBJS := $(addprefix $(BUILDDIR)/lua_rt_,$(addsuffix .o,$(FEATURE_HTTP_RT_NAMES)))

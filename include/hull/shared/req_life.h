@@ -43,6 +43,22 @@ typedef struct HlReqLife {
      * connection does not tell). Its handler may not wait: a continuation would resume after
      * that and write through the freed response (audit 45). */
     int no_conn;
+    /* 1 once the response is committed while the run may still execute: a
+     * streamed response closed early (res.stream(), docs/design/
+     * gateway_server_gaps.md §3). The connection is released then; the run
+     * goes on detached, so an op it makes later suspends nothing and a
+     * resume must not end the life for want of a holder. */
+    int responded;
+    /* The request's open streamed response (the runtime's own record, NULL
+     * when none): its holder keeps the connection suspended while the run
+     * waits on anything else. */
+    void *stream;
+    /* Called once, when the life is first killed (live 1 -> 0), and then
+     * cleared: a streamed response retires (its parked write is cut short)
+     * when the client went away and the holder was another op. It must not
+     * run app code or call into Keel's response. */
+    void (*on_kill)(void *ud);
+    void *on_kill_ud;
 } HlReqLife;
 
 /* A new live record, holding the request's reference. NULL on OOM. */
@@ -56,6 +72,10 @@ static inline HlReqLife *hl_req_life_new(void)
     l->held = 0;
     l->parked = 0;
     l->no_conn = 0;
+    l->responded = 0;
+    l->stream = NULL;
+    l->on_kill = NULL;
+    l->on_kill_ud = NULL;
     return l;
 }
 
@@ -73,7 +93,11 @@ static inline void hl_req_life_release(HlReqLife *l)
  * any of several holders may learn first that the request is over. */
 static inline void hl_req_life_kill(HlReqLife *l)
 {
-    if (l) l->live = 0;
+    if (!l || !l->live) return;
+    l->live = 0;
+    void (*fn)(void *) = l->on_kill;
+    l->on_kill = NULL;
+    if (fn) fn(l->on_kill_ud);
 }
 
 /* The request's script work is over: kill, and drop the request's own

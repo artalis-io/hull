@@ -10,6 +10,19 @@ release-artifact layout).
 
 ### Added
 
+- **`res.stream()`: a streamed response on any route, POST included (both runtimes).** The head
+  goes out at once; `write(bytes)`, `event(name, data, id)` and `comment(text)` follow as the
+  handler runs, and the stream ends when the run does (or at `close()`, after which the handler
+  may keep running). Writes are bounded: a slow client parks the writer (one write in progress
+  per stream, a second refused coded `busy`), bytes are copied at the call and count on the VM's
+  off-heap total, and what Keel holds per stream is its stream capacity. A handler that fails
+  after the head is cut short (no terminating chunk), so the client sees the truncation; a write
+  after the client went away fails coded `closed`. SSE framing is byte-identical to `app.sse`'s.
+  `hull test` captures the bytes. A handler's own response only (refused in middleware and on a
+  `res` kept from another request). HTTP/1.1 only. TypeScript declarations updated.
+  `tests/e2e_stream_response.sh` (`make e2e-stream-response`). Design:
+  docs/design/gateway_server_gaps.md D1.
+
 - **Absolute, read-only `fs.read` grants.** An `fs.read` entry may now be an absolute path
   (`"/etc/myservice/infer/"`, `"/var/lib/myservice/credentials.json"`,
   `"/etc/myservice/policy/*.json"`), for configuration another program owns; the app reads it

@@ -10,6 +10,7 @@
  */
 
 #include "log.h"
+#include "res_stream.h"
 #include "hull/shared/req_life.h"
 #include "hull/runtime/lua.h"     /* HlLua, KlHttpResponse, hl_lua_make_response */
 #include "hull/utils/compress.h"  /* hl_maybe_compress */
@@ -71,6 +72,10 @@ static HlLuaResUD *check_response_ud(lua_State *L, int idx)
     HlLuaResUD *ud = (HlLuaResUD *)luaL_checkudata(L, idx, HL_RESPONSE_MT);
     if (!ud->res || !hl_req_life_live(ud->life))
         luaL_error(L, "res: the request this response belongs to has finished");
+    /* A streamed response owns the body from res:stream() on, and a closed
+     * stream committed it: nothing more goes through res. */
+    if (ud->life && (ud->life->stream || ud->life->responded))
+        luaL_error(L, "res: the response is streamed (write through the stream object)");
     return ud;
 }
 
@@ -176,6 +181,59 @@ static int lua_res_header(lua_State *L)
                  "contains CR or LF");
     lua_pushvalue(L, 1); /* chainable */
     return 1;
+}
+
+/* res:stream({ status = 200, headers = { ... } }): begin a streamed
+ * response (runtime/lua/res_stream.c). status 200-599, not 204 / 304;
+ * headers a table of string keys to string values, added as res:header
+ * adds them. */
+static int lua_res_stream(lua_State *L)
+{
+    HlLuaResUD *ud = check_response_ud(L, 1);
+    int status = 200;
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_pushliteral(L, "status");
+        if (lua_rawget(L, 2) != LUA_TNIL) {
+            if (!lua_isinteger(L, -1))
+                return luaL_error(L, "res:stream: status must be an integer");
+            lua_Integer st = lua_tointeger(L, -1);
+            if (st < 200 || st > 599 || st == 204 || st == 304)
+                return luaL_error(L, "res:stream: status must be 200-599 other "
+                                  "than 204 and 304");
+            status = (int)st;
+        }
+        lua_pop(L, 1);
+        lua_pushliteral(L, "headers");
+        if (lua_rawget(L, 2) != LUA_TNIL) {
+            if (!lua_istable(L, -1))
+                return luaL_error(L, "res:stream: headers must be a table");
+            int ht = lua_gettop(L);
+            lua_pushnil(L);
+            while (lua_next(L, ht) != 0) {
+                if (lua_type(L, -2) != LUA_TSTRING || lua_type(L, -1) != LUA_TSTRING)
+                    return luaL_error(L, "res:stream: headers must map strings to strings");
+                size_t nl = 0, vl = 0;
+                const char *n = lua_tolstring(L, -2, &nl);
+                const char *v = lua_tolstring(L, -1, &vl);
+                if (!hl_res_header_name_valid(n, nl))
+                    return luaL_error(L, "res:stream: a header name is not a valid "
+                                      "token");
+                if (!hl_res_header_value_valid(v, vl))
+                    return luaL_error(L, "res:stream: a header value contains a NUL");
+                res_header_room(L, ud->res, "res:stream", nl, vl);
+                if (hl_res_is_content_type(n, nl))
+                    hl_res_drop_default_content_type(ud->res);
+                if (kl_http_response_header(ud->res, hl_res_app_header_name(n, nl, v), v) != 0)
+                    log_warn("[hull] res:stream: a header was dropped - its name or "
+                             "value contains CR or LF");
+                lua_pop(L, 1);
+            }
+        }
+        lua_pop(L, 1);
+    }
+    ud = check_response_ud(L, 1);   /* again: nothing above runs app code, but cheap */
+    return hl_lua_res_stream_open(L, get_hl_lua_from_L(L), ud->res, ud->life, status);
 }
 
 /* res:json(data, code?) - uses json.encode() from Lua stdlib */
@@ -325,6 +383,7 @@ static const luaL_Reg response_methods[] = {
     {"text",     lua_res_text},
     {"bytes",    lua_res_bytes},
     {"redirect", lua_res_redirect},
+    {"stream",   lua_res_stream},
     {NULL, NULL}
 };
 
@@ -370,6 +429,17 @@ void hl_lua_make_response(lua_State *L, KlHttpResponse *res)
  * lua/async.c so those core objects hold no kl_http_response_* refs. */
 void hl_lua_http_error_response(struct HlLua *lua, struct KlHttpResponse *res)
 {
+    /* A streamed response whose head went out cannot become a 500: it fails,
+     * and Keel closes the connection with no clean end (gateway_server_gaps
+     * D1). */
+    if (res && res->body_mode == KL_HTTP_BODY_STREAM && res->headers_sent) {
+        /* Ended cleanly already (close(), §3): the response is complete and
+         * stays so - an error after it fails nothing (review 5). */
+        if (res->stream_ended) return;
+        res->stream_error = 1;
+        if (lua) hl_res_base_forget(&lua->res_bases, res);
+        return;
+    }
     /* Whatever the handler set is dropped: its Set-Cookie / Location, a
      * second Content-Type (audit 10). The headers earlier middleware set
      * stay (audit 11). */
@@ -405,6 +475,9 @@ void hl_lua_http_resume_send(struct HlLua *lua, struct KlHttpConn *conn,
 void hl_lua_http_resume_error(struct HlLua *lua, struct KlHttpConn *conn,
                              struct KlHttpRequest *req)
 {
-    hl_lua_http_error_response(lua, kl_http_conn_response(conn));
+    KlHttpResponse *res = kl_http_conn_response(conn);
+    hl_lua_http_error_response(lua, res);
+    /* A failed stream is left to Keel's post-resume default: it closes. */
+    if (res && res->stream_error) return;
     kl_http_request_send_response(req);
 }
