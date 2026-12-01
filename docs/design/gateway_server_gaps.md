@@ -361,12 +361,21 @@ A send happens in exactly two places: `frame_end` in `FREE`, and `released`. Fin
 run that ends after `close()` is finished like any other.
 
 **Release: at the end of the outermost entry, with the deadline as fallback.** `commit` and
-`frame_end` put the holder on the runtime's due list (`HOLDER` to `RELEASING`) and set its op's
-`deadline_ms` to a past time. A due holder is then completed (`RELEASING` to `DONE`) by whichever
-comes first, through the one function that makes that transition:
+`frame_end` take the holder from `HOLDER` to `RELEASING`, put it in the runtime's due slot if that is free, and
+set its op's `deadline_ms` to a past time. A due holder is then completed (`RELEASING` to `DONE`) by whichever
+comes first, through the one function that makes that transition. One slot
+is enough: see "Several holders in one entry".
 1. **The exit of the outermost Hull entry**, on the loop thread, once the VM has returned, the op's own cleanup is over, and under `--vm-thread` the baton is back. Not the end of `hl_async_ctx_resume_detached`: JS's `hull.sleep` runs that on the VM thread, where completing would run Keel and a TLS redispatch would run the next handler with nothing able to abandon it.
-2. **The holder's deadline**, swept once per tick, for what an exit's bound left.
-3. **Teardown**, which completes what is due before it cancels what is suspended.
+2. **The holder's deadline**, swept once per tick, for what no exit completed.
+
+**While stopping** there is no flush, but there are exits: the pool's teardown runs the `done_fn` of
+each op that had finished, and such a resume can end a run, whose response `main` delivers. Its exit
+therefore completes as any other. Nothing is dispatched, for the reason above. **Commit B** must
+first end the connection's keep-alive (`req.keep_alive`, and `res.keep_alive` while no header byte is
+out), since its completion could dispatch, and Keel's own drain ends keep-alive only when the drain
+timeout is not 0. What is still due after the pool is cancelled. *On `main` and here, a TLS response
+finished in the pool's teardown is cut short after its status line:* the loop that would write the
+other segments has stopped. Not changed by this design.
 
 *The deadline alone was rejected.* Keel's tick waits, dispatches, then sweeps. A run that ends in the
 timer phase is answered only after every event of the next tick was dispatched. Measured against
@@ -375,23 +384,41 @@ ceiling) and at `SIGTERM` with `--drain-timeout 0`, and was late by the whole of
 entry. An earlier version of this section said the window was one tick at loop stop. It was not.
 
 *Why the exit is safe.* A resume already runs arbitrary app code, so whatever called the entry
-tolerates anything a handler can do. Completing adds one thing: Keel drives that connection, and on
-TLS may dispatch its next request before returning. So the exit
-- runs only when no VM code and no op cleanup is on the stack (a strict build checks it);
+tolerates anything a handler can do. Completing adds one thing: Keel drives
+that connection. *It cannot dispatch the next request there in Commit A.* Over TLS, Keel writes one
+segment per call and the status line is a segment of its own, so a buffered response never finishes
+inside the completion; plaintext never redrives; on a completion loop the send is posted. (An earlier
+version said it can.) It can in Commit B, where a stream's bytes may all be out already, so the rules
+and the model allow for it. So the exit
+- runs only at the outermost level, on the loop thread, with no VM code and no op cleanup on the stack, checked in every build;
 - touches nothing of the entry that exited after the first completion;
-- is not re-entered: an entry nested in a completion leaves its holders to the exit it runs inside;
-- completes at most a fixed number, then leaves the rest to the deadline, so a chain of redispatches cannot hold the loop;
-- takes each holder off the list before completing it, and a hang-up takes it off too, so neither path can use a freed one.
+- is not re-entered: an entry nested in a completion leaves its holder to the deadline;
+- completes at most one holder, so a chain of redispatches cannot hold the loop;
+- empties the slot before completing, and a hang-up empties it too, so neither path can use a freed holder.
+
+**Several holders in one entry.**
+- *Directly, in Commit A: no.* A holder becomes due in one place, the end of a detached JS resume, for the run that resume belongs to. Each such resume is an entry of its own with its own exit, also when Keel's pool or the exec broker delivers several in one loop callback.
+- *By a microtask: no.* Another run's job runs in the drain, but a run's end is processed only by a resume of its own continuation.
+- *So there is one slot, not a list.* The exit completes the one holder in it. If it is taken, or no exit completed the holder, the holder's own deadline completes it. A count, an order and a bound would add nothing.
+- *In the stream (Commit B): a stream belongs to the run that opened it.* Holding a reference grants nothing: `write`, `event`, `comment` and `close` are refused, coded `not_owner`, to code of any other run or request, as `res.stream()` already is. Otherwise one request could end, and so make due, another's response.
 
 *What can still be lost.* A response whose own entry never returns after ending its run, as on
-`main`. And one waiting behind another completion in the same exit whose redispatched request never
-returns: it needs one entry to finish two responses, which only a stream shared between requests
-can do.
+`main`; and one left to its deadline (a second in one entry, or ended in an entry nested in a
+completion), if that entry or the next never returns, or the server stops first.
 
-`tla/EntryExit.tla` models the boundary, arbitration, nested dispatch, entries that never return,
-hang-ups and teardown: 3,725 states, 14 states reached, and 15 variants caught. It is a separate
-module from `ResponseOwner.tla`, whose `Release` it refines: the stack of entries is a different
-state space.
+**The two models.** `ResponseOwner.tla` assumes what `EntryExit.tla` establishes, and the reverse:
+
+| | Assumes | Guarantees |
+|---|---|---|
+| `ResponseOwner` | its `Release` happens only with no frame on the stack; it happens eventually, or the process ends; it happens once | `RELEASING` is entered once per request, only with the holder linked; nothing of the request touches the connection afterwards; a hang-up takes `RELEASING` to `GONE` |
+| `EntryExit` | a holder becomes due at most once, inside an entry, by `HOLDER` to `RELEASING`; only a hang-up or a completion ends it | completions run outside VM code and cleanup; at most one per holder; none after a hang-up; no later outermost entry starts over a due holder an exit could have completed |
+
+That each module's guarantees discharge the other's assumptions is a **reviewed argument, not a
+checked refinement**: TLC checks each module alone, and no refinement mapping is checked.
+
+`tla/EntryExit.tla` models the boundary, the slot, arbitration with the deadline, nested dispatch,
+nested entries, entries that never return, hang-ups and teardown: 10,009 states, 20 states reached,
+and 17 variants caught.
 
 **Failures**
 - *The holder cannot be armed by `res.stream()`*: the call raises, nothing changed. The holder is armed **before** the head is sent.
