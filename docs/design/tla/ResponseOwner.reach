@@ -16,3 +16,6 @@ head failed after arming|\E r \in Reqs : stream[r]="cut" /\ committed[r] /\ owne
 hang-up inside a frame|\E r \in Reqs : owner[r]="GONE" /\ frame[2]=r /\ run[r]="running" /\ ~committed[r]
 late resume of a settled run|\E r \in Reqs : fin[r] /\ frame = <<"det", r>>
 call refused while an op holds|refused /\ \E r \in Reqs : owner[r]="OP"
+body read parked|\E r \in Reqs : linked = <<"read", r>> /\ run[r]="waiting" /\ frame=None
+run ended in a frame with a read left parked|\E r \in Reqs : linked = <<"read", r>> /\ run[r]="ended" /\ InFrame(r)
+op refused while a read is parked|\E r \in Reqs : linked = <<"read", r>> /\ refused

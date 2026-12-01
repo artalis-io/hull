@@ -351,7 +351,8 @@ promise Hull does not drive and none of its ops is left.
 | Owner | Run over | Run still waiting |
 |---|---|---|
 | `FREE` | send, `DONE` | `HOLDER` (its ops are detached) |
-| `OP` | nothing: that op's resume ends the request | nothing |
+| `OP`, a suspended op | nothing: that op's resume ends the request | nothing |
+| `OP`, a body read the run left parked | the read is dropped (`read_left`), then as `FREE` | nothing |
 | `HOLDER` | `RELEASING` | nothing |
 | `RELEASING`, `DONE`, `GONE` | finish the run only | nothing |
 
@@ -377,6 +378,16 @@ nothing; `DONE` and `GONE` are final, so a released response never regains the c
 the next request. Owner, terminal (`req.state`), run lifetime and execution context are four separate
 things: the owner says nothing about which context a continuation runs in (#1268).
 
+**A parked body read** (`req.multipart()`) takes the connection as an op does, but nothing is
+suspended and nothing owes it a resume: the client may never send the rest. A run that ends with
+only such a read left does not wait for it (O20). One case is not changed by this work: a handler
+that leaves a read parked in the frame that dispatched it is never answered, today and after it.
+That is an existing defect, and the model's rule is what its fix must do.
+
+**At loop stop** a response whose holder became due in the tick that stops the loop is not sent: the
+client's connection closes unanswered. Before, it was completed inline and could still be written.
+The window is one tick, only when the drain deadline passes or `--drain-timeout 0` stops the loop.
+
 **API changes this requires**
 - **`res.stream()` is refused with code `busy` while an op of the request holds the connection** (`OP`). Such an op was started before the stream and not yet awaited. Open the stream first, or await the op. This replaces "the hold is handed over when that op resumes", and is what makes `close()` always release the connection. After `Promise.all` or any wait, opening works (`FREE` or `HOLDER`).
 - **`res.stream()` is refused with code `unsupported` on a streaming-multipart route.** A parked body read and a suspended connection are different Keel states that overwrite each other. Combining them is a separate design.
@@ -389,8 +400,8 @@ things: the owner says nothing about which context a continuation runs in (#1268
 - **A failed write** (Keel `ERROR`) commits the failure at once (`HOLDER` to `RELEASING`), so the client sees the truncation without waiting for the run.
 
 **Model.** `tla/ResponseOwner.tla` covers the state machine: two requests on one connection, the
-first request's run possibly going on while the second is served. Clean at 153,111 states.
-`ResponseOwner.reach` lists 16 states it must reach, checked by `make check-tla`. Each defect is a
+first request's run possibly going on while the second is served. Clean at 161,727 states.
+`ResponseOwner.reach` lists 19 states it must reach, checked by `make check-tla`. Each defect is a
 variant that TLC catches:
 
 | Variant | Defect |
@@ -414,6 +425,8 @@ variant that TLC catches:
 | `O17_release_falls_back_inline` | a release that completes from inside the frame |
 | `O18_deadline_not_set` | `close()` without the deadline |
 | `O19_gone_request_takes_the_connection` | a request whose client left opens a stream |
+| `O20_left_read_holds_the_end` | a run that ended waits for a body nobody reads |
+| `O21_left_read_still_linked` | the dropped read keeps the connection |
 
 **What the model does not cover**, and native tests must: request bodies and multipart (F2 and F8
 become refusals, F4 is the access rule), concurrent writers (F7), `--vm-thread` (F9), TLS, memory
