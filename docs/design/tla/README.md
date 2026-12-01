@@ -3,11 +3,11 @@
 | Model | What it checks |
 |---|---|
 | `HullWaiter.tla` | One `hull.waiter()` (D3), runtime behaviour: wake before wait, duplicate wake, timeouts over repeated waits with deadline ids, a deadline already in the loop's firing batch, cancellation, wake before delivery, teardown. Invariants: `Conservation`, `SingleResolution`, `AtMostOnce`, `NoDeliverToDead`, `HeldMatchesState`, `NoStaleDeadline`, `FiredIsCurrent`, `TornOnlyAtTeardown`. Liveness: `EventuallyResolved`, `QueuedNotified`, `WaitEnds` (each "unless torn down"); action property `Final`. |
-| `GatewayQueue.tla` | The gateway's reservation ledger and queue on the waiter, `req.signal` and `req.state` (application code, not Hull), with hangups at every phase, failed runs with no notification, and notifications that fail. Invariants: `SlotConservation`, `NoOverAdmit`, `LiveHasEntry`. Properties: `NoResurrect`, `Terminates`, `AllFreeAtEnd`. |
+| `GatewayQueue.tla` | The gateway's slot-keyed admission ledger and queue on the waiter and `req.state` (application code, not Hull). A transfer is one assignment of a slot's owner; a release can be interrupted before it, or after it with the wake hint lost; the offered request claims by polling; ended owners are swept; requests hang up or fail at any phase. Invariants: `OneSlotEach`, `RunOwns`. Properties: `NoReclaimLive`, `NoResurrect`, `Terminates`, `AllFreeAtEnd`. |
 
 `onUndelivered` in HullWaiter is the callback being called with the value (value delivery). Whether
-the callback then succeeds is the application's concern, modelled in GatewayQueue (`NotifyOK` /
-`NotifyFail`).
+the callback then succeeds is the application's concern. GatewayQueue therefore assumes no fast
+path succeeds: only the sweep's release is fair.
 
 ## Fairness
 
@@ -18,11 +18,12 @@ the callback then succeeds is the application's concern, modelled in GatewayQueu
 
   `Wait`, `Wake` (application), `Cancel` (the world) and `Teardown` are not fair.
 - **GatewayQueue:** these steps are weakly fair:
-  - `Arrive`, `Resume`, `Finish` (a relay ends by its own deadlines);
-  - the notification call (`NotifyOK \/ NotifyFail` together: it happens, its success is not assumed);
-  - `Sweep`.
+  - `Arrive`, `Finish` (a relay ends by its own deadlines);
+  - `Claim` (an offered request polls on its wait timeout; no wake is needed);
+  - `Release` of an ended owner's slot (the sweep);
+  - sending or losing the wake hint, as a pair.
 
-  `Hangup` and `Fail` are not fair. Teardown is not modelled: the ledger is process memory.
+  `End` (a hangup or a failed run) is not fair. Teardown is not modelled: the ledger is process memory.
 
 ## Running
 
@@ -50,12 +51,12 @@ Terminal states are expected (`CHECK_DEADLOCK FALSE`).
 | Model | Configuration | Distinct states | Result |
 |---|---|---|---|
 | HullWaiter | 3 waits, 2 refused wakes | 200 | clean |
-| GatewayQueue | 4 requests, 2 slots | 9,448 | clean |
+| GatewayQueue | 4 requests, 2 slots | 51,289 | clean |
 
 ## Fault variants
 
 `mutants/<name>/` holds a copy of one model with one injected fault, its `.cfg`, and `EXPECT`: the
-violation TLC must report. `make check-tla` fails if any variant is not caught. All nine are
+violation TLC must report. `make check-tla` fails if any variant is not caught. All eleven are
 caught:
 
 | Variant | Fault | Caught by |
@@ -65,10 +66,12 @@ caught:
 | `W3_deliver_to_dead` | a value is delivered to a dead waiter | `Conservation` |
 | `W4_stale_deadline_across_waits` | a deadline ends its wait at expiry and runs again later, ending the next wait | `FiredIsCurrent` |
 | `W5_deadline_beats_wake` | a deadline in the firing batch ends a wait that an accepted wake made pending | `HeldMatchesState` |
-| `G1_no_sweep` | the ledger has no recovery sweep, while notifications can fail | `Terminates` (liveness) |
-| `G2_release_not_idempotent` | a second release frees a slot again | `SlotConservation` |
-| `G3_sweep_live_owner` | the sweep releases a live request's entry | `LiveHasEntry` |
-| `G4_wake_dead_ticket` | the releaser hands a slot to a dead ticket | `NoResurrect` |
+| `G1_no_sweep` | no recovery sweep; fast paths can fail | `Terminates` (liveness) |
+| `G2_pop_before_assign` | the releaser pops the ticket, then is interrupted before assigning the slot | `Terminates` |
+| `G3_sweep_live_owner` | the sweep takes a slot from a request that may still execute | `RunOwns` |
+| `G4_claim_dead` | an ended request claims a slot | `NoResurrect` |
+| `G5_wake_only` | a waiter claims only on a wake, which an interruption can lose | `Terminates` |
+| `G6_free_then_assign` | the transfer frees the slot first and assigns it in a later, interruptible step | `Terminates` |
 
 A variant's model is the base model with the change described. Regenerate one by editing a
 copy of the base model; keep the change to the one fault.

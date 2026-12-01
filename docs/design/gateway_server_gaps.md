@@ -76,14 +76,38 @@ A request's **life** (`HlReqLife`) has exactly one terminal transition:
 
 | Terminal | Cause | Committed when |
 |---|---|---|
-| **completed** | The response was committed. A buffered response was handed to Keel (`kl_async_complete`, or the handler returned), or a stream was ended (`close()` succeeded, or the run completed). | at that call |
-| **aborted** (`client_gone`) | Keel cancelled the request's holder op because the client hung up. | in the holder's `on_cancel` |
+| **completed** | The handler's run ended normally, its response committed. | when the run ends |
+| **aborted** (`client_gone`) | Keel cancelled the request's holder op because the client hung up **before the response was committed**. | in the holder's `on_cancel` |
 | **failed** | The run failed: an uncaught error, a tripped budget, a transaction held across a wait, or teardown. | where the run is failed |
+
+**The request's terminal is the end of its execution, not of its response.** Two events are kept
+apart:
+- **Response committed:** the client has everything it will get. For a buffered response this is when the run ends: Hull sends `res` as the handler left it. For a stream it is a successful `close()`.
+- **Request terminal:** the handler's run is over, so no code of it will run again.
+
+`req.state` reports the terminal, so it stays `"active"` while the run can still execute, even
+after its response was committed (qualification: early stream close, below). Whatever the
+application owns for that request, a reservation say, therefore cannot be reclaimed by a sweep
+over `req.state` while the handler may still use it.
+
+**Early stream close followed by more handler code:**
+- `s.close()` commits the response: the clean end is sent, and Keel's op is completed, which releases the connection for the client's next request.
+- The run goes on. Its later ops run detached and belong to the request's life, which stays live.
+- A hangup after the close is not an abort: the response is complete, so nothing is retired and no `onabort` runs.
+- `req.state` turns `"completed"` (or `"failed"`) when the run ends.
+- Today a resume that finds the connection no longer held kills the life and ends the run (`runtime/js/async.c`, resume wiring). PR 1 changes this for a request whose response is committed: its run continues detached.
 
 Whichever commits first wins, and the others are no-ops. A hangup after the response was
 committed is not an abort. A hangup between the handler's return and Keel's flush happens after
 commit, so it is not an abort either. The terminal is readable at any time as `req.state` (D2):
 `"active"` until one of the three commits.
+
+**A terminal `req.state` says nothing about remote work.** It reports the handler's execution in
+this process. An upstream request aborted at commit (§3.1) has been closed by Hull, but whether
+the backend has stopped generating is the backend's business. Hull never waits for remote
+retirement. Logical admission capacity (the gateway's ledger) and physical inference execution
+(the backend's own concurrency limit, e.g. a server's parallel slots) are separate. The backend's
+limits stay independently enforced and are the bound on physical execution.
 
 **Abort is processed in two phases. Cancellation is committed before any notification.**
 
@@ -307,17 +331,18 @@ only that record alive.
 
 **One notification per request, and a registration cutoff.** The signal has a notification state
 with three stages: *armed* (from request start), *scheduled* (an entry is queued) and *done*
-(the entry ran, or will never run).
+(the entry ran, or will never run). Commit moves *armed* to *scheduled* or *done* in the same C
+step (the holder's `on_cancel`), with no app code in between. So no code can observe a request
+that is aborted but not yet scheduled, and the table has no such row.
 
 | When | Assign `onabort` (or Lua `on_abort`) | Read `promise` |
 |---|---|---|
 | active | stored; a later assignment replaces it, `null` removes it; nothing is scheduled | a pending promise is created |
-| aborted, not yet scheduled | stored, and **the one** notification entry is scheduled | created, and the entry is scheduled |
 | aborted, scheduled | replaces / removes the stored callback; **no second entry**. The scheduled entry calls whatever is stored when it runs, possibly nothing | the existing promise |
 | aborted, done (**the cutoff**) | ignored: nothing is stored or scheduled | an already-resolved promise; its reactions run in the reading run's own drain, not as a notification |
 | completed or failed | ignored; never called | a promise that never settles (the request did not abort) |
 
-- **At commit**, the notification entry is scheduled only if a callback is stored or the promise was created. Otherwise the stage goes straight to *done*, and nothing is allocated for a request nobody watches.
+- **At commit**, the notification entry is scheduled only if a callback is stored or the promise was created. Otherwise the stage goes straight to *done*, and nothing is allocated for a request nobody watches. A callback assigned after that is ignored (the cutoff row): register `onabort` before the request can be aborted, that is, before its first wait.
 - **The entry** resolves the promise first (with the reason; its reactions run in this entry's drain), then calls the stored callback, if any, with the reason. It then drops both, and the stage is *done*.
 - **Bounded:** a request schedules at most one notification entry over its whole life, whatever the app assigns, how often, or when. Repeated late registration after *done* is ignored, and so is any registration on a request that did not abort.
 - **Callback failure** (it throws, trips its budget, holds a transaction) is logged once. The promise was resolved before the call, so it is not affected. Nothing is retried (§3.3). It cannot leak a runtime resource: those were retired at commit.
@@ -398,15 +423,16 @@ reservation. The gateway keeps an authoritative ledger of its own (§5). A wake 
 more than a value. The ledger, not the callback, is what keeps a slot from leaking when the woken
 request dies before it resumes.
 
-[tla/GatewayQueue.tla](tla/GatewayQueue.tla) models that application pattern with N requests and C
-slots, with these adversities:
-- hangups at every phase;
-- runs that fail with no notification;
-- notifications that fail (`NotifyFail`).
+[tla/GatewayQueue.tla](tla/GatewayQueue.tla) models that application pattern (the slot-keyed ledger
+of §5) with N requests and a set of slots, with these adversities:
+- hangups and failed runs at every phase;
+- releases interrupted before their one assignment;
+- wake hints lost after it;
+- no fast path assumed to succeed.
 
-It checks `SlotConservation`, `NoOverAdmit`, `LiveHasEntry` and `NoResurrect`, plus the liveness
-properties `Terminates` and `AllFreeAtEnd` under the fairness assumptions stated in §6. It is
-the gateway's pattern, not Hull code.
+It checks `OneSlotEach`, `RunOwns`, `NoReclaimLive` and `NoResurrect`, plus the liveness
+properties `Terminates` and `AllFreeAtEnd` under the fairness assumptions stated in §5 and §6. It
+is the gateway's pattern, not Hull code.
 
 **Implementation.** One heap slot is shared by the waiter object, the parked op's ctx, the delivery
 timer and the deadline timer, and is freed by whichever releases it last. Each wait's deadline
@@ -571,18 +597,24 @@ The 64 cap stays unless that peak comes within a margin of it.
 
 ## 5. The gateway on top (application code)
 
-The gateway keeps an **authoritative reservation ledger** in its own memory. Hull holds no
-inference resource:
-- Each slot of an alias is either free or held by one entry `{ id, owner: req, state: "offered" | "held" }`.
-- **`release(id)` is idempotent.** It frees the entry if it still exists, then hands the slot to the first live ticket by `wake(id)` (state `offered`), or marks it free. A second release of the same id does nothing.
-- **Fast paths, best effort:**
-  - `onUndelivered(id)`: a woken request died before it resumed;
-  - `onabort`: a running request's client hung up;
-  - the handler's own end.
+The gateway keeps an **authoritative admission ledger** in its own memory. Hull holds no
+inference resource, and the ledger counts logical admission capacity only. Physical execution is
+bounded by the backend's own limits (§3).
 
-  Each calls `release(id)`, and any of them may fail or never run (§3.3, D3).
-- **Recovery:** a periodic sweep (`app.every`, e.g. each second) calls `release(id)` for every entry whose owner's `req.state` is not `"active"`. This covers a failed notification, a failed run (which gets no notification) and an application bug that forgot a release. A live owner's entry is never touched.
-- **Claiming:** a woken request resumes and moves its entry from `offered` to `held`. A sweep runs only between entries on the one loop thread, so it never interleaves with the claim.
+**Keyed by slot.** Each slot of an alias is a preallocated record `{ owner }`, the request it is
+reserved for or `null`.
+
+**Every transfer is one assignment**, `slot.owner = next`, made after `next` was chosen and before
+anything else changes. That assignment is the only step that has to be atomic. A budget trip or an
+exception cannot split a single property store on an existing record, since nothing is allocated
+there. Everything around it is recoverable if it is interrupted:
+- Interrupted **before** the assignment (while choosing `next`), nothing has changed, and a later attempt or the sweep repeats it.
+- Interrupted **after** it, the wake that should follow (`next.w.wake()`) may never be sent. The wake is only a hint. A queued request polls the ledger whenever its wait times out (`: queued` heartbeat), finds a slot whose `owner` is itself, and claims it.
+- A **ticket** leaves the queue only when its owner claims; it is never popped before the assignment. Dead tickets (`req.state` not `"active"`) are skipped when choosing `next`.
+- **`release` is idempotent and guarded.** It hands on only a slot whose owner has ended, so calling it again, from any path, is harmless.
+- **Fast paths, best effort:** the handler's own end, `onabort` and `onUndelivered` each call `release`. Any of them may fail or never run (§3.3).
+- **Recovery:** a periodic sweep (`app.every`, e.g. each second) calls `release` on every slot whose owner's `req.state` is not `"active"`. This covers a failed fast path, a failed run (no notification), an interrupted release and an application bug.
+- **Never early:** `req.state` stays `"active"` while the owner may still execute, including after an early stream close (§3). So a slot is never reclaimed under a live handler.
 
 The request handler then runs these steps:
 1. Authenticate.
@@ -598,8 +630,8 @@ The request handler then runs these steps:
 **Liveness assumptions** (the WF conditions of GatewayQueue.tla), stated so a deployment knows what
 it relies on:
 - every request arrives, and a running one finishes unless it hangs up or fails (the relay's own deadlines guarantee that);
-- Hull delivers a wake and calls a queued notification (its success is **not** assumed);
-- the sweep timer keeps running and a sweep pass completes.
+- a request with a slot offered to it eventually claims it: its wait times out and it polls, so no wake is required;
+- the sweep timer keeps running and a sweep pass completes. No fast path, notification or wake is assumed to succeed.
 
 Teardown is outside the model: the ledger is process memory and ends with the process.
 
@@ -624,10 +656,10 @@ documented in [tla/README.md](tla/README.md).
 | Model | Distinct states | Result |
 |---|---|---|
 | `HullWaiter` (3 waits, 2 refused wakes) | 200 | clean |
-| `GatewayQueue` (4 requests, 2 slots) | 9,448 | clean |
+| `GatewayQueue` (4 requests, 2 slots) | 51,289 | clean |
 
 **Fault variants** (`tla/mutants/`, one directory each, with the violation it must produce in
-`EXPECT`): all nine are caught.
+`EXPECT`): all eleven are caught.
 
 | Variant | Fault | Caught by |
 |---|---|---|
@@ -636,20 +668,43 @@ documented in [tla/README.md](tla/README.md).
 | `W3_deliver_to_dead` | a value is delivered to a dead waiter | `Conservation` |
 | `W4_stale_deadline_across_waits` | a deadline both ends its wait at expiry and runs again later, ending the next wait | `FiredIsCurrent` |
 | `W5_deadline_beats_wake` | a deadline in the firing batch ends a wait an accepted wake made pending | `HeldMatchesState` |
-| `G1_no_sweep` | the ledger has no recovery sweep (notifications can fail) | `Terminates` (liveness) |
-| `G2_release_not_idempotent` | a second release frees a slot again | `SlotConservation` |
-| `G3_sweep_live_owner` | the sweep releases a live request's entry | `LiveHasEntry` |
-| `G4_wake_dead_ticket` | the releaser hands a slot to a dead ticket | `NoResurrect` |
+| `G1_no_sweep` | no recovery sweep; fast paths can fail | `Terminates` (liveness) |
+| `G2_pop_before_assign` | the releaser pops the ticket, then is interrupted before assigning the slot | `Terminates` |
+| `G3_sweep_live_owner` | the sweep takes a slot from a request that may still execute | `RunOwns` |
+| `G4_claim_dead` | an ended request claims a slot | `NoResurrect` |
+| `G5_wake_only` | a waiter claims only on a wake, which an interruption can lose | `Terminates` |
+| `G6_free_then_assign` | the transfer frees the slot first and assigns it in a later, interruptible step | `Terminates` |
 
 **Fairness assumptions**
 - **HullWaiter:** only the runtime's own deferred steps are fair. These are the 0 ms delivery (`Resume`), the deferred `onUndelivered` call, and an armed deadline timer expiring and running. The application's steps (`Wait`, `Wake`), the world's (`Cancel`) and `Teardown` are not fair.
-- **GatewayQueue:** as listed in §5. `NotifyOK` and `NotifyFail` are fair only as a pair: the call happens, and its success is not assumed.
+- **GatewayQueue:** as listed in §5. Sending or losing a wake hint is fair as a pair: the releaser's continuation does one or the other, and success is not assumed. Fast paths are not modelled separately: each is a `Release` attempt, and only the sweep's is assumed to happen.
 
 **Exceptions to the liveness properties**
 - **Teardown.** In HullWaiter, `EventuallyResolved`, `QueuedNotified` and `WaitEnds` each hold "unless torn down". Values held at teardown are counted in `torn` (`TornOnlyAtTeardown`).
 - **GatewayQueue** does not model teardown: its ledger ends with the process.
 
-### 6.2 Qualifying both runtimes
+### 6.2 Source-to-model correspondence
+
+Every action of HullWaiter.tla has one place in each runtime that performs it. The PR that
+implements an action fills in its row, in this table and as a comment at that source location
+naming the action. A change to either side keeps the two in step: review checks it, and a
+mutation of the source (§6.3) must make the matching qualification test fail.
+
+| Model action | Lua | JS | Shared C | Filled by |
+|---|---|---|---|---|
+| `Wait` (park, deadline armed with the wait's id) | | | | PR 3 |
+| `Wait` from `latched` (immediate delivery) | | | | PR 3 |
+| `Expire` / `Deliver` (deadline due, then run; id checked) | | | | PR 3 |
+| `Wake` (accept or refuse; deadline cancelled) | | | | PR 3 |
+| `Resume` (0 ms delivery timer) | | | | PR 3 |
+| `Cancel` (request abort or failure, `close`, collection) | | | | PR 2 / PR 3 |
+| `NotifyUndelivered` (deferred entry) | | | | PR 3 |
+| `Teardown` (timers and notifications dropped) | | | | PR 3 |
+
+GatewayQueue.tla is application code. Its counterpart is the `e2e_gateway_primitives.sh` fixture
+app (§6.3), which keeps the same slot-keyed ledger, and whose `release` is the model's `Release`.
+
+### 6.3 Qualifying both runtimes
 
 **Both runtimes run one test per model transition and race**, in Lua and JS:
 
@@ -679,6 +734,7 @@ counts disconnects. Both runtimes and `--vm-thread`:
 - a hangup while queued, while pending after a wake, and while relaying;
 - assertions:
   - the slot always returns, with `onUndelivered` and `onabort` made to throw (the sweep recovers it);
+  - **interrupted release** (regression for G2 / G5 / G6): `release` made to throw, and made to trip its budget, right after the `owner` assignment and before the wake; the offered request claims by polling on its next timeout, and no slot is lost or doubled;
   - the backend sees the disconnect within 100 ms;
   - `onabort` runs once;
   - no byte is written after a hangup;
@@ -722,6 +778,15 @@ PRs 1-3 are built in that order after this design is reviewed. 4 and 5 are indep
 6. The D4 checklist adds lock-file identity, crash durability, and capability versus kernel granularity. D4 stays blocked on its review.
 7. The five-PR plan is unchanged. There is no cancellation unwinding, no HTTP/2 serving, and no generic resource framework.
 8. TLC is pinned (v1.7.4 / TLC 2.19, SHA-256) and the toolchain is documented.
+
+**Third review (2026-12-01): the architecture is approved and PR 1 starts. Qualifications:**
+1. The gateway ledger stays recoverable if a release or a capacity transfer is interrupted halfway by an exception or a budget trip. The ledger is keyed by slot, and a transfer is one assignment. The wake is a hint that a poll on timeout backs up, and tickets are never popped early (§5). Variants G2, G5 and G6 cover it, with an e2e regression (§6.3).
+2. Logical admission capacity is not physical inference execution. A terminal `req.state` does not mean the backend stopped. Backend limits stay independently enforced, and Hull adds no remote retirement wait (§3).
+3. The "aborted, not yet scheduled" signal state is not reachable from outside. Commit decides in one C step. The row was removed (D2).
+4. `req.state` reports the end of the handler's execution, not of its response. After an early stream close the run continues detached, and the request stays `"active"` until the run ends (§3).
+5. Memory bounds, copied writes, terminal guarantees, timer races and the reproducible variants are kept. Source-to-model correspondence is filled in as implementation proceeds (§6.2).
+6. Out of scope: HTTP/2 serving, cancellation unwinding, inference-specific runtime policy. D4 stays blocked on its security review. D5 may proceed independently.
+7. Each implementation PR gets an independent review, both runtimes, native regression tests, mutation coverage where it applies, and full CI on its exact signed head.
 
 ## 9. Deferred
 
