@@ -25,6 +25,7 @@
 #include <keel/http_response.h>
 #include <keel/http_connection.h>  /* kl_http_conn_response (finalize seam) */
 #include <keel/http_request.h>     /* kl_http_request_send_response (finalize seam) */
+#include "hull/shared/keel_request.h"   /* the writers, refused while suspended */
 
 #include <string.h>
 
@@ -392,19 +393,23 @@ void hl_lua_http_error_response(struct HlLua *lua, struct KlHttpResponse *res)
  * kl_http_* refs (incl. kl_http_request_send_response from the heavy
  * http_server_core object) out of the base runtime's lua_rt_async.o; see
  * include/hull/http_feature.h. */
-void hl_lua_http_resume_send(struct HlLua *lua, struct KlHttpConn *conn,
-                            struct KlHttpRequest *req)
+int hl_lua_http_resume_send(struct HlLua *lua, struct KlHttpConn *conn,
+                           struct KlHttpRequest *req)
 {
+    /* Refused before anything is touched: an op has the connection suspended
+     * (hull/shared/keel_request.h), so the answer is that op's to give. */
+    if (!lua || !req || hl_keel_conn_suspended(lua->base.net_ctx, conn)) return -1;
     KlHttpResponse *res = kl_http_conn_response(conn);
     hl_lua_res_answered(lua, res);   /* answered: its kept headers go */
     if (res && res->body_mode == KL_HTTP_BODY_STREAM)
         kl_http_response_end_stream(res);
-    kl_http_request_send_response(req);
+    return hl_keel_send_response(lua->base.net_ctx, conn, req);
 }
 
-void hl_lua_http_resume_error(struct HlLua *lua, struct KlHttpConn *conn,
-                             struct KlHttpRequest *req)
+int hl_lua_http_resume_error(struct HlLua *lua, struct KlHttpConn *conn,
+                            struct KlHttpRequest *req)
 {
+    if (!lua || !req || hl_keel_conn_suspended(lua->base.net_ctx, conn)) return -1;
     hl_lua_http_error_response(lua, kl_http_conn_response(conn));
-    kl_http_request_send_response(req);
+    return hl_keel_send_response(lua->base.net_ctx, conn, req);
 }

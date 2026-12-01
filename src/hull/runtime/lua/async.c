@@ -736,8 +736,10 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
          * on the poll backend (kl_async_complete alone does not drive a resumed
          * handler's send) and on the streaming-async multipart route resumed from
          * the body reader's on_data. */
-        if (conn)
-            hl_lua_http_resume_send(lua, conn, lc->req);
+        if (conn && hl_lua_http_resume_send(lua, conn, lc->req) != 0)
+            log_error("[hull:c] a resumed request's connection is suspended "
+                      "by another operation; its response is left to that "
+                      "operation's completion");
 
         /* Timer async completion: clear in_flight and reschedule.
          * Timers only exist in HTTP builds (app.every / app.daily); the
@@ -805,8 +807,10 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         }
 
 #ifdef HL_ENABLE_HTTP_SERVER
-        if (conn)
-            hl_lua_http_resume_error(lua, conn, lc->req);  /* 500 + send, behind the seam */
+        if (conn && hl_lua_http_resume_error(lua, conn, lc->req) != 0)  /* 500 + send */
+            log_error("[hull:c] a resumed request's connection is suspended "
+                      "by another operation; its response is left to that "
+                      "operation's completion");
 #endif
 
         /* Timer error: clear in_flight and reschedule anyway. CLI-only

@@ -41,28 +41,32 @@ __attribute__((weak)) void hl_js_http_error_response(struct HlJS *rt,
     (void)rt; (void)res;
 }
 
-__attribute__((weak)) void hl_lua_http_resume_send(struct HlLua *rt,
+__attribute__((weak)) int hl_lua_http_resume_send(struct HlLua *rt,
         struct KlHttpConn *conn, struct KlHttpRequest *req)
 {
     (void)rt; (void)conn; (void)req;
+    return 0;
 }
 
-__attribute__((weak)) void hl_js_http_resume_send(struct HlJS *rt,
+__attribute__((weak)) int hl_js_http_resume_send(struct HlJS *rt,
         struct KlHttpConn *conn, struct KlHttpRequest *req)
 {
     (void)rt; (void)conn; (void)req;
+    return 0;
 }
 
-__attribute__((weak)) void hl_lua_http_resume_error(struct HlLua *rt,
+__attribute__((weak)) int hl_lua_http_resume_error(struct HlLua *rt,
         struct KlHttpConn *conn, struct KlHttpRequest *req)
 {
     (void)rt; (void)conn; (void)req;
+    return 0;
 }
 
-__attribute__((weak)) void hl_js_http_resume_error(struct HlJS *rt,
+__attribute__((weak)) int hl_js_http_resume_error(struct HlJS *rt,
         struct KlHttpConn *conn, struct KlHttpRequest *req)
 {
     (void)rt; (void)conn; (void)req;
+    return 0;
 }
 
 __attribute__((weak)) void hl_http_ws_registry_free(void *ws_registry)

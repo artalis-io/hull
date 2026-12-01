@@ -229,16 +229,6 @@ static void hl_js_cli_main_trip(HlJS *js, const char *why)
         hl_async_backend()->stop(js->base.async_ctx);
 }
 
-int hl_js_conn_held_elsewhere(HlJS *js, KlHttpConn *conn)
-{
-    if (!conn || !hl_net_op_holder(js->base.net_ctx, (HlReqHandle *)conn))
-        return 0;
-    log_error("[hull:c] a resumed request's connection is suspended by an "
-              "operation its run does not own; its response is left to that "
-              "operation's completion");
-    return 1;
-}
-
 int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, HlReqLife *life)
 {
     if (!life || !hl_req_life_live(life) || !life->held ||
@@ -263,8 +253,6 @@ int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, HlReqLife *life)
  * (each op it waits for has its own), and is completed by whichever
  * continuation finishes the run, which tells it how. */
 
-enum { HL_JS_HOLD_SEND = 1, HL_JS_HOLD_ERROR = 2 };
-
 typedef struct {
     HlAsyncCont   base;
     HlJS         *js;
@@ -288,10 +276,16 @@ static void hl_js_hold_resume(HlAsyncCont *self, void *driver)
     HlJsHoldCont *h = (HlJsHoldCont *)self;
     hl_js_hold_detach(h);
 #ifdef HL_ENABLE_HTTP_SERVER
+    /* The hold is retired: nothing of the run has the connection suspended,
+     * so a refusal means an op the run does not own does (logged; it answers
+     * the request when it completes). */
+    int rc = 0;
     if (h->outcome == HL_JS_HOLD_SEND)
-        hl_js_http_resume_send(h->js, h->conn, h->req);
+        rc = hl_js_http_resume_send(h->js, h->conn, h->req);
     else if (h->outcome == HL_JS_HOLD_ERROR)
-        hl_js_http_resume_error(h->js, h->conn, h->req);
+        rc = hl_js_http_resume_error(h->js, h->conn, h->req);
+    if (rc != 0)
+        (void)hl_js_run_answer_refused(h->js, NULL, h->conn);
 #endif
 }
 
@@ -353,6 +347,28 @@ static void hl_js_hold_release(HlJS *js, HlAsyncCtx *hold, int outcome)
     if (!hold) return;
     ((HlJsHoldCont *)hold->cont)->outcome = outcome;
     hl_net_op_complete(js->base.net_ctx, (HlSuspendOp *)&hold->op);
+}
+
+void hl_js_run_release_hold(HlJS *js, void *hold, int outcome)
+{
+    hl_js_hold_release(js, (HlAsyncCtx *)hold, outcome);
+}
+
+void *hl_js_run_answer_refused(HlJS *js, HlJsRunOnce *run, KlHttpConn *conn)
+{
+    HlSuspendOp *holder = conn ? hl_net_op_holder(js->base.net_ctx, (HlReqHandle *)conn)
+                               : NULL;
+    HlAsyncCtx *hold = run ? (HlAsyncCtx *)run->hold : NULL;
+    if (hold && holder == (HlSuspendOp *)&hold->op) {
+        log_error("[hull:c] a finished request's response was refused while "
+                  "its run's hold op had the connection suspended; the hold "
+                  "op is completed and answers it");
+        return hold;
+    }
+    log_error("[hull:c] a resumed request's connection is suspended by an "
+              "operation its run does not own; its response is left to that "
+              "operation's completion");
+    return NULL;
 }
 
 int hl_js_entry_park(HlJS *js, JSValue ret, int *state)
@@ -1016,8 +1032,10 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
          * ends a streamed body and transitions the conn to SENDING (required on
          * the poll backend). Mirrors the Lua path (runtime/lua/async.c). An
          * op that ran detached sends through the run's hold op instead. */
-        if (conn && was_holder && !hl_js_conn_held_elsewhere(js, conn))
-            hl_js_http_resume_send(js, conn, jc->req);
+        if (conn && was_holder && hl_js_http_resume_send(js, conn, jc->req) != 0) {
+            release = hl_js_run_answer_refused(js, jc->link.once, conn);
+            release_outcome = HL_JS_HOLD_SEND;
+        }
 #endif
         if (conn && !was_holder && jc->link.once) {
             release = (HlAsyncCtx *)jc->link.once->hold;
@@ -1088,8 +1106,11 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
         }
 
 #ifdef HL_ENABLE_HTTP_SERVER
-        if (conn && was_holder && !hl_js_conn_held_elsewhere(js, conn))
-            hl_js_http_resume_error(js, conn, jc->req);  /* 500 + send, behind the seam */
+        if (conn && was_holder &&                    /* 500 + send, behind the seam */
+            hl_js_http_resume_error(js, conn, jc->req) != 0) {
+            release = hl_js_run_answer_refused(js, jc->link.once, conn);
+            release_outcome = HL_JS_HOLD_ERROR;
+        }
 #endif
         if (conn && !was_holder && jc->link.once) {
             release = (HlAsyncCtx *)jc->link.once->hold;
@@ -1144,8 +1165,10 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
                         hl_req_life_kill(jc->life);
                         if (run) run->done = 1;
 #ifdef HL_ENABLE_HTTP_SERVER
-                        if (!hl_js_conn_held_elsewhere(js, conn))
-                            hl_js_http_resume_error(js, conn, jc->req);
+                        if (hl_js_http_resume_error(js, conn, jc->req) != 0) {
+                            release = hl_js_run_answer_refused(js, run, conn);
+                            release_outcome = HL_JS_HOLD_ERROR;
+                        }
 #endif
                     }
                 } else {

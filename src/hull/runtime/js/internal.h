@@ -399,14 +399,24 @@ int hl_js_async_gate(JSContext *ctx, HlJS *js, const char *what);
  * as still pending), 0 = not. */
 int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, struct HlReqLife *life);
 
-/* Defence in depth (audit 8 H1): 1 - logged - when an op still has @p conn
- * suspended in Keel at the point a resume would send its request's response.
- * The run's own ops are deferred to before that (hl_js_run_defer_to_holder,
- * the hold op), so this one is not accounted for: sending drove the
- * connection to SENDING over its live suspension, and its completion later
- * drove a recycled slot (audit 6 H3). The caller does not send; Keel sends
- * the response as it stands when that op completes. */
-int hl_js_conn_held_elsewhere(HlJS *js, KlHttpConn *conn);
+/* How a run's hold op answers the request when it is completed. */
+enum { HL_JS_HOLD_SEND = 1, HL_JS_HOLD_ERROR = 2 };
+
+/* A finished run's answer was refused: hl_js_http_resume_send / _error
+ * returned -1 because an op still has @p conn suspended in Keel (Keel's
+ * request writers refuse that; defence in depth, audit 8 H1: sending drove
+ * the connection over a live suspension, and its completion later drove a
+ * recycled slot, audit 6 H3). Logged. When the holder is the run's own hold
+ * op, that op is returned, and the caller completes it LAST with its outcome
+ * (hl_js_run_release_hold): its resume answers the request, so the hold is
+ * never left armed. Otherwise NULL: the op that holds the connection answers
+ * it when it completes. */
+void *hl_js_run_answer_refused(HlJS *js, HlJsRunOnce *run, KlHttpConn *conn);
+
+/* Complete @p hold (from hl_js_run_answer_refused, or the run's hold) with
+ * @p outcome (HL_JS_HOLD_*). Call last: Keel may serve the connection's next
+ * request from inside this call. NULL is a no-op. */
+void hl_js_run_release_hold(HlJS *js, void *hold, int outcome);
 
 /* A run is about to wait (its handler returned / re-yielded pending with a
  * continuation, or a multipart read re-parks). The creation-time check

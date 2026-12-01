@@ -21185,4 +21185,73 @@ UTEST(js_db_open_udf, cap_refusal_is_busy)
 
 #endif /* HL_ENABLE_DB && HL_ENABLE_SQLITE */
 
+#ifdef HL_ENABLE_HTTP_SERVER
+/* Keel's request writers, refused while an op has the connection suspended
+ * (hull/shared/keel_request.h; Keel 4.0 refuses them itself). A refusal
+ * touches nothing and reports -1: the multipart read fails instead of waiting
+ * for a body that is never read, and a refused answer completes the run's own
+ * hold op instead of leaving it armed. White-box: a fake suspension on a
+ * server's active-ops list, which is what the net backend's op_holder reads;
+ * nothing here may reach Keel's writers (the connection is a placeholder). */
+#include "hull/net/keel.h"
+#include "hull/shared/keel_request.h"
+#include "hull/shared/async.h"
+
+UTEST(js_keel_writers, refused_while_the_connection_is_suspended)
+{
+    init_js();
+    ASSERT_TRUE(js_initialized);
+    KlHttpServer server;
+    KlHttpServerConfig cfg = { .port = 0, .max_connections = 1, .alloc = NULL };
+    ASSERT_EQ(kl_http_server_init(&server, &cfg), 0);
+    HlNetBackendCtx *net = hl_net_backend_keel_wrap(&server);
+    ASSERT_TRUE(net != NULL);
+    HlNetBackendCtx *saved_net = js.base.net_ctx;
+    js.base.net_ctx = net;
+
+    static char conn_storage[64];        /* never dereferenced on refusal */
+    KlHttpConn *conn = (KlHttpConn *)(void *)conn_storage;
+    KlHttpRequest req;
+    memset(&req, 0, sizeof req);
+
+    /* The run's own hold op has the connection suspended. */
+    HlAsyncCtx hold;
+    memset(&hold, 0, sizeof hold);
+    hold.op.conn = conn;
+    KlAsyncOp *saved_ops = server.async_ops;
+    server.async_ops = &hold.op;
+
+    EXPECT_EQ(hl_keel_conn_suspended(net, conn), 1);
+    EXPECT_EQ(hl_keel_await_body(net, conn, &req), -1);
+    EXPECT_EQ(hl_keel_send_response(net, conn, &req), -1);
+    EXPECT_EQ(hl_js_http_resume_send(&js, conn, &req), -1);
+    EXPECT_EQ(hl_js_http_resume_error(&js, conn, &req), -1);
+
+    HlJsRunOnce run;
+    memset(&run, 0, sizeof run);
+    run.hold = &hold;
+    EXPECT_TRUE(hl_js_run_answer_refused(&js, &run, conn) == (void *)&hold);
+
+    /* Another op holds it: not the run's to complete. */
+    KlAsyncOp other;
+    memset(&other, 0, sizeof other);
+    other.conn = conn;
+    server.async_ops = &other;
+    EXPECT_TRUE(hl_js_run_answer_refused(&js, &run, conn) == NULL);
+    EXPECT_TRUE(hl_js_run_answer_refused(&js, NULL, conn) == NULL);
+
+    /* Nothing suspends it: not refused for that (a NULL request still is). */
+    server.async_ops = saved_ops;
+    EXPECT_EQ(hl_keel_conn_suspended(net, conn), 0);
+    EXPECT_EQ(hl_keel_await_body(net, conn, NULL), -1);
+    EXPECT_EQ(hl_keel_send_response(net, conn, NULL), -1);
+    EXPECT_EQ(hl_js_http_resume_send(&js, conn, NULL), -1);
+
+    js.base.net_ctx = saved_net;
+    hl_net_backend_keel_unwrap(net);
+    kl_http_server_free(&server);
+    cleanup_js();
+}
+#endif /* HL_ENABLE_HTTP_SERVER */
+
 UTEST_MAIN();

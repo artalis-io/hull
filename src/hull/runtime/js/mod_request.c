@@ -54,6 +54,7 @@
 #include "hull/shared/res_base.h"   /* hl_res_base_forget_conn */
 #include "hull/shared/work_charge.h" /* hl_work_bulk_units */
 #include "hull/http_feature.h"       /* hl_js_http_resume_send / _error */
+#include "hull/shared/keel_request.h" /* hl_keel_await_body: refused while suspended */
 
 #include "quickjs.h"
 #include "internal.h"   /* HlJsRunLink and the run helpers */
@@ -835,6 +836,11 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         return;
     }
 
+    /* The run's hold op, completed last when this resume's answer was
+     * refused because that op still had the connection suspended. */
+    void *release = NULL;
+    int release_outcome = 0;
+
     if (state == JS_PROMISE_FULFILLED || state == JS_PROMISE_REJECTED)
         hl_req_life_kill(jc->life);   /* the handler is done with its request */
 
@@ -845,14 +851,17 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         js->async_pending = 0;
         js->active_conn = NULL;
         js->active_req = NULL;
-        if (conn && !hl_js_conn_held_elsewhere(js, conn)) {
-            /* This resume runs from the multipart body reader's on_data (not
-             * kl_async_complete), so Hull drives the send, as an async
-             * resume does: the entry's header snapshot goes (answered), any
-             * stream ends, and kl_http_request_send_response transitions the
-             * streaming-async conn to sending (Keel's write path flushes it).
-             * Sent by hand, the snapshot stayed in res_bases (audit 17). */
-            hl_js_http_resume_send(js, conn, jc->req);
+        /* This resume runs from the multipart body reader's on_data (not
+         * kl_async_complete), so Hull drives the send, as an async resume
+         * does: the entry's header snapshot goes (answered), any stream ends,
+         * and kl_http_request_send_response transitions the streaming-async
+         * conn to sending (Keel's write path flushes it). Sent by hand, the
+         * snapshot stayed in res_bases (audit 17). Refused while an op has
+         * the connection suspended: the run's own hold op is completed
+         * instead (last, below), any other op answers it itself. */
+        if (conn && hl_js_http_resume_send(js, conn, jc->req) != 0) {
+            release = hl_js_run_answer_refused(js, jc->link.once, conn);
+            release_outcome = HL_JS_HOLD_SEND;
         }
     } else if (state == JS_PROMISE_REJECTED) {
         const char *msg = NULL;
@@ -886,11 +895,12 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         js->async_pending = 0;
         js->active_conn = NULL;
         js->active_req = NULL;
-        if (conn && !hl_js_conn_held_elsewhere(js, conn)) {
-            /* The handler's own headers go (audit 10); the ones earlier
-             * middleware set stay, from the entry's snapshot - a plain
-             * hl_res_error_reset dropped them too (audit 17). */
-            hl_js_http_resume_error(js, conn, jc->req);
+        /* The handler's own headers go (audit 10); the ones earlier
+         * middleware set stay, from the entry's snapshot - a plain
+         * hl_res_error_reset dropped them too (audit 17). Refused as above. */
+        if (conn && hl_js_http_resume_error(js, conn, jc->req) != 0) {
+            release = hl_js_run_answer_refused(js, jc->link.once, conn);
+            release_outcome = HL_JS_HOLD_ERROR;
         }
     } else if (!JS_IsUndefined(jc->link.handler_promise)) {
         /* PENDING - handler awaited again. A new cont was created
@@ -929,8 +939,10 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
                      "not drive; the request ends now with a 500");
             hl_req_life_kill(jc->life);
             if (run) run->done = 1;
-            if (!hl_js_conn_held_elsewhere(js, conn))
-                hl_js_http_resume_error(js, conn, jc->req);
+            if (hl_js_http_resume_error(js, conn, jc->req) != 0) {
+                release = hl_js_run_answer_refused(js, run, conn);
+                release_outcome = HL_JS_HOLD_ERROR;
+            }
         }
         JS_FreeValue(ctx, jc->link.handler_promise);
         jc->link.handler_promise = JS_UNDEFINED;
@@ -950,6 +962,9 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
 
     /* Done. Free the cont. */
     self->destroy(self);
+    /* Last: a hold op completed here answers the request, and Keel may serve
+     * the connection's next request from inside this call. */
+    hl_js_run_release_hold(js, release, release_outcome);
 }
 
 static void mp_js_park_thunk(void *ctx, HlMultipartResumeReason reason)
@@ -1024,6 +1039,11 @@ static void mp_js_cont_destroy(HlAsyncCont *self)
  * and reject; on failure paths the caller is responsible for freeing
  * those + the promise capability themselves before returning.
  */
+#define MP_SUSPENDED_REFUSAL \
+    "req.multipart(): cannot wait for more of the request body while an " \
+    "async operation has the request's connection suspended (await the " \
+    "operations in flight first)"
+
 /* Why a park cannot be made (NULL: it can). Shared by every park site. */
 static const char *mp_park_refusal(const HlJsMpIter *it)
 {
@@ -1040,6 +1060,11 @@ static const char *mp_park_refusal(const HlJsMpIter *it)
     if (it->js->in_middleware)
         return "req.multipart(): cannot wait for the request body in "
                "middleware (middleware is synchronous)";
+    /* An op (the run's hold op, or any other) has the connection suspended:
+     * Keel's await_body refuses it, and no body byte is read until that op
+     * completes, so the read would wait for good. */
+    if (hl_keel_conn_suspended(it->js->base.net_ctx, it->js->active_conn))
+        return MP_SUSPENDED_REFUSAL;
     /* Parking sets the connection reading the body. An attached async op on
      * it (hull.sleep, db.async, http.fetch, ...) has it suspended - or, in
      * that op's own resume, about to be sent: Keel re-arms no read there,
@@ -1103,15 +1128,22 @@ static int mp_js_park(JSContext *ctx, HlJsMpIter *it, MpMode mode,
                          : "req.multipart(): body reader is not multipart";
         return -1;
     }
+    /* Keel streaming-async: keep reading the request body; Keel re-enters
+     * via the body reader's on_data. Refused (an op has the connection
+     * suspended): unpark and fail the read, so nothing waits for good.
+     * Destroying jc here relies on mp_park_refusal having refused an ended
+     * or failed stream (st != 0) above: on such a stream the park fires its
+     * thunk inline, which consumes jc, and jc would be destroyed twice. */
+    if (hl_keel_await_body(js->base.net_ctx, conn, it->req) != 0) {
+        (void)hl_cap_multipart_park(it->wrapper, NULL, NULL);
+        jc->resolve = jc->reject = JS_UNDEFINED;   /* the caller frees them */
+        jc->base.destroy(&jc->base);
+        *why = MP_SUSPENDED_REFUSAL;
+        return -1;
+    }
     /* Side-effect so dispatch picks up the cont for handler_promise wiring
      * (only once it is really parked), chained into the run. */
     hl_js_run_push(js, &jc->base);
-
-    /* Keel 3.x streaming-async: park and keep reading the request body; Keel
-     * re-enters via the body reader's on_data. Replaces the pre-3.0 internal
-     * conn->state = KL_HTTP_CONN_READING_BODY (kl_http_request_await_body is the
-     * public "park, keep reading" call added in 3.0.0-rc.2). */
-    kl_http_request_await_body(it->req);
     (void)ctx;
     return 0;
 }
@@ -1303,11 +1335,19 @@ static JSValue js_part_read(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, promise);
         return JS_ThrowInternalError(ctx, "%s", why);
     }
+    /* Keel streaming-async: keep reading the request body; Keel re-enters via
+     * the body reader's on_data. Refused: unpark and fail the read. As in
+     * mp_js_park, destroying jc here relies on mp_park_refusal having refused
+     * an ended or failed stream, on which the park fires its thunk inline. */
+    if (hl_keel_await_body(it->js->base.net_ctx, it->js->active_conn, it->req) != 0) {
+        (void)hl_cap_multipart_park(it->wrapper, NULL, NULL);
+        JS_FreeValue(ctx, jc->resolve); jc->resolve = JS_UNDEFINED;
+        JS_FreeValue(ctx, jc->reject);  jc->reject  = JS_UNDEFINED;
+        jc->base.destroy(&jc->base);
+        JS_FreeValue(ctx, promise);
+        return JS_ThrowInternalError(ctx, "%s", MP_SUSPENDED_REFUSAL);
+    }
     hl_js_run_push(it->js, &jc->base);
-    /* Keel 3.x streaming-async: park and keep reading the request body; Keel
-     * re-enters via the body reader's on_data (public kl_http_request_await_body,
-     * added in 3.0.0-rc.2, replaces the pre-3.0 internal conn->state write). */
-    kl_http_request_await_body(it->req);
     return promise;
 }
 

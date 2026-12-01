@@ -1026,6 +1026,66 @@ EOF2
     SERVER_PID=""
 fi
 
+# A multipart read while an op has the connection suspended is refused with
+# an error, and nothing is stranded. Keel's await_body refuses a suspended
+# connection (Keel 4.0 returns -1; the vendored Keel wrote the state
+# unchecked, taking the connection from under the op), so a read parked then
+# would wait for a body that is never read. Here the handler's code runs in a
+# detached op's resume while the run's hold op has the connection suspended:
+# the read fails at once, the handler answers, the hold op is completed with
+# that answer, and the server goes on serving.
+if [ "$RUNTIME" != "lua" ]; then
+    echo ""
+    echo "=== E2E multipart: js read while the connection is suspended ==="
+    head -c 2097152 /dev/zero | tr '\0' 's' > "$TMPDIR_WORK/held.txt"
+    cat > "$TMPDIR_WORK/held_app.js" <<'EOF2'
+import { app } from "hull:app";
+
+app.manifest({
+    name    : "mp-held-js",
+    version : "0.0.1",
+    modules : ["hull/http-server@1", "hull/timers@1"],
+});
+
+app.get("/health", async (req, res) => res.text("ok"));
+
+app.post("/held", async (req, res) => {
+    const a = hull.sleep(50);      /* suspends the connection */
+    const b = hull.sleep(300);     /* runs detached: the run's hold op keeps it suspended */
+    await a;
+    await b;                       /* resumed by b: the hold op has the connection */
+    let error = "";
+    try {
+        for await (const part of req.multipart()) { await part.read(); }
+    } catch (e) { error = String(e && e.message || e); }
+    res.status(409);
+    res.json({ refused: error !== "", error });
+}, { multipart: { maxPartSize: 8 * 1024 * 1024 } });
+EOF2
+    "$HULL" -p 17819 "$TMPDIR_WORK/held_app.js" \
+        >"$TMPDIR_WORK/held_server.log" 2>&1 &
+    SERVER_PID=$!
+    if wait_for_server 17819; then
+        RESP=$(curl --max-time 10 -sS -H "Expect:" -w ' code=%{http_code}' -X POST \
+            "http://127.0.0.1:17819/held" -F "big=<$TMPDIR_WORK/held.txt" 2>/dev/null \
+            || echo "timeout")
+        check_contains "js read while suspended: answered" "$RESP" "code=409"
+        check_contains "js read while suspended: refused" "$RESP" '"refused":true'
+        check_contains "js read while suspended: reason" "$RESP" \
+            "connection suspended"
+        RESP=$(curl --max-time 5 -sS "http://127.0.0.1:17819/health" 2>/dev/null || true)
+        check_contains "js read while suspended: server still serves" "$RESP" "ok"
+    else
+        fail "js held-read server startup"
+    fi
+    stop_pid "$SERVER_PID"
+    SERVER_PID=""
+    if [ "$FAIL" -gt 0 ]; then
+        echo "  --- held-read server log (tail) ---"
+        tail -n 30 "$TMPDIR_WORK/held_server.log" 2>/dev/null || true
+    fi
+fi
+
 # ── Scenario 21: a size refusal skips its part, not the stream (#1014) ──
 # A part.read() refused for size errored the whole JS stream: the handler
 # had to answer with the rest of the body in flight, Keel's bounded drain
