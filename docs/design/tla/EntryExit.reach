@@ -1,0 +1,15 @@
+# name|state predicate: each must be REACHED by EntryExit (make check-tla).
+an exit completes a holder|\E r \in R : answers[r] = 1 /\ draining
+one exit completes two|Depth = 1 /\ draining /\ left = 0
+the bound leaves one for the sweep|Depth = 0 /\ due # <<>> /\ ~dead
+the sweep completes one|tick = "sweep" /\ \E r \in R : answers[r] = 1
+a nested entry runs inside an exit|Depth = 2 /\ stack[2].phase = "vm"
+a nested entry makes another due|Depth = 2 /\ stack[2].phase = "cleanup" /\ due # <<>>
+a nested entry never returns|stuck /\ Depth = 2
+a nested entry never returns with one still due|dead /\ Depth = 2 /\ due # <<>>
+an outermost entry never returns, its own run due|dead /\ Depth = 1 /\ due # <<>>
+an earlier answer survives the ceiling|dead /\ stuck /\ \E r \in R : answers[r] = 1
+hang-up while due|\E r \in R : r \in freed /\ Depth > 0 /\ Top.phase = "cleanup"
+hang-up of one while the exit completes another|draining /\ freed # {} /\ \E r \in R : answers[r] = 1
+teardown after a flush|dead /\ ~stuck /\ \E r \in R : answers[r] = 1
+all answered|\A r \in R : answers[r] = 1

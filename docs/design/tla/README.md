@@ -5,6 +5,7 @@
 | `HullWaiter.tla` | One `hull.waiter()` (D3), runtime behaviour: wake before wait, duplicate wake, timeouts over repeated waits with deadline ids, a deadline already in the loop's firing batch, cancellation, wake before delivery, teardown. Invariants: `Conservation`, `SingleResolution`, `AtMostOnce`, `NoDeliverToDead`, `HeldMatchesState`, `NoStaleDeadline`, `FiredIsCurrent`, `TornOnlyAtTeardown`. Liveness: `EventuallyResolved`, `QueuedNotified`, `WaitEnds` (each "unless torn down"); action property `Final`. |
 | `GatewayQueue.tla` | The gateway's slot-keyed admission ledger and queue on the waiter and `req.state` (application code, not Hull). A transfer is one assignment of a slot's owner; a release can be interrupted before it, or after it with the wake hint lost; the offered request claims by polling; ended owners are swept; requests hang up or fail at any phase. Invariants: `OneSlotEach`, `RunOwns`. Properties: `NoReclaimLive`, `NoResurrect`, `Terminates`, `AllFreeAtEnd`. |
 | `ResponseOwner.tla` | Who owns a request's connection (D1a), runtime behaviour: handler, op and detached frames, an adopted holder, an early close with the run going on, the release through the holder's deadline, hang-ups from the loop and inside a frame, failed arming, a failed head, undriven waits, two keep-alive requests. Invariants: `NothingBad`, `AnsweredOnce`, `OwnerIsKeels`, `FreeOnlyInFrame`, `SettledOnce`, `AnsweredSettled`, `DueIsReleasing`, `StreamHolds`, `CommitReleases`, `EndProcessed`, `NoHeldEnd`, `NoUndrivenHold`, `NoReadHoldsEnd`. Properties: `CommittedSurvives`, `NoRegain`, `RefusalChangesNothing`, `Resolved`, `RunEnds`. |
+| `EntryExit.tla` | When a finished response is handed to Keel (D1a "Release"): the exit of the outermost entry, the deadline fallback, nested dispatch, entries that never return, hang-ups, teardown. Invariants: `NothingBad`, `AnsweredOnce`, `DueIsReleasing`, `DueOnce`, `NoStaleDue`, `NoneWaits`, `Bounded`, `NestedInExit`, `NoTeardownLoss`. Properties: `EnterClean`, `Delivered`. |
 
 `onUndelivered` in HullWaiter is the callback being called with the value (value delivery). Whether
 the callback then succeeds is the application's concern. GatewayQueue therefore assumes no fast
@@ -26,6 +27,7 @@ path succeeds: only the sweep's release is fair.
 
   `End` (a hangup or a failed run) is not fair. Teardown is not modelled: the ledger is process memory.
 - **ResponseOwner:** weakly fair: a frame's end, a run leaving its frame, the holder's deadline, and op resumes. `Hangup`, `Start` and `NextRequest` are not.
+- **EntryExit:** weakly fair: an entry's return, its cleanup, the exit, the sweep, and the ceiling. Entering, hanging up, ending a run, getting stuck and teardown are not.
 
 ## Running
 
@@ -55,6 +57,7 @@ Terminal states are expected (`CHECK_DEADLOCK FALSE`).
 | HullWaiter | 3 waits, 2 refused wakes | 200 | clean |
 | GatewayQueue | 4 requests, 2 slots | 51,289 | clean |
 | ResponseOwner | 2 requests, 2 detached ops, 3 ops per run | 161,727 | clean |
+| EntryExit | 3 requests, 2 completions per exit, 4 entries | 3,725 | clean |
 
 ## Reachability
 
@@ -65,8 +68,8 @@ about passes for nothing.
 ## Fault variants
 
 `mutants/<name>/` holds a copy of one model with one injected fault, its `.cfg`, and `EXPECT`: the
-violation TLC must report. `make check-tla` fails if any variant is not caught. All 32 are
-caught (the 21 `O*` variants are listed in D1a):
+violation TLC must report. `make check-tla` fails if any variant is not caught. All 47 are
+caught (the 21 `O*` variants are listed in D1a; the 15 `E*` are named after their fault):
 
 | Variant | Fault | Caught by |
 |---|---|---|

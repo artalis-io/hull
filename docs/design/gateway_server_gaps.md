@@ -325,7 +325,7 @@ server crash and a use-after-free. This section replaces the inference with one 
 | `FREE` | a Keel frame of this request is on the stack | nothing suspended |
 | `OP` | one Hull op of the run has the connection | suspended by that op |
 | `HOLDER` | the request's single holder op has it | suspended by the holder |
-| `RELEASING` | the response is final; the holder's own deadline is due, and the event loop completes it | suspended by the holder |
+| `RELEASING` | the response is final; the holder is due ("Release" below) | suspended by the holder |
 | `DONE` | given back to Keel | - |
 | `GONE` | Keel cancelled the suspended op | - |
 
@@ -342,7 +342,7 @@ roles are one op: opening a stream in `HOLDER` adopts it, with no Keel call.
 | `stream_open` | `FREE`, `HOLDER` | `HOLDER` (else refused) | `res.stream()` |
 | `commit` | `HOLDER` | `RELEASING` | `close()` |
 | `frame_end` | see below | | the end of **every** frame: handler, op resume, detached resume |
-| `released` | `RELEASING` | `DONE` | the holder's `on_deadline`, outside any frame: the only completion of the holder |
+| `released` | `RELEASING` | `DONE` | the exit of the outermost entry, the holder's `on_deadline`, or teardown: the only completion of the holder |
 | `hangup` | `OP`, `HOLDER`, `RELEASING` | `GONE` | the suspended op's `on_cancel`, from the loop or from inside a frame |
 
 **`frame_end` is one rule.** The run is *over* when it ended or failed, or when it waits only on a
@@ -360,11 +360,38 @@ A send happens in exactly two places: `frame_end` in `FREE`, and `released`. Fin
 (ending or cutting the stream, logging its error, its terminal) does not depend on the owner, so a
 run that ends after `close()` is finished like any other.
 
-**Releasing cannot fail.** `commit` and `frame_end` set the holder op's `deadline_ms` to a past time.
-Keel's loop then calls `on_deadline`, which completes the op (`kl_async_sweep_deadlines`, at loop
-level, `dispatch_depth` 0). This replaces the 0 ms timer first planned here: registering a timer
-allocates, and the only fallback when that fails is completing inline, which is a defect (O6, O17).
-Setting a field cannot fail, needs no lifetime of its own, and dies with the op on a hang-up.
+**Release: at the end of the outermost entry, with the deadline as fallback.** `commit` and
+`frame_end` put the holder on the runtime's due list (`HOLDER` to `RELEASING`) and set its op's
+`deadline_ms` to a past time. A due holder is then completed (`RELEASING` to `DONE`) by whichever
+comes first, through the one function that makes that transition:
+1. **The exit of the outermost Hull entry**, on the loop thread, once the VM has returned, the op's own cleanup is over, and under `--vm-thread` the baton is back. Not the end of `hl_async_ctx_resume_detached`: JS's `hull.sleep` runs that on the VM thread, where completing would run Keel and a TLS redispatch would run the next handler with nothing able to abandon it.
+2. **The holder's deadline**, swept once per tick, for what an exit's bound left.
+3. **Teardown**, which completes what is due before it cancels what is suspended.
+
+*The deadline alone was rejected.* Keel's tick waits, dispatches, then sweeps. A run that ends in the
+timer phase is answered only after every event of the next tick was dispatched. Measured against
+`main`: the finished response was lost when the next entry never returned (the `--vm-thread` hard
+ceiling) and at `SIGTERM` with `--drain-timeout 0`, and was late by the whole of the next blocking
+entry. An earlier version of this section said the window was one tick at loop stop. It was not.
+
+*Why the exit is safe.* A resume already runs arbitrary app code, so whatever called the entry
+tolerates anything a handler can do. Completing adds one thing: Keel drives that connection, and on
+TLS may dispatch its next request before returning. So the exit
+- runs only when no VM code and no op cleanup is on the stack (a strict build checks it);
+- touches nothing of the entry that exited after the first completion;
+- is not re-entered: an entry nested in a completion leaves its holders to the exit it runs inside;
+- completes at most a fixed number, then leaves the rest to the deadline, so a chain of redispatches cannot hold the loop;
+- takes each holder off the list before completing it, and a hang-up takes it off too, so neither path can use a freed one.
+
+*What can still be lost.* A response whose own entry never returns after ending its run, as on
+`main`. And one waiting behind another completion in the same exit whose redispatched request never
+returns: it needs one entry to finish two responses, which only a stream shared between requests
+can do.
+
+`tla/EntryExit.tla` models the boundary, arbitration, nested dispatch, entries that never return,
+hang-ups and teardown: 3,725 states, 14 states reached, and 15 variants caught. It is a separate
+module from `ResponseOwner.tla`, whose `Release` it refines: the stack of entries is a different
+state space.
 
 **Failures**
 - *The holder cannot be armed by `res.stream()`*: the call raises, nothing changed. The holder is armed **before** the head is sent.
@@ -383,10 +410,6 @@ suspended and nothing owes it a resume: the client may never send the rest. A ru
 only such a read left does not wait for it (O20). One case is not changed by this work: a handler
 that leaves a read parked in the frame that dispatched it is never answered, today and after it.
 That is an existing defect, and the model's rule is what its fix must do.
-
-**At loop stop** a response whose holder became due in the tick that stops the loop is not sent: the
-client's connection closes unanswered. Before, it was completed inline and could still be written.
-The window is one tick, only when the drain deadline passes or `--drain-timeout 0` stops the loop.
 
 **API changes this requires**
 - **`res.stream()` is refused with code `busy` while an op of the request holds the connection** (`OP`). Such an op was started before the stream and not yet awaited. Open the stream first, or await the op. This replaces "the hold is handed over when that op resumes", and is what makes `close()` always release the connection. After `Promise.all` or any wait, opening works (`FREE` or `HOLDER`).
