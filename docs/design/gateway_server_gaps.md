@@ -80,13 +80,20 @@ A request's **life** (`HlReqLife`) has exactly one terminal transition:
 | **aborted** (`client_gone`) | Keel cancelled the request's holder op because the client hung up **before the response was committed**. | in the holder's `on_cancel` |
 | **failed** | The run failed: an uncaught error, a tripped budget, a transaction held across a wait, or teardown. | where the run is failed |
 
-**The request's terminal is the end of its execution, not of its response.** Two events are kept
-apart:
-- **Response committed:** the client has everything it will get. For a buffered response this is when the run ends: Hull sends `res` as the handler left it. For a stream it is a successful `close()`.
-- **Request terminal:** the handler's run is over, so no code of it will run again.
+**The request's terminal is the end of its lifecycle, not of its response.** It is the authoritative
+request state, not the lifetime of every continuation that came from it (fourth review):
+- **Request-owned execution** is the handler's run while the request is active. Only it may use the response, the request body, the request's waits and resources.
+- **Detached execution** is code that came from the handler and runs after the terminal: an un-awaited chain of a completed handler, or a handler waiting on a promise Hull does not drive, whose request ends with its frame. Hull lets it run, as today. It has no request authority: `res`, the body and `res.stream()` refuse it, its ops are detached and owned by no request, and no terminal ever changes back.
+- A continuation that another request's drain runs is detached execution too. It must not take that request's authority or be cancelled with it (`hl_js_run_foreign`). It does still borrow that request's budget and middleware restriction, which is a separate, existing defect (#1268).
+- **The gateway uses only Hull-driven waits for work that owns a reservation**, so such work is always request-owned.
 
-`req.state` reports the terminal, so it stays `"active"` while the run can still execute, even
-after its response was committed (qualification: early stream close, below). Whatever the
+Two events are kept apart:
+- **Response committed:** the client has everything it will get. For a buffered response this is when the run ends: Hull sends `res` as the handler left it. For a stream it is a successful `close()`.
+- **Request terminal:** the handler's run is over as request-owned execution.
+
+`req.state` reports the terminal, so it stays `"active"` while the handler's run goes on, even
+after its response was committed (qualification: early stream close, below). An undriven wait ends
+it as `"failed"`. Whatever the
 application owns for that request, a reservation say, therefore cannot be reclaimed by a sweep
 over `req.state` while the handler may still use it.
 
@@ -223,8 +230,8 @@ the transport's own.
 **State machine.** There is one stream per response:
 
 ```
-open ──close() ok──────────▶ ended      (terminal: kl_http_response_end_stream, then kl_async_complete)
-  │ ──run fails / error────▶ failed     (terminal: kl_async_cancel → truncated)
+open ──close() / run ends──▶ ended      (kl_http_response_end_stream; released as D1a says)
+  │ ──run fails / error────▶ failed     (stream_error; released as D1a says → truncated)
   └──client gone───────────▶ cancelled  (terminal: Keel cancelled the op; §3)
 ```
 
@@ -284,7 +291,7 @@ An `event` or `comment` is one piece unless it alone exceeds the capacity, so in
 The handler's `req` and `res` objects already follow the request's life (`HlReqLife`), and are unchanged.
 
 **Safe downstream cancellation.**
-- The stream is the request's holder while it is open: opening it suspends the connection with the stream's op.
+- While the stream is open the request's single holder op has the connection suspended (D1a).
 - That also satisfies Keel's rule that the writable edge fires only while the connection is suspended.
 - Every op the handler starts while the stream is open runs detached: the upstream request, waits, sleeps.
 - When the client hangs up, Keel cancels the stream's op, and §3's commit retires everything, a parked write included.
@@ -296,11 +303,104 @@ The handler's `req` and `res` objects already follow the request's life (`HlReqL
 - Status must be 200-599, and not 204 or 304.
 - No compression is applied.
 - Every call goes through the binding dispatcher.
+- It is refused where D1a says: on a multipart route, while an op holds the connection, in middleware, on another request's `res`.
 - A parked write runs the wait gates first, so it is refused inside a transaction or in middleware, and its parked time is excluded from the meter.
 - The run deadline (`request_ms`) bounds each uninterrupted stretch.
 - `hull test`'s in-process dispatch has no connection, so there `res.stream()` collects the bytes into the test response, and a write never parks.
 
 `app.sse` is unchanged. A stream kept past its run (fan-out) is not supported; use `app.sse` / `ws`.
+
+### D1a. One owner of the response (fourth review)
+
+**Why.** The first implementation inferred who has the connection from `held`, `stream`,
+`responded`, `run->hold`, `attached` and a pending timer, at about ten sites in two runtimes. A
+second review found, and native probes reproduced, sites that disagree: the next keep-alive
+request answered in place of its own answer, runs never finished, connections never released, a
+server crash and a use-after-free. This section replaces the inference with one recorded state.
+
+**The state** (`HlReqLife.owner`, both runtimes), changed only by the functions below:
+
+| State | Meaning | Keel |
+|---|---|---|
+| `FREE` | a Keel frame of this request is on the stack | nothing suspended |
+| `OP` | one Hull op of the run has the connection | suspended by that op |
+| `HOLDER` | the request's single holder op has it | suspended by the holder |
+| `RELEASING` | the response is final; a 0 ms timer will complete the holder | suspended by the holder |
+| `DONE` | given back to Keel | - |
+| `GONE` | Keel cancelled the suspended op | - |
+
+**One holder per request.** JS's run-hold op and the stream's holder become the same op. Keel
+cannot transfer a suspension from one op to another, but nothing needs transferring when both
+roles are one op: opening a stream in `HOLDER` adopts it, with no Keel call.
+
+**Functions** (`shared/req_owner.h`, used by both runtimes; nothing else writes the state):
+
+| Function | From | To | Called by |
+|---|---|---|---|
+| `take_op` | `FREE` | `OP` (else the op runs detached) | an op that parks |
+| `op_resumed` | `OP` | `FREE` | the op's resume, inside Keel's completion |
+| `stream_open` | `FREE`, `HOLDER` | `HOLDER` (else refused) | `res.stream()` |
+| `commit` | `HOLDER` | `RELEASING` | `close()` |
+| `frame_end` | see below | | the end of **every** frame: handler, op resume, detached resume |
+| `released` | `RELEASING` | `DONE` | the timer, outside any frame: the only completion of the holder |
+| `hangup` | `OP`, `HOLDER`, `RELEASING` | `GONE` | the suspended op's `on_cancel`; cancels the timer |
+
+**`frame_end` is one rule.** The run is *over* when it ended or failed, or when it waits only on a
+promise Hull does not drive and none of its ops is left.
+
+| Owner | Run over | Run still waiting |
+|---|---|---|
+| `FREE` | send, `DONE` | `HOLDER` (its ops are detached) |
+| `OP` | nothing: that op's resume ends the request | nothing |
+| `HOLDER` | `RELEASING` | nothing |
+| `RELEASING`, `DONE`, `GONE` | finish the run only | nothing |
+
+A send happens in exactly two places: `frame_end` in `FREE`, and `released`. Finishing the run
+(ending or cutting the stream, logging its error, its terminal) does not depend on the owner, so a
+run that ends after `close()` is finished like any other.
+
+**API changes this requires**
+- **`res.stream()` is refused with code `busy` while an op of the request holds the connection** (`OP`). Such an op was started before the stream and not yet awaited. Open the stream first, or await the op. This replaces "the hold is handed over when that op resumes", and is what makes `close()` always release the connection. After `Promise.all` or any wait, opening works (`FREE` or `HOLDER`).
+- **`res.stream()` is refused with code `unsupported` on a streaming-multipart route.** A parked body read and a suspended connection are different Keel states that overwrite each other. Combining them is a separate design.
+- **`res.stream()` is refused in middleware, on another request's `res`, and to another run's code** (a continuation of an ended request, run in this request's drain).
+
+**Rules the owner does not cover**
+- **Request body access.** `req.multipart()` and its iterators check that the life is live, its owner is `FREE`, `OP` or `HOLDER`, and the response is not committed. The former check (live life, same connection) admitted a request kept past an early `close()`, whose body reader Keel had freed.
+- **One writer.** The stream's writer slot is taken at the call and freed when the write's **wake ran**, not when its last byte was accepted. A write or `close()` in between is refused `busy`.
+- **`--vm-thread`.** Standby's early 503 and the stream's head are exclusive: each claims one atomic flag of the entry before its first byte. A stream that loses raises `closed`; a standby that loses writes nothing and closes the connection when the run returns.
+- **A failed write** (Keel `ERROR`) commits the failure at once (`HOLDER` to `RELEASING`), so the client sees the truncation without waiting for the run.
+
+**Model.** `tla/ResponseOwner.tla` covers the state machine: two requests on one connection, the
+first request's run possibly going on while the second is served. Clean at 25,222 states. Each
+defect is a variant that TLC catches:
+
+| Variant | Defect |
+|---|---|
+| `O1_send_over_holder` | F1: a resume sends while the holder is suspended |
+| `O2_end_deferred_after_close` | F3: a run that ends after `close()` is left to the holder |
+| `O3_release_only_in_keel_frame` | F2, F5: a run that ends in a detached resume does not release |
+| `O4_undriven_not_checked_when_held` | F6: an undriven wait under the holder |
+| `O5_open_under_an_op` | F10: a stream opened while an op holds |
+| `O6_release_inline` | the holder completed from inside a frame |
+| `O7_hangup_keeps_timer` | a hang-up leaves the release timer armed |
+| `O8_hangup_ends_committed_run` | a hang-up after `close()` ends the run |
+| `O9_two_releases` | a run's end answers again after `close()` released |
+| `O10_op_takes_released_connection` | the old run's op suspends the next request's connection |
+| `O11_no_hold_for_detached_wait` | nothing keeps the connection for detached ops |
+
+**What the model does not cover**, and native tests must: request bodies and multipart (F2 and F8
+become refusals, F4 is the access rule), concurrent writers (F7), `--vm-thread` (F9), TLS, memory
+lifetimes, allocation failure, and teardown. It assumes a frame ends, and that Keel's suspend,
+complete and cancel behave as documented.
+
+**Regression risk.** The state replaces the ownership checks on the async resume path of every
+request, streaming or not. It is built in two commits: first the owner with no stream, behaviour
+unchanged, qualified by the existing suites on its own; then the stream on top.
+
+**Native tests, each seen failing on tree `1e220444` first:** F1 to F6, F8 to F10 and F12 (probes
+exist), on keep-alive and pipelined connections and over TLS; F7; hang-up at each owner state;
+teardown with an open stream, a parked write and a pending release; and off-heap bytes back to
+zero. Source mutants of each `frame_end` cell run in both runtimes.
 
 ### D2. `req.signal`: deferred notification, no unwinding
 
@@ -310,7 +410,6 @@ The shape mirrors `app.main`'s `ctx.signal`:
 req.signal.aborted       // false, then true once §3's commit ran
 req.signal.reason        // undefined, then "client_gone"
 req.signal.onabort = (reason) => { queue.drop(ticket); log.record({ status: 499 }); };
-await req.signal.promise // resolves with the reason; never rejects
 ```
 
 ```lua
@@ -335,25 +434,26 @@ with three stages: *armed* (from request start), *scheduled* (an entry is queued
 step (the holder's `on_cancel`), with no app code in between. So no code can observe a request
 that is aborted but not yet scheduled, and the table has no such row.
 
-| When | Assign `onabort` (or Lua `on_abort`) | Read `promise` |
-|---|---|---|
-| active | stored; a later assignment replaces it, `null` removes it; nothing is scheduled | a pending promise is created |
-| aborted, scheduled | replaces / removes the stored callback; **no second entry**. The scheduled entry calls whatever is stored when it runs, possibly nothing | the existing promise |
-| aborted, done (**the cutoff**) | ignored: nothing is stored or scheduled | an already-resolved promise; its reactions run in the reading run's own drain, not as a notification |
-| completed or failed | ignored; never called | a promise that never settles (the request did not abort) |
+| When | Assign `onabort` (or Lua `on_abort`) |
+|---|---|
+| active | stored; a later assignment replaces it, `null` removes it; nothing is scheduled |
+| aborted, scheduled | replaces / removes the stored callback; **no second entry**. The scheduled entry calls whatever is stored when it runs, possibly nothing |
+| aborted, done (**the cutoff**) | ignored: nothing is stored or scheduled |
+| completed or failed | ignored; never called |
 
-- **At commit**, the notification entry is scheduled only if a callback is stored or the promise was created. Otherwise the stage goes straight to *done*, and nothing is allocated for a request nobody watches. A callback assigned after that is ignored (the cutoff row): register `onabort` before the request can be aborted, that is, before its first wait.
-- **The entry** resolves the promise first (with the reason; its reactions run in this entry's drain), then calls the stored callback, if any, with the reason. It then drops both, and the stage is *done*.
+- **At commit**, the notification entry is scheduled only if a callback is stored. Otherwise the stage goes straight to *done*, and nothing is allocated for a request nobody watches. A callback assigned after that is ignored (the cutoff row): register `onabort` before the request can be aborted, that is, before its first wait.
+- **The entry** calls the stored callback, if any, with the reason, then drops it, and the stage is *done*.
 - **Bounded:** a request schedules at most one notification entry over its whole life, whatever the app assigns, how often, or when. Repeated late registration after *done* is ignored, and so is any registration on a request that did not abort.
-- **Callback failure** (it throws, trips its budget, holds a transaction) is logged once. The promise was resolved before the call, so it is not affected. Nothing is retried (§3.3). It cannot leak a runtime resource: those were retired at commit.
-- Lua has no promise. `req:aborted()` is the flag, and `req:on_abort(fn)` follows the same table.
+- **Callback failure** (it throws, trips its budget, holds a transaction) is logged once. Nothing is retried (§3.3). It cannot leak a runtime resource: those were retired at commit.
+- In Lua, `req:aborted()` is the flag, and `req:on_abort(fn)` follows the same table.
+- **There is no promise.** A handler's own code after an abort never runs (§3), so reactions it registered could not either (fourth review).
 
 **Ordering**
 - `aborted` and `req.state` flip at commit (phase 1).
-- The promise and the callback run at notification (phase 2), never inline from the code that triggered or registered them.
+- The callback runs at notification (phase 2), never inline from the code that triggered or registered them.
 - A request completed before its hangup is never aborted (§3).
 
-**Retirement of the signal.** The callback reference and the promise's resolving functions are released when the stage reaches *done*, or when the request completes or fails. The `req` object may outlive the request in closures. `aborted`, `reason` and `state` keep answering from the life's record, which the `req` object holds (above).
+**Retirement of the signal.** The callback reference is released when the stage reaches *done*, or when the request completes or fails. The `req` object may outlive the request in closures. `aborted`, `reason` and `state` keep answering from the life's record, which the `req` object holds (above).
 
 **Explicit links to other resources.** For an operation that is not request-owned (§3, started outside the request) but should stop with it, pass `{ signal: req.signal }`. This works for `http.fetch`, `http.async.*`, `hull.sleep` and `waiter.wait`. An operation given an already-aborted signal is refused before it starts, with code `aborted`.
 
@@ -724,7 +824,7 @@ app (§6.3), which keeps the same slot-keyed ledger, and whose `release` is the 
 | `onUndelivered` throws / trips its budget | `waiter.undelivered_callback_fails` (logged once, not retried, value released) |
 | teardown with a pending delivery | `waiter.teardown_no_notify` (`e2e_teardown.sh` leg) |
 | `onabort` assigned before / after commit / after done, replaced, removed | `signal.registration_table` (one test per row of D2's table; at most one entry) |
-| `onabort` throws; promise still resolved | `signal.callback_fails` |
+| `onabort` throws or trips its budget | `signal.callback_fails` |
 | `req.state` for each terminal | `request.state_terminal` |
 | commit retires without waiting | `signal.commit_nonblocking` (a stalled peer: the loop serves another request at once) |
 
@@ -771,7 +871,7 @@ PRs 1-3 are built in that order after this design is reviewed. 4 and 5 are indep
 
 **Second review (2026-12-01), narrow revision:**
 1. Application cleanup is separate from value delivery. Notifications are best effort. The gateway's correctness rests on an idempotent, recoverable reservation ledger of its own (§5). Hull holds no inference resource. `req.state` (D2) is the generic fact recovery needs. GatewayQueue.tla models failing notifications and failed runs, and states its liveness assumptions.
-2. D2's registration has a cutoff and allows at most one notification entry per request, with the promise settling independently of the callback (the D2 table).
+2. D2's registration has a cutoff and allows at most one notification entry per request. (Its promise was dropped in the fourth review.)
 3. D1 has a complete memory bound on existing budgets (Keel `stream_capacity`, the VM off-heap total). Writes copy at the call. Partial-write failure, SSE validation as Keel's, and the release of retained references are defined.
 4. §3 separates synchronous logical cancellation (and initiating a transport abort) from physical retirement, which is never awaited and is owned by Keel, `HlAsyncCtx`, the kernel and the collector.
 5. The models cover notification failure, teardown (qualified), and a deadline already in the loop's firing batch; fairness is documented; nine fault variants are kept and reproducible (`make check-tla`).
@@ -787,6 +887,13 @@ PRs 1-3 are built in that order after this design is reviewed. 4 and 5 are indep
 5. Memory bounds, copied writes, terminal guarantees, timer races and the reproducible variants are kept. Source-to-model correspondence is filled in as implementation proceeds (§6.2).
 6. Out of scope: HTTP/2 serving, cancellation unwinding, inference-specific runtime policy. D4 stays blocked on its security review. D5 may proceed independently.
 7. Each implementation PR gets an independent review, both runtimes, native regression tests, mutation coverage where it applies, and full CI on its exact signed head.
+
+**Fourth review (2026-12-01):**
+1. One recorded owner of the response, modelled before it is implemented (D1a).
+2. `res.stream()` is refused on streaming-multipart routes, and while an op of the request holds the connection.
+3. `req.state` is the request's lifecycle, not the lifetime of every continuation. A terminal never changes back, and detached execution has no request authority (§3). Existing continuation behaviour is kept.
+4. `req.signal.promise` is dropped; `aborted`, `reason`, `onabort`, `req.state` and explicit links stay.
+5. A continuation borrowing another request's budget and middleware restriction is an existing defect, tracked separately (#1268).
 
 ## 9. Deferred
 

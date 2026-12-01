@@ -34,7 +34,7 @@ tlc() {   # tlc DIR MODULE -> TLC's output on stdout
         -metadir "$work/states-$$-$(date +%s%N 2>/dev/null || date +%s)" -cleanup "$2.tla" 2>&1) || true
 }
 
-for m in HullWaiter GatewayQueue; do
+for m in HullWaiter GatewayQueue ResponseOwner; do
     out=$(tlc "$DIR" "$m")
     if printf '%s\n' "$out" | grep -q 'Model checking completed. No error has been found.'; then
         echo "PASS: $m: $(printf '%s\n' "$out" | grep -o '[0-9,]* distinct states found' | tail -1)"
