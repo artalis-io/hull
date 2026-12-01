@@ -4,6 +4,7 @@
 |---|---|
 | `HullWaiter.tla` | One `hull.waiter()` (D3), runtime behaviour: wake before wait, duplicate wake, timeouts over repeated waits with deadline ids, a deadline already in the loop's firing batch, cancellation, wake before delivery, teardown. Invariants: `Conservation`, `SingleResolution`, `AtMostOnce`, `NoDeliverToDead`, `HeldMatchesState`, `NoStaleDeadline`, `FiredIsCurrent`, `TornOnlyAtTeardown`. Liveness: `EventuallyResolved`, `QueuedNotified`, `WaitEnds` (each "unless torn down"); action property `Final`. |
 | `GatewayQueue.tla` | The gateway's slot-keyed admission ledger and queue on the waiter and `req.state` (application code, not Hull). A transfer is one assignment of a slot's owner; a release can be interrupted before it, or after it with the wake hint lost; the offered request claims by polling; ended owners are swept; requests hang up or fail at any phase. Invariants: `OneSlotEach`, `RunOwns`. Properties: `NoReclaimLive`, `NoResurrect`, `Terminates`, `AllFreeAtEnd`. |
+| `ResponseOwner.tla` | Who owns a request's connection (D1a), runtime behaviour: handler, op and detached frames, an adopted holder, an early close with the run going on, the release timer, hang-ups, undriven waits, two keep-alive requests. Invariants: `NothingBad`, `AnsweredOnce`, `OwnerIsKeels`, `FreeOnlyInFrame`, `TimerIsReleasing`, `StreamHolds`, `CommitReleases`, `EndProcessed`, `NoHeldEnd`, `NoUndrivenHold`. Properties: `CommittedSurvives`, `Resolved`, `RunEnds`. |
 
 `onUndelivered` in HullWaiter is the callback being called with the value (value delivery). Whether
 the callback then succeeds is the application's concern. GatewayQueue therefore assumes no fast
@@ -24,6 +25,7 @@ path succeeds: only the sweep's release is fair.
   - sending or losing the wake hint, as a pair.
 
   `End` (a hangup or a failed run) is not fair. Teardown is not modelled: the ledger is process memory.
+- **ResponseOwner:** weakly fair: a frame's end, a run leaving its frame, the release timer, and op resumes. `Hangup`, `Start` and `NextRequest` are not.
 
 ## Running
 
@@ -52,12 +54,13 @@ Terminal states are expected (`CHECK_DEADLOCK FALSE`).
 |---|---|---|---|
 | HullWaiter | 3 waits, 2 refused wakes | 200 | clean |
 | GatewayQueue | 4 requests, 2 slots | 51,289 | clean |
+| ResponseOwner | 2 requests, 2 detached ops, 3 ops per run | 25,222 | clean |
 
 ## Fault variants
 
 `mutants/<name>/` holds a copy of one model with one injected fault, its `.cfg`, and `EXPECT`: the
-violation TLC must report. `make check-tla` fails if any variant is not caught. All eleven are
-caught:
+violation TLC must report. `make check-tla` fails if any variant is not caught. All 22 are
+caught (the eleven `O*` variants are listed in D1a):
 
 | Variant | Fault | Caught by |
 |---|---|---|
