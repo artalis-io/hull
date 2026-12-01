@@ -1805,8 +1805,12 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
     }
 
     /* Hull's internal database (§7.2) and its sidecars. Opened before this
-     * runs, so the file and its WAL / SHM exist; a -journal may not (unveil
-     * of a missing file fails under Landlock - ignored). On OpenBSD each
+     * runs when the app reaches an internal table, so the file and its WAL /
+     * SHM exist; a -journal may not, and an app that reaches none gets no
+     * file at all (hl_db_internal_startup). Unveil of a missing file fails
+     * under Landlock, so only a file that exists and still could not be
+     * unveiled is warned about: a fresh state directory printed a WARN on
+     * every run of such an app. On OpenBSD each
      * file is unveiled under the .hull that was hidden above, so the rest of
      * .hull stays hidden. Landlock cannot grant creating a sibling through a
      * file rule, so on Linux the directory itself is unveiled when it is
@@ -1817,7 +1821,9 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
         for (int k = 0; k < 4; k++) {
             char f[SANDBOX_PATH_MAX];
             int n = snprintf(f, sizeof f, "%s%s", policy->internal_db_path, suffix[k]);
-            if (n > 0 && (size_t)n < sizeof f && unveil(f, "rwc") != 0 && k == 0)
+            struct stat ist;
+            if (n > 0 && (size_t)n < sizeof f && unveil(f, "rwc") != 0 && k == 0 &&
+                lstat(f, &ist) == 0)
                 log_warn("[sandbox] unveil failed for the internal database: %s", f);
         }
 #if !defined(__OpenBSD__)

@@ -70,6 +70,13 @@ release-artifact layout).
 
 ### Fixed
 
+- **No sandbox WARN about an internal database that was never made (Linux).** An app whose
+  modules reach no internal table gets no `.hull/internal.db` (by design), but the kernel
+  sandbox still tried to unveil it and, on Linux, where Landlock cannot grant a file that does
+  not exist, logged `unveil failed for the internal database` on every run from a fresh state
+  directory (`hsctl --version` printed it). The warning is now given only for a file that
+  exists. `sandbox_internal_db.absent_file_no_warn` in `tests/e2e_state_dir.sh`.
+
 - **No migration notes about a database that is thrown away.** With no `-d`, Hull opens and
   migrates an implicit default (`<app_dir>/data.db`, or in memory from `/` or the home) before
   it can read the manifest; when the manifest's `databases.named.default` replaces it, that

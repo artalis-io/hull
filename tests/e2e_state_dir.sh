@@ -214,4 +214,24 @@ for ext in lua js; do
         echo "PASS: agent_audit44.db_schema_creates_no_state_db ($ext)"; a44=$((a44 + 1))
     fi
 done
+# sandbox_internal_db.absent_file_no_warn: an app whose modules reach no
+# internal table gets no <state>/.hull/internal.db, and the kernel sandbox
+# does not warn about the missing file (Linux: Landlock cannot unveil a file
+# that does not exist; it printed "unveil failed for the internal database"
+# on every run from a fresh state directory - hsctl --version).
+for ext in lua js; do
+    d="$work/quiet-$ext"; mkdir -p "$d/migrations"
+    cp "tests/fixtures/state_dir_quiet/app.$ext" "$d/"
+    cp tests/fixtures/state_dir_quiet/migrations/001_init.sql "$d/migrations/"
+    xdg="$work/xdg-quiet-$ext"; sdir="$xdg/hull-e2e-quiet"
+    for run in 1 2; do
+        rc=$(cd "$d" && XDG_STATE_HOME="$xdg" hull_run "$out" "$HULL_BIN" "app.$ext")
+        [ "$rc" = 0 ] || fail "sandbox_internal_db.absent_file_no_warn ($ext, run $run): exit $rc"
+        [ "$(line notes)" = "$run" ] || fail "sandbox_internal_db.absent_file_no_warn ($ext, run $run): notes (got $(line notes))"
+        ! grep -q 'unveil failed' "$out" || fail "sandbox_internal_db.absent_file_no_warn ($ext, run $run): an unveil WARN"
+        ! grep -q 'WARN' "$out" || fail "sandbox_internal_db.absent_file_no_warn ($ext, run $run): a WARN"
+    done
+    [ ! -e "$sdir/.hull/internal.db" ] || fail "sandbox_internal_db.absent_file_no_warn ($ext): made $sdir/.hull/internal.db"
+    echo "PASS: sandbox_internal_db.absent_file_no_warn ($ext)"; a44=$((a44 + 1))
+done
 echo "$((15 + a44)) state directory end-to-end tests passed"
