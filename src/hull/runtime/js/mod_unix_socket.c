@@ -277,7 +277,7 @@ static JSValue js_unix_exchange(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, fns[1]);
         JS_FreeValue(ctx, promise);
         hl_async_ctx_free(actx);
-        JS_ThrowInternalError(ctx, "unixSocket.exchange: out of memory");
+        if (!JS_HasException(ctx)) JS_ThrowInternalError(ctx, "unixSocket.exchange: out of memory");
         goto out;
     }
     actx->cont = cont;

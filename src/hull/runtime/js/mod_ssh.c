@@ -390,7 +390,7 @@ static JSValue ssh_park(JSContext *ctx, HlJsSshStream *o, const char *what,
         JS_FreeValue(ctx, rf[1]);
         JS_FreeValue(ctx, promise);
         hl_async_ctx_free(actx);
-        return push_err(ctx, cannot);
+        return JS_HasException(ctx) ? JS_EXCEPTION : push_err(ctx, cannot);
     }
     actx->cont = cont;
     actx->driver = o;                      /* not owned; see the finalizer */

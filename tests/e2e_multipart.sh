@@ -1026,6 +1026,80 @@ EOF2
     SERVER_PID=""
 fi
 
+# ── Scenario 20b: no op starts while a read is parked (both runtimes) ──
+# Some bindings run app code after their gate (an argument's toString or
+# valueOf, an option getter). That code could park a multipart read, and the
+# op made right after ran detached beside it: the request was never
+# answered. Every op is now refused there, coded wait_refused, and the
+# request is answered. The client sends the first part, waits, then the rest,
+# so the read made in the conversion really waits.
+if [ "$RUNTIME" != "lua" ]; then
+    echo ""
+    echo "=== E2E multipart: an op made while app code parked a read (js) ==="
+    cat > "$TMPDIR_WORK/park_app.js" <<'EOF2'
+import { app } from "hull:app";
+import { db } from "hull:db";
+import { worker } from "hull:worker";
+
+app.manifest({ name: "mp-park-js", version: "0.0.1",
+               modules: ["hull/http-server@1", "hull/db@1", "hull/worker@1"] });
+
+app.get("/health", async (req, res) => res.text("ok"));
+
+const mp = { multipart: { maxPartSize: 1024 * 1024 } };
+const parkAnd = (it, v) => { it.next().catch(() => {}); return v; };
+const ops = {
+    db:     (it) => db.default().async.query({ toString: () => parkAnd(it, "SELECT 1") }),
+    sleep:  (it) => hull.sleep({ valueOf: () => parkAnd(it, 5) }),
+    worker: (it) => worker.dispatch(() => 1, { get x() { return parkAnd(it, 1); } }),
+};
+for (const name of Object.keys(ops)) {
+    app.post("/" + name, async (req, res) => {
+        const it = req.multipart()[Symbol.asyncIterator]();
+        await it.next();
+        let out = "started";
+        try { await ops[name](it); } catch (e) { out = String(e.code); }
+        res.json({ op: name, out });
+    }, mp);
+}
+EOF2
+    PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+    "$HULL" -p "$PORT" -d :memory: "$TMPDIR_WORK/park_app.js" >"$TMPDIR_WORK/park_server.log" 2>&1 &
+    SERVER_PID=$!
+    if wait_for_server "$PORT"; then
+        for op in db sleep worker; do
+            OUT=$(python3 - "$PORT" "$op" <<'PY'
+import socket, sys, time
+port, op = int(sys.argv[1]), sys.argv[2]
+A = b'--b\r\nContent-Disposition: form-data; name="a"\r\n\r\nAAA\r\n'
+R = b'--b\r\nContent-Disposition: form-data; name="c"\r\n\r\nCCC\r\n--b--\r\n'
+c = socket.create_connection(("127.0.0.1", port)); c.settimeout(5)
+c.sendall(b"POST /%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: %d\r\n\r\n" % (op.encode(), len(A) + len(R)) + A)
+time.sleep(0.5)
+try: c.sendall(R)
+except OSError: pass
+g = b""
+try:
+    while True:
+        x = c.recv(9999)
+        if not x: break
+        g += x
+except OSError as e: g += b" [" + type(e).__name__.encode() + b"]"
+print(g.split(b"\r\n")[0].decode(), g.rsplit(b"\r\n\r\n", 1)[-1].decode())
+PY
+)
+            check_contains "js $op made while a read is parked: answered" "$OUT" "HTTP/1.1 200"
+            check_contains "js $op made while a read is parked: refused, coded" "$OUT" "wait_refused"
+        done
+        RESP=$(curl --max-time 5 -sS "http://127.0.0.1:$PORT/health" 2>/dev/null || true)
+        check_contains "js op beside a parked read: server still serves" "$RESP" "ok"
+    else
+        fail "js park server startup"
+    fi
+    stop_pid "$SERVER_PID"
+    SERVER_PID=""
+fi
+
 # ── Scenario 21: a size refusal skips its part, not the stream (#1014) ──
 # A part.read() refused for size errored the whole JS stream: the handler
 # had to answer with the rest of the body in flight, Keel's bounded drain

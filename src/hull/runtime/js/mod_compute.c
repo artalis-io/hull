@@ -844,7 +844,7 @@ static JSValue js_compute_async_call(JSContext *ctx, JSValueConst this_val,
         hl_worker_wasm_op_free(op);
         free(op);
         hl_async_ctx_free(actx);
-        return JS_ThrowInternalError(ctx, "compute.async.call: out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowInternalError(ctx, "compute.async.call: out of memory");
     }
     actx->cont = cont;
     actx->driver = op;
@@ -1266,7 +1266,7 @@ static JSValue js_wasm_inst_async_call(JSContext *ctx, JSValueConst this_val,
         hl_worker_wasm_op_free(op);
         free(op);
         hl_async_ctx_free(actx);
-        return JS_ThrowInternalError(ctx, "WasmInstance.asyncCall: out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowInternalError(ctx, "WasmInstance.asyncCall: out of memory");
     }
     actx->cont = cont;
     actx->driver = op;

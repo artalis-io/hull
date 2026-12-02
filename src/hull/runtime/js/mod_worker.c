@@ -380,7 +380,7 @@ static JSValue js_worker_dispatch(JSContext *ctx, JSValueConst this_val,
         hl_js_worker_dispatch_op_free(op);
         free(op);
         hl_async_ctx_free(actx);
-        return JS_ThrowInternalError(ctx, "worker.dispatch: out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowInternalError(ctx, "worker.dispatch: out of memory");
     }
     actx->cont = cont;
     actx->driver = op;

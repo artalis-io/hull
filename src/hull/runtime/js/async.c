@@ -1365,6 +1365,21 @@ HlAsyncCont *hl_js_async_cont_create(HlJS *js,
                                               HlAllocator *alloc,
                                               JSValue (*push_result)(JSContext *, void *))
 {
+    /* No op of a request starts while one of its reads is parked: the read
+     * has the connection, and an op made beside it would run detached with
+     * no frame left to answer the request. hl_js_async_gate refuses this
+     * too, but a binding runs app code after its gate (an argument's
+     * toString, an option getter) that can park a read; every op is made
+     * here, so the rule holds whatever ran before. NULL, with the coded
+     * refusal pending: the caller frees what it made and returns it. */
+    if (js->active_conn && js->active_life && hl_req_life_live(js->active_life) &&
+        js->active_life->parked > 0) {
+        JS_ThrowTypeError(js->ctx,
+            "an async operation cannot start while req.multipart() is waiting "
+            "for more of the request body; await the multipart read first");
+        hl_js_refusal_tag(js->ctx, HL_REFUSAL_WAIT);
+        return NULL;
+    }
     HlJsAsyncCont *jc = hl_alloc_malloc(alloc, sizeof(HlJsAsyncCont));
     if (!jc) return NULL;
 
@@ -1566,7 +1581,8 @@ static JSValue js_hull_sleep(JSContext *ctx, JSValueConst this_val,
     /* Create async ctx */
     HlAsyncCtx *actx = hl_async_ctx_create(server, js->base.net_ctx, js->base.alloc);
     if (!actx)
-        return JS_ThrowInternalError(ctx, "hull.sleep(): out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION
+                                    : JS_ThrowInternalError(ctx, "hull.sleep(): out of memory");
 
     /* Create Promise and get resolve/reject functions */
     JSValue resolving_funcs[2];
@@ -1588,7 +1604,8 @@ static JSValue js_hull_sleep(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, resolving_funcs[1]);
         JS_FreeValue(ctx, promise);
         hl_async_ctx_free(actx);
-        return JS_ThrowInternalError(ctx, "hull.sleep(): out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION
+                                    : JS_ThrowInternalError(ctx, "hull.sleep(): out of memory");
     }
     actx->cont = cont;
     actx->driver = NULL;
