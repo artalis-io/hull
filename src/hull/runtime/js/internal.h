@@ -229,6 +229,7 @@ typedef struct {
      * never settle (a tripped run settles nothing), so the continuation that
      * resumes next completes the run as failed instead of waiting. */
     int tripped;
+    int timed_out;   /* the trip was the run's time limit (answered 503) */
     /* The run waited (suspended on an op, or parked on a multipart read)
      * while a registry connection was inside a transaction. The transaction
      * was rolled back at that point; the run is failed at its next resume
@@ -405,6 +406,12 @@ struct HlReqLife;
  * Read while that run's flags are current: the next arm resets them. */
 static inline int hl_js_run_hit_limit(const HlJS *js)
 { return js->budget_tripped && js->budget_timed_out && !js->budget_txn_failed; }
+
+/* The same for a run that may have tripped in an earlier resume: the run's
+ * own record, since the continuation finishing it runs under a fresh budget
+ * (review F2). */
+static inline int hl_js_run_once_hit_limit(const HlJS *js, const HlJsRunOnce *once)
+{ return hl_js_run_hit_limit(js) || (once && once->timed_out); }
 
 int hl_js_frame_may_send(HlJS *js, struct KlHttpConn *conn,
                          const struct HlReqLife *life);

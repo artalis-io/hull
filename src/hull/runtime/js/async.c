@@ -123,7 +123,7 @@ void hl_js_run_wire(HlJsRunLink *last, JSContext *ctx, JSValue promise,
     if (!once) {
         once = (HlJsRunOnce *)malloc(sizeof *once);
         if (once) {
-            once->refs = 0; once->done = 0; once->tripped = 0;
+            once->refs = 0; once->done = 0; once->tripped = 0; once->timed_out = 0;
             once->txn_held = 0; once->hold = NULL;
         }
     }
@@ -191,7 +191,7 @@ HlJsRunOnce *hl_js_run_attach(HlJS *js, JSValue promise)
     if (!run) return NULL;
     /* Over budget already: the handler's promise never settles, so the
      * first continuation to resume finishes the run as failed. */
-    if (js->budget_tripped) run->tripped = 1;
+    if (js->budget_tripped) { run->tripped = 1; if (hl_js_run_hit_limit(js)) run->timed_out = 1; }
     run->refs++;
     return run;
 }
@@ -199,7 +199,7 @@ HlJsRunOnce *hl_js_run_attach(HlJS *js, JSValue promise)
 void hl_js_run_drop(HlJS *js, HlJsRunOnce *run)
 {
     if (!run) return;
-    if (js->budget_tripped) run->tripped = 1;
+    if (js->budget_tripped) { run->tripped = 1; if (hl_js_run_hit_limit(js)) run->timed_out = 1; }
     hl_js_run_once_release(run);
 }
 
@@ -207,7 +207,10 @@ void hl_js_run_drop(HlJS *js, HlJsRunOnce *run)
  * resume)? Marks the run when it is the current resume that tripped. */
 static int hl_js_run_tripped(HlJS *js, HlJsRunLink *link)
 {
-    if (js->budget_tripped && link->once) link->once->tripped = 1;
+    if (js->budget_tripped && link->once) {
+        link->once->tripped = 1;
+        if (hl_js_run_hit_limit(js)) link->once->timed_out = 1;
+    }
     return js->budget_tripped || (link->once && link->once->tripped);
 }
 
@@ -394,7 +397,7 @@ static void hl_js_hold_release(HlAsyncCtx *hold, int outcome)
     h->outcome = outcome;
     /* Decided now, from this run's flags: by the time the loop sends, another
      * run may have re-armed them. */
-    h->limit = outcome == HL_JS_HOLD_ERROR && hl_js_run_hit_limit(h->js);
+    h->limit = outcome == HL_JS_HOLD_ERROR && hl_js_run_once_hit_limit(h->js, h->run);
     hold->op.on_deadline = hl_js_hold_due;
     hold->op.deadline_ms = 1;   /* past */
 }
@@ -1105,7 +1108,8 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
             js->last_async_cont = NULL;
         }
         const char *shown = msg ? msg : tripped
-            ? hl_js_trip_reason(js)
+            ? (hl_js_run_once_hit_limit(js, jc->link.once) ? HL_RUN_TIME_LIMIT_MSG
+                                                            : hl_js_trip_reason(js))
             : aborted ? abort_why : "(unknown)";
         if (conn)
             log_error("[hull:c] async js handler error: %s", shown);
@@ -1135,7 +1139,8 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
 
 #ifdef HL_ENABLE_HTTP_SERVER
         if (conn && was_holder && hl_js_frame_may_send(js, conn, jc->life))
-            hl_js_http_resume_error(js, conn, jc->req);  /* 500 + send, behind the seam */
+            hl_js_http_resume_error_limit(js, conn, jc->req,   /* 500 / 503 + send */
+                hl_js_run_once_hit_limit(js, jc->link.once));
 #endif
         if (conn && !was_holder && jc->link.once) {
             release = (HlAsyncCtx *)jc->link.once->hold;

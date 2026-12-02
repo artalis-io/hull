@@ -829,7 +829,10 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
     /* Over the instruction budget (now or earlier in the run): the handler's
      * promise never settles, so finish the run as failed - see
      * hl_js_async_resume. */
-    if (js->budget_tripped && jc->link.once) jc->link.once->tripped = 1;
+    if (js->budget_tripped && jc->link.once) {
+        jc->link.once->tripped = 1;
+        if (hl_js_run_hit_limit(js)) jc->link.once->timed_out = 1;
+    }
     int tripped = js->budget_tripped ||
                   (jc->link.once && jc->link.once->tripped);
     if ((tripped || aborted) && state == JS_PROMISE_PENDING &&
@@ -915,7 +918,8 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
             /* The handler's own headers go (audit 10); the ones earlier
              * middleware set stay, from the entry's snapshot - a plain
              * hl_res_error_reset dropped them too (audit 17). */
-            hl_js_http_resume_error(js, conn, jc->req);
+            hl_js_http_resume_error_limit(js, conn, jc->req,
+                hl_js_run_once_hit_limit(js, jc->link.once));
         }
     } else if (!JS_IsUndefined(jc->link.handler_promise)) {
         /* PENDING - handler awaited again. A new cont was created

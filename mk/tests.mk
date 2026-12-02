@@ -1802,6 +1802,11 @@ VM_THREAD_ALL_SUITES := e2e-examples e2e-http e2e-js-runs e2e-timers \
 	e2e-http-stream
 e2e-vm-thread-all: $(BUILDDIR)/hull
 	HULL_VM_THREAD=1 $(MAKE) --no-print-directory $(VM_THREAD_ALL_SUITES)
+# A run is answered with its own outcome: 503 for its time limit, whichever
+# continuation finishes it and whatever ran meanwhile (review F2).
+.PHONY: e2e-hold-outcome
+e2e-hold-outcome: $(BUILDDIR)/hull
+	sh tests/e2e_hold_outcome.sh
 # Who had each response's connection, transition by transition; needs a
 # strict build (make EXTRA_CFLAGS=-DHL_OWNER_STRICT), else it skips.
 .PHONY: e2e-owner-trace
