@@ -930,6 +930,41 @@ counts disconnects. Both runtimes and `--vm-thread`:
   - no byte is written after a hangup;
   - a failed run truncates.
 
+### 6.4 Source mutants that survived (Commit A)
+
+Each surviving source mutant is recorded as **killed** (a correctness test detects it), **proven
+unreachable** (an explicit invariant shows the mutated behaviour cannot occur within the supported
+contract), or **unresolved**. Not observing a path dynamically is not evidence of the second.
+Commit A: six survived the suites, in strict and in release builds, with forced rebuilds. All six
+were then run through twenty adversarial cases (races, early rejections, budget trips and throws in
+a detached op while another holds the connection, un-awaited ops, deadlines, keep-alive, hang-ups)
+with no difference from Commit A. An independent review then tried to refute each argument below.
+
+| Mutant | Outcome |
+|---|---|
+| `hl_js_hold_release` ignores a refused release | Proven unreachable (I1) |
+| `hl_js_frame_may_send` always allows | Proven unreachable (I2) |
+| A resume whose run was claimed does not record its send | Proven unreachable (I3) |
+| A resumed read keeps `read_holds` | Proven unreachable (I4) |
+| A left read is dropped though an op is attached | **Killed**, by `tests/e2e_multipart.sh` "op made while a read is parked", after the fix below |
+| The multipart undo is dropped | Proven unreachable (I5) |
+
+**The killed one exposed a regression in Commit A.** The argument assumed no op of a request can start
+while one of its reads is parked. `hl_js_async_gate` refuses that, but `db.async`, `compute.async`,
+`gpu.async.*` and `worker.dispatch` run app code after the gate (an argument's `toString` or
+`valueOf`, an option getter), and that code can park a read. The op then ran detached beside it, and
+no frame was left to answer the request: it was never answered. On `main` the same sequence fails
+with a 500, because Keel refuses to suspend a connection twice; Commit A had removed that backstop.
+`hl_js_async_cont_create` now refuses, coded `wait_refused`, and every binding keeps that error. Lua
+cannot reach it: a read made inside a metamethod is refused as a wait in a C callback.
+
+The invariants, each argued over every site that changes the state involved:
+- **I1.** A live hold means the owner is `HOLDER` or `RELEASING`: the hold sets `HOLDER`, only a release makes `RELEASING`, and `DONE` / `GONE` come from the hold's own completion or cancel, which free it and clear `run->hold`. `release` is set at three sites, each with a live life, and each kills it; two are behind `hl_js_run_claim`, which a run passes once. So a hold is released once, from `HOLDER`.
+- **I2.** At every call the owner is `FREE`. In `hl_js_async_resume` the callers require that this resume's own op had the connection, moved to `FREE` at entry. An op that takes the connection before the call turns the settled state back into a wait (`hl_js_run_defer_to_holder`); a hold is armed only on the waiting branch; nothing is released or sent before the call; and Keel cancels nothing during a resume. The multipart pump's callers rely on the read having held the connection: a read parks only when no op is attached and the connection is free (I5's gates). The undriven branch requires `FREE` explicitly.
+- **I3.** While an op holds the connection, nothing can end its run first. Every site that marks a run done or claims it was checked: another settled continuation defers to the holder instead of claiming; the no-connection and cancel claims need a continuation with no request or a teardown that cancels the holder too (the pool's finished items are delivered before any cancel); the waiting branches need the connection unsuspended or no op attached. Every place a request's life ends was checked, including dispatch's end of a synchronous handler, middleware and SSE: none ends the handler's life while an op holds its connection. An un-awaited op of a synchronous handler belongs to no run.
+- **I4.** `read_holds` is read only when the owner is `OP` and no op is attached, and that state is reached only through a read's park, which writes `read_holds` again. An op's `OP` always comes with its `attached` count, which lasts until after its resume gives the connection back. `read_left` also clears `read_holds`.
+- **I5.** At both undo sites `holds` is already 0, or the site cannot be reached with it set: a park fails only for a wrapper Hull did not make, or with a read already parked (refused first; the resume clears the previous registration before a re-park); a destroy comes after the resume or the hang-up that cleared `holds`, and a continuation that never parked has none. The direct park path has the same reasoning, and `read_left` can set a parked read's `holds` to 0 (the life is then always ended).
+
 ## 7. Plan
 
 The five PRs are kept. Each covers both runtimes and includes TypeScript declarations,
