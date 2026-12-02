@@ -1,0 +1,21 @@
+# name|state predicate: each must be REACHED by ResponseOwner (make check-tla
+# fails if one is not: the model would pass without exercising it).
+stream adopts a run hold|\E r \in Reqs : stream[r]="open" /\ ops[r]>=2 /\ owner[r]="HOLDER" /\ frame[1]="det"
+run waiting while RELEASING|\E r \in Reqs : owner[r]="RELEASING" /\ run[r]="waiting" /\ frame=None
+run goes on after DONE|\E r \in Reqs : committed[r] /\ owner[r]="DONE" /\ run[r]="running"
+old run in a frame while the next request is live|cur=2 /\ frame[2]=1 /\ owner[2] # "DONE"
+old run in a frame while the next request holds|cur=2 /\ frame[2]=1 /\ linked[2]=2
+hang-up while RELEASING, run continues|\E r \in Reqs : committed[r] /\ owner[r]="GONE" /\ run[r]="running"
+ended run whose op still holds|\E r \in Reqs : run[r]="ended" /\ owner[r]="OP" /\ frame=None
+undriven with detached ops left|\E r \in Reqs : undriven[r] /\ run[r]="waiting" /\ det[r]>0 /\ owner[r]="HOLDER" /\ frame=None
+stream cut|\E r \in Reqs : stream[r]="cut" /\ owner[r]="DONE"
+both answered|answers[1]=1 /\ answers[2]=1
+two detached ops and the holder|\E r \in Reqs : det[r]=2 /\ owner[r]="HOLDER"
+hold arming failed|\E r \in Reqs : fin[r] /\ owner[r]="DONE" /\ det[r]>0 /\ ~committed[r] /\ stream[r]="none"
+head failed after arming|\E r \in Reqs : stream[r]="cut" /\ committed[r] /\ owner[r]="RELEASING"
+hang-up inside a frame|\E r \in Reqs : owner[r]="GONE" /\ frame[2]=r /\ run[r]="running" /\ ~committed[r]
+late resume of a settled run|\E r \in Reqs : fin[r] /\ frame = <<"det", r>>
+call refused while an op holds|refused /\ \E r \in Reqs : owner[r]="OP"
+body read parked|\E r \in Reqs : linked = <<"read", r>> /\ run[r]="waiting" /\ frame=None
+run ended in a frame with a read left parked|\E r \in Reqs : linked = <<"read", r>> /\ run[r]="ended" /\ InFrame(r)
+op refused while a read is parked|\E r \in Reqs : linked = <<"read", r>> /\ refused

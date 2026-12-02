@@ -1,0 +1,21 @@
+# name|state predicate: each must be REACHED by EntryExit (make check-tla).
+an exit completes a holder|Depth = 1 /\ Top.phase = "completing" /\ tick = "dispatch"
+the deadline completes one|Depth = 1 /\ Top.phase = "completing" /\ tick = "sweep"
+two holders due in one entry|Depth = 1 /\ Top.phase = "vm" /\ Cardinality(Due) = 2 /\ n = 1
+a nested dispatch runs inside an exit|Depth = 2 /\ stack[1].phase = "completing" /\ stack[2].phase = "vm" /\ tick = "dispatch"
+a nested dispatch runs inside the sweep|Depth = 2 /\ stack[1].phase = "completing" /\ tick = "sweep"
+a nested dispatch makes one due|Depth = 2 /\ stack[1].phase = "completing" /\ Due # {}
+a nested entry|Depth = 2 /\ stack[1].phase = "vm" /\ stack[2].phase = "vm"
+a nested entry ends a run|Depth = 2 /\ stack[1].phase = "vm" /\ stack[2].phase = "cleanup" /\ Due # {}
+a nested entry inside a nested dispatch|Depth = 3 /\ stack[1].phase = "completing"
+the slot is taken by another|Cardinality(Due) = 2 /\ slot # None
+due with no slot: the deadline only|Depth = 0 /\ Due # {} /\ slot = None
+an earlier answer survives the ceiling|dead /\ stuck /\ \E r \in R : answers[r] = 1
+its own entry never returns: lost|dead /\ Due # {} /\ Depth = 1
+left to the deadline, the next entry never returns: lost|dead /\ Due # {} /\ n >= 2 /\ stack[1].phase = "vm"
+hang-up of the slot's holder in its own entry|gone # {} /\ Depth = 1 /\ Top.phase = "cleanup" /\ slot = None
+hang-up between the exit's start and its completion|Depth = 1 /\ Top.phase = "exit" /\ slot = None
+stopped with one due: cancelled|stopped /\ gone # {} /\ Due = {}
+a run ends in teardown and is answered|stopped /\ Depth = 1 /\ Top.phase = "completing"
+a holder no exit completed is cancelled at teardown|stopped /\ Depth = 0 /\ slot = None /\ Due # {}
+all answered|\A r \in R : answers[r] = 1
