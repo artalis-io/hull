@@ -53,6 +53,10 @@ void hl_js_http_resume_send(struct HlJS *js, struct KlHttpConn *conn,
                             struct KlHttpRequest *req);
 void hl_lua_http_resume_error(struct HlLua *lua, struct KlHttpConn *conn,
                               struct KlHttpRequest *req);
+/* As hl_js_http_resume_error, with the 503-for-a-time-limit decision taken by
+ * the caller (a hold decides it when its run ends, not when it is sent). */
+void hl_js_http_resume_error_limit(struct HlJS *js, struct KlHttpConn *conn,
+                                   struct KlHttpRequest *req, int limit);
 void hl_js_http_resume_error(struct HlJS *js, struct KlHttpConn *conn,
                              struct KlHttpRequest *req);
 

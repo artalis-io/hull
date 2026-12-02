@@ -215,6 +215,8 @@ typedef struct HlJsMpCont {
 
 /* ── Helpers ────────────────────────────────────────────────────────── */
 
+static void mp_drop_left_read(void *ctx);
+
 /* The cont is (no longer) parked on the body reader. While it is, the
  * connection is in the body-reading state an attached async op's suspend
  * would overwrite (and vice versa): the async gate refuses one then. */
@@ -229,7 +231,11 @@ static void mp_cont_set_parked(HlJsMpCont *jc, int parked,
         /* The read has the connection, as an op that suspends it does; 0
          * when another read is pending already (the park is then refused). */
         jc->holds = hl_owner_take_op(&jc->life->owner);
-        if (jc->holds) jc->life->read_holds = &jc->holds;
+        if (jc->holds) {
+            jc->life->read_holds = &jc->holds;
+            jc->life->read_drop = mp_drop_left_read;
+            jc->life->read_ctx = jc;
+        }
         HL_OWNER_NOTE(&jc->life->owner, jc->holds ? "wait conn=1" : "wait conn=0");
         return;
     }
@@ -237,6 +243,8 @@ static void mp_cont_set_parked(HlJsMpCont *jc, int parked,
     if (jc->holds) {
         jc->holds = 0;
         jc->life->read_holds = NULL;
+        jc->life->read_drop = NULL;
+        jc->life->read_ctx = NULL;
         HL_OWNER_EXPECT(how(&jc->life->owner));
     }
 }
@@ -1000,6 +1008,28 @@ static void mp_js_cont_cancel(HlAsyncCont *self)
     jc->conn = NULL;
     mp_cont_set_parked(jc, 0, hl_owner_gone);
     hl_req_life_kill(jc->life);   /* the connection, and its request, are gone */
+}
+
+/* life->read_drop: the run ended and left this read parked (read_left), so
+ * nothing will ever take its result. Unregistered from the body reader -
+ * left there, a later chunk resumed it and ran app code with the request's
+ * connection active while it answered, or served the next request
+ * (ResponseOwner.tla FrameEnd: linked' = None) - and freed. Its promise stays
+ * pending, as a read nobody awaits. */
+static void mp_drop_left_read(void *ctx)
+{
+    HlJsMpCont *jc = (HlJsMpCont *)ctx;
+    if (jc->iter && jc->iter->wrapper)
+        (void)hl_cap_multipart_park(jc->iter->wrapper, NULL, NULL);
+    JSContext *jctx = jc->js->ctx;
+    if (!JS_IsUndefined(jc->resolve)) { JS_FreeValue(jctx, jc->resolve); jc->resolve = JS_UNDEFINED; }
+    if (!JS_IsUndefined(jc->reject))  { JS_FreeValue(jctx, jc->reject);  jc->reject  = JS_UNDEFINED; }
+    if (!JS_IsUndefined(jc->link.handler_promise)) {
+        JS_FreeValue(jctx, jc->link.handler_promise);
+        jc->link.handler_promise = JS_UNDEFINED;
+    }
+    jc->conn = NULL;
+    jc->base.destroy(&jc->base);
 }
 
 static void mp_js_cont_destroy(HlAsyncCont *self)

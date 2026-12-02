@@ -1100,6 +1100,64 @@ PY
     SERVER_PID=""
 fi
 
+# ── Scenario 20c: a read the run left parked is dropped (F4) ──
+# A handler that answers with a read still parked ends its run; the read is
+# unregistered then (ResponseOwner.tla FrameEnd). Left registered, the next
+# chunk of body resumed it and ran the app's code on a connection that was
+# answering, or serving the next request.
+if [ "$RUNTIME" != "lua" ]; then
+    echo ""
+    echo "=== E2E multipart: a read left parked when the handler answers (js) ==="
+    cat > "$TMPDIR_WORK/left_app.js" <<'EOF2'
+import { app } from "hull:app";
+import { log } from "hull:log";
+app.manifest({ name: "mp-left-js", version: "0.0.1", modules: ["hull/http-server@1", "hull/log@1"] });
+app.get("/health", async (req, res) => res.text("ok"));
+app.post("/left", async (req, res) => {
+    const it = req.multipart()[Symbol.asyncIterator]();
+    await it.next();
+    it.next().then(() => log.info("LEFT-READ-RAN"), () => log.info("LEFT-READ-RAN"));
+    res.json({ answered: true });
+}, { multipart: { maxPartSize: 1024 * 1024 } });
+EOF2
+    PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+    "$HULL" -p "$PORT" "$TMPDIR_WORK/left_app.js" >"$TMPDIR_WORK/left_server.log" 2>&1 &
+    SERVER_PID=$!
+    if wait_for_server "$PORT"; then
+        OUT=$(python3 - "$PORT" <<'PY'
+import socket, sys, time
+port = int(sys.argv[1])
+A = b'--b\r\nContent-Disposition: form-data; name="a"\r\n\r\nAAA\r\n'
+R = b'--b\r\nContent-Disposition: form-data; name="c"\r\n\r\nCCC\r\n--b--\r\n'
+c = socket.create_connection(("127.0.0.1", port)); c.settimeout(5)
+c.sendall(b"POST /left HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: %d\r\n\r\n" % (len(A) + len(R)) + A)
+g = b""
+while b"answered" not in g:
+    x = c.recv(9999)
+    if not x: break
+    g += x
+time.sleep(0.3)
+try: c.sendall(R)
+except OSError: pass
+time.sleep(0.8)
+print(g.split(b"\r\n")[0].decode())
+PY
+)
+        check_contains "js left read: the handler's answer" "$OUT" "HTTP/1.1 200"
+        if grep -q "LEFT-READ-RAN" "$TMPDIR_WORK/left_server.log"; then
+            fail "js left read: no app code runs for it after the answer"
+        else
+            pass "js left read: no app code runs for it after the answer"
+        fi
+        RESP=$(curl --max-time 5 -sS "http://127.0.0.1:$PORT/health" 2>/dev/null || true)
+        check_contains "js left read: server still serves" "$RESP" "ok"
+    else
+        fail "js left server startup"
+    fi
+    stop_pid "$SERVER_PID"
+    SERVER_PID=""
+fi
+
 # ── Scenario 21: a size refusal skips its part, not the stream (#1014) ──
 # A part.read() refused for size errored the whole JS stream: the handler
 # had to answer with the rest of the body in flight, Keel's bounded drain

@@ -234,13 +234,17 @@ static void hl_js_cli_main_trip(HlJS *js, const char *why)
  * anything else would answer over a suspended op, or the next request. */
 int hl_js_frame_may_send(HlJS *js, KlHttpConn *conn, const HlReqLife *life)
 {
-#ifdef HL_OWNER_STRICT
-    /* The state is Keel's own view (ResponseOwner.tla OwnerIsKeels). */
-    if (hl_net_op_holder(js->base.net_ctx, (HlReqHandle *)conn))
+    /* Keel's own view first, in every build: the record must agree with it
+     * (ResponseOwner.tla OwnerIsKeels), and if it ever did not, answering
+     * over a live suspension is the recycled-slot class (audits 6 H3, 8 H1).
+     * A strict build stops; a release build refuses to send. */
+    if (conn && hl_net_op_holder(js->base.net_ctx, (HlReqHandle *)conn)) {
         HL_OWNER_NEVER("answering over an op Keel still has suspended");
-#else
-    (void)js; (void)conn;
-#endif
+        log_error("[hull:c] a resumed request's connection is suspended by an "
+                  "operation its run does not own; its response is left to "
+                  "that operation's completion");
+        return 0;
+    }
     if (life && hl_owner_frame_end(life->owner, 1) == HL_FRAME_SEND) return 1;
     HL_OWNER_NEVER("a resume may not answer");
     log_error("[hull:c] a resumed request's connection is not its run's to "
@@ -256,9 +260,14 @@ int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, HlReqLife *life)
     /* Only a body read the handler left parked: it need never resume (the
      * client may send no more), so the run is not deferred to it. */
     if (life->read_holds && life->attached == 0) {
+        void (*drop)(void *) = life->read_drop;
+        void *rctx = life->read_ctx;
         *life->read_holds = 0;
         life->read_holds = NULL;
+        life->read_drop = NULL;
+        life->read_ctx = NULL;
         HL_OWNER_EXPECT(hl_owner_read_left(&life->owner));
+        if (drop) drop(rctx);   /* unlinked, as FrameEnd does */
         return 0;
     }
     if (js->last_async_cont) {
@@ -291,6 +300,7 @@ typedef struct {
     KlHttpRequest *req;
     HlAllocator  *alloc;
     int           outcome;  /* HL_JS_HOLD_*, or 0: send what res holds */
+    int           limit;    /* an error outcome is the run's time limit (503) */
 } HlJsHoldCont;
 
 static void hl_js_hold_detach(HlJsHoldCont *h)
@@ -308,7 +318,7 @@ static void hl_js_hold_resume(HlAsyncCont *self, void *driver)
     if (h->outcome == HL_JS_HOLD_SEND)
         hl_js_http_resume_send(h->js, h->conn, h->req);
     else if (h->outcome == HL_JS_HOLD_ERROR)
-        hl_js_http_resume_error(h->js, h->conn, h->req);
+        hl_js_http_resume_error_limit(h->js, h->conn, h->req, h->limit);
 #endif
 }
 
@@ -382,6 +392,9 @@ static void hl_js_hold_release(HlAsyncCtx *hold, int outcome)
     HlJsHoldCont *h = (HlJsHoldCont *)hold->cont;
     if (!hl_owner_release(&h->life->owner)) return;   /* already releasing */
     h->outcome = outcome;
+    /* Decided now, from this run's flags: by the time the loop sends, another
+     * run may have re-armed them. */
+    h->limit = outcome == HL_JS_HOLD_ERROR && hl_js_run_hit_limit(h->js);
     hold->op.on_deadline = hl_js_hold_due;
     hold->op.deadline_ms = 1;   /* past */
 }

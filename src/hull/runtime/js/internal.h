@@ -401,6 +401,11 @@ int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, struct HlReqLife *lif
 
 /* May this resume's frame answer its request (req_owner.h FrameEnd)? */
 struct HlReqLife;
+/* The run on this VM stopped at its time limit (answered 503, not 500).
+ * Read while that run's flags are current: the next arm resets them. */
+static inline int hl_js_run_hit_limit(const HlJS *js)
+{ return js->budget_tripped && js->budget_timed_out && !js->budget_txn_failed; }
+
 int hl_js_frame_may_send(HlJS *js, struct KlHttpConn *conn,
                          const struct HlReqLife *life);
 

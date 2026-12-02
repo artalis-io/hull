@@ -43,20 +43,30 @@ typedef enum {
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-static int hl_owner_fds_[2] = { -1, -1 };
-__attribute__((constructor)) static void hl_owner_open_(void)
+/* One pair for the process (weak: every unit that includes this shares it),
+ * opened once, close-on-exec: a spawned helper or command gets no copy. */
+__attribute__((weak)) int hl_owner_fds_[2] = { -1, -1 };
+__attribute__((weak)) int hl_owner_opened_;
+__attribute__((constructor, weak)) void hl_owner_open_(void)
 {
     static const char *const names[2] = { "HULL_OWNER_STRICT_LOG", "HULL_OWNER_TRACE" };
+    if (hl_owner_opened_++) return;
     for (int i = 0; i < 2; i++) {
         const char *p = getenv(names[i]);
-        if (p) hl_owner_fds_[i] = open(p, O_WRONLY | O_CREAT | O_APPEND, 0600);
+        if (p) hl_owner_fds_[i] = open(p, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
     }
 }
 __attribute__((unused)) static void hl_owner_note_(const void *o, const char *what)
 {
     char b[160];
     int n = hl_owner_fds_[1] < 0 ? 0 : snprintf(b, sizeof b, "%lx %s\n", (unsigned long)(size_t)o, what);
-    if (n > 0 && write(hl_owner_fds_[1], b, (size_t)n) < 0) abort();
+    /* A trace that cannot be written (a full disk) stops tracing; it must
+     * not fail the program it observes. */
+    if (n > 0 && write(hl_owner_fds_[1], b, (size_t)n) < 0) {
+        close(hl_owner_fds_[1]);
+        hl_owner_fds_[1] = -1;
+        fprintf(stderr, "HL_OWNER_STRICT: trace write failed; tracing stopped\n");
+    }
 }
 __attribute__((unused)) static _Noreturn void hl_owner_strict_die_(const char *what,
                                                   const char *file, int line)
