@@ -53,6 +53,11 @@ ifeq ($(HL_ENABLE_HTTP_CLIENT)$(HL_ENABLE_HTTP_SERVER),00)
   TEST_SRCS := $(filter-out %/test_net_stream.c %/test_net_stream_race.c %/test_ssh.c,$(TEST_SRCS))
 endif
 
+# async/keel.c is not in these builds (the Makefile's ASYNC_BACKEND_SRCS).
+ifneq ($(filter 1,$(if $(filter 0,$(HL_ENABLE_HTTP_ANY)),1,) $(HL_KEEL_FEATURE)),)
+  TEST_SRCS := $(filter-out %/test_async_keel_oom.c,$(TEST_SRCS))
+endif
+
 # Drop DB-dependent tests in pure-compute builds.
 # test_js.c and test_lua.c exercise the full orchestration surface
 # (including db.*) - they reference hl_db_backend_sqlite directly.
@@ -1039,6 +1044,11 @@ $(BUILDDIR)/test_path_normalize: $(TESTDIR)/hull/test_path_normalize.c $(PATH_NO
 # build can start the link before vendor/keel/libkeel.a is built and fail with
 # "cannot find vendor/keel/libkeel.a".
 $(BUILDDIR)/test_async_backend: $(TESTDIR)/hull/test_async_backend.c $(ASYNC_BACKEND_OBJS) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) $(KEEL_LIB) | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< \
+		$(ASYNC_BACKEND_OBJS) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) \
+		$(KEEL_LIB) -lm -lpthread
+
+$(BUILDDIR)/test_async_keel_oom: $(TESTDIR)/hull/test_async_keel_oom.c $(ASYNC_BACKEND_OBJS) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) $(KEEL_LIB) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< \
 		$(ASYNC_BACKEND_OBJS) $(SH_SEAL_ARENA_OBJ) $(LOG_OBJ) $(LOG_LOCK_OBJ) \
 		$(KEEL_LIB) -lm -lpthread

@@ -279,6 +279,14 @@ static int take_bytes(JSContext *ctx, JSValueConst v, uint8_t **out, size_t *len
 
 /* ── parking ────────────────────────────────────────────────────────── */
 
+/* Stop a close's pending wake. */
+static void ssh_cancel_wake(HlAsyncCtx *ctx, HlAsyncBackendCtx *loop)
+{
+    if (ctx->detached_timer > 0 && loop)
+        hl_async_backend()->timer_cancel(loop, (uint64_t)ctx->detached_timer);
+    ctx->detached_timer = 0;
+}
+
 /* Hand a parked waiter back, once, from the loop: the stream's own op
  * resuming (ssh_on_resume) or the wake a close scheduled (ssh_wake_fire).
  * Never from inside another run (see the Lua twin, audit 18 M3). */
@@ -287,7 +295,7 @@ static void ssh_unpark(HlJsSshStream *o)
     HlAsyncCtx *ctx = o->ctx;
     if (!ctx) return;
     o->ctx = NULL;                 /* one resume per park */
-    ctx->detached_timer = 0;
+    ssh_cancel_wake(ctx, o->loop); /* ctx is freed below: no wake may name it */
     ctx->driver = NULL;            /* the continuation pushes nothing */
     if (ctx->detached)
         hl_async_ctx_resume_detached(ctx);
@@ -302,13 +310,6 @@ static void ssh_wake_fire(void *user_data)
     HlJsSshStream *o = (HlJsSshStream *)ctx->driver;
     ctx->detached_timer = 0;
     if (o && o->ctx == ctx) ssh_unpark(o);
-}
-
-static void ssh_cancel_wake(HlAsyncCtx *ctx, HlAsyncBackendCtx *loop)
-{
-    if (ctx->detached_timer > 0 && loop)
-        hl_async_backend()->timer_cancel(loop, (uint64_t)ctx->detached_timer);
-    ctx->detached_timer = 0;
 }
 
 /* The loop finished what the stream was waiting on. */
@@ -672,7 +673,10 @@ static void js_ssh_stream_finalizer(JSRuntime *rt, JSValue val)
      * that holds this handle, so this runs then only as the runtime itself
      * goes; the ctx's owner (Keel, or the teardown list) still cancels it,
      * and must not reach this struct through driver. */
-    if (o->ctx) o->ctx->driver = NULL;
+    if (o->ctx) {
+        ssh_cancel_wake(o->ctx, o->loop);   /* they cannot, with no driver */
+        o->ctx->driver = NULL;
+    }
     if (o->s) {
         hl_net_stream_set_user(o->s, NULL);
         hl_net_stream_close(o->s);

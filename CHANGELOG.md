@@ -8,6 +8,15 @@ release-artifact layout).
 
 ## [Unreleased]
 
+### Security
+
+- **Completing an asynchronous operation never resumes another request inside the caller
+  (GHSA-pj47-63c3-8rq2).** When the event loop could not allocate a timer, completing an
+  operation could run another request's handler inside the call that completed it, and a waiter
+  on a closed `hull.ssh` connection could be freed while a timer still referred to it. The timer
+  is now reserved when the operation starts waiting, so completing it needs no memory.
+  Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
+
 ### Added
 
 - **Absolute, read-only `fs.read` grants.** An `fs.read` entry may now be an absolute path

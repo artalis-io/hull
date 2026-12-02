@@ -24,6 +24,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include <log.h>
 #include "hull/shared/async_backend.h"
 #include "hull/async/keel.h"
 #include "hull/utils/alloc.h"
@@ -390,8 +391,10 @@ static int keel_pool_submit(HlAsyncBackendPool *p,
  * thread (matching the contract that on_resume runs on-loop). */
 
 typedef struct KeelOpState {
+    HlAsyncBackendCtx *ctx;
     int64_t  deadline_timer;  /* Keel id; -1 = no timer scheduled */
     int64_t  resume_timer;    /* Keel id; -1 = none. Retractable by op_cancel */
+    int64_t  reserve;         /* a timer that never fires: op_complete's slot */
     int      resumed;         /* op_complete called */
 } KeelOpState;
 
@@ -409,10 +412,7 @@ typedef struct KeelOpState {
  * gpu.async each park ONCE per operation, so none of them re-enters. A byte
  * stream does it on every read and every write.
  *
- * It is ONE function rather than the same three lines written out at each
- * site because writing them out is how the rule was lost: the reorder landed
- * on both timers and was missed on op_complete's scheduling-failure fallback,
- * which fired first and nulled afterwards for another release. A caller that
+ * It is ONE function rather than the same lines at each site: a caller that
  * cannot fire without detaching cannot get the order wrong. */
 static void keel_op_detach(HlAsyncOp *op)
 {
@@ -420,6 +420,16 @@ static void keel_op_detach(HlAsyncOp *op)
     op->_backend_state = NULL;
     free(s);                           /* NULL-safe */
 }
+
+/* Give op_complete's slot back. */
+static void keel_op_unreserve(KeelOpState *s)
+{
+    if (s->ctx->kel && s->reserve >= 0) kl_timer_cancel(s->ctx->kel, s->reserve);
+    s->reserve = -1;
+}
+
+/* Never due (the delay saturates); it only holds a slot of the timer heap. */
+static void keel_op_reserve_timer(void *ud) { (void)ud; }
 
 static void keel_op_deadline_timer(void *ud)
 {
@@ -430,6 +440,7 @@ static void keel_op_deadline_timer(void *ud)
      * THAT timer owns the state. Returning without detaching is correct; the
      * state is not leaked, it is someone else's to release. */
     if (s->resumed) return;
+    keel_op_unreserve(s);
     keel_op_detach(op);
     if (op->on_deadline) op->on_deadline(op);
 }
@@ -451,13 +462,23 @@ static int keel_op_suspend(HlAsyncBackendCtx *ctx, HlAsyncOp *op)
     if (!s) return -1;
     s->deadline_timer = -1;
     s->resume_timer   = -1;
+    s->ctx            = ctx;
     op->_backend_state = s;
+
+    /* Reserved here, so op_complete cannot fail: it must always defer. Its
+     * callers may be a binding call, with app code on the stack. */
+    s->reserve = kl_timer_add(ctx->kel, UINT64_MAX, keel_op_reserve_timer, NULL);
+    if (s->reserve < 0) {
+        keel_op_detach(op);
+        return -1;
+    }
 
     if (op->deadline_ms > 0 && op->on_deadline) {
         uint64_t now = kl_monotonic_ms();
         uint64_t delay = (op->deadline_ms > now) ? op->deadline_ms - now : 0;
         int64_t h = kl_timer_add(ctx->kel, delay, keel_op_deadline_timer, op);
         if (h < 0) {
+            keel_op_unreserve(s);
             keel_op_detach(op);        /* one release path, see above */
             return -1;
         }
@@ -480,22 +501,17 @@ static void keel_op_complete(HlAsyncBackendCtx *ctx, HlAsyncOp *op)
         keel_op_detach(op);
         return;
     }
+    if (s->resumed) return;            /* already queued */
     s->resumed = 1;
     if (s->deadline_timer >= 0) {
         kl_timer_cancel(ctx->kel, s->deadline_timer);
         s->deadline_timer = -1;
     }
-    /* Schedule on_resume to fire on the event-loop thread. 0ms == ASAP. */
-    int64_t h = kl_timer_add(ctx->kel, 0, keel_op_resume_timer, op);
-    if (h >= 0) s->resume_timer = h;
-    if (h < 0) {
-        /* Best-effort: fire synchronously if scheduling fails. Through the
-         * same detach helper as the timers, which is the whole point of it
-         * being a helper - this branch had the inverted order for a release
-         * because it was written out by hand. */
-        keel_op_detach(op);
-        if (op->on_resume) op->on_resume(op);
-    }
+    /* on_resume from the loop, next tick (0 ms). The reservation's slot goes
+     * back first, so this add needs no memory: it never resumes here. */
+    keel_op_unreserve(s);
+    s->resume_timer = kl_timer_add(ctx->kel, 0, keel_op_resume_timer, op);
+    if (s->resume_timer < 0) log_error("[hull:async] an op's reserved timer is gone");
 }
 
 /* Retract an op. See the vtable comment: op_complete defers through a 0 ms
@@ -508,6 +524,7 @@ static void keel_op_cancel(HlAsyncBackendCtx *ctx, HlAsyncOp *op)
     if (!s) return;
     if (ctx->kel && s->deadline_timer >= 0) kl_timer_cancel(ctx->kel, s->deadline_timer);
     if (ctx->kel && s->resume_timer   >= 0) kl_timer_cancel(ctx->kel, s->resume_timer);
+    keel_op_unreserve(s);
     keel_op_detach(op);
 }
 

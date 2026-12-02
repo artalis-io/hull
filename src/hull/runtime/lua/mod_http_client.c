@@ -1001,7 +1001,13 @@ static int lua_hs_gc(lua_State *L)
 {
     HlLuaHttpStream *o = luaL_checkudata(L, 1, HL_LUA_HTTP_STREAM_MT);
     /* A parked read holds the response (its closure is on the coroutine's
-     * stack), so this never runs under a waiter. */
+     * stack), so this never runs under a waiter. Were one left, its wake and
+     * its owner must not reach this userdata. */
+    if (o->ctx) {
+        lhs_cancel_wake(o->ctx, o->loop);
+        o->ctx->driver = NULL;
+        o->ctx = NULL;
+    }
     lhs_release(o);
     return 0;
 }

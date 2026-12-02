@@ -174,6 +174,14 @@ static int push_net_connect_err(lua_State *L, int rc, int en)
     return 4;
 }
 
+/* Stop a close's pending wake (the ctx is going). */
+static void ssh_cancel_wake(HlAsyncCtx *ctx, HlAsyncBackendCtx *loop)
+{
+    if (ctx->detached_timer > 0 && loop)
+        hl_async_backend()->timer_cancel(loop, (uint64_t)ctx->detached_timer);
+    ctx->detached_timer = 0;
+}
+
 /* Hand a parked coroutine back, once. Only ever from the loop: the stream's
  * own op resuming (ssh_on_resume), or the wake a close scheduled
  * (ssh_wake_fire). hl_lua_async_resume assumes a loop-level call - it runs the
@@ -185,7 +193,7 @@ static void ssh_unpark(HlLuaSshStream *o)
     HlAsyncCtx *ctx = o->ctx;
     if (!ctx) return;
     o->ctx = NULL;                 /* one resume per park */
-    ctx->detached_timer = 0;
+    ssh_cancel_wake(ctx, o->loop); /* ctx is freed below: no wake may name it */
 
     /* Same split as worker_wasm.c: a detached (app.main) caller has no
      * connection to hand back, an attached one does. */
@@ -206,14 +214,6 @@ static void ssh_wake_fire(void *user_data)
     HlLuaSshStream *o = (HlLuaSshStream *)ctx->driver;
     ctx->detached_timer = 0;       /* fired: nothing to cancel any more */
     if (o && o->ctx == ctx) ssh_unpark(o);
-}
-
-/* Stop a close's pending wake (the ctx is being cancelled instead). */
-static void ssh_cancel_wake(HlAsyncCtx *ctx, HlAsyncBackendCtx *loop)
-{
-    if (ctx->detached_timer > 0 && loop)
-        hl_async_backend()->timer_cancel(loop, (uint64_t)ctx->detached_timer);
-    ctx->detached_timer = 0;
 }
 
 static int lua_ssh_close(lua_State *L)
@@ -251,6 +251,13 @@ static int lua_ssh_close(lua_State *L)
 static int lua_ssh_gc(lua_State *L)
 {
     HlLuaSshStream *o = luaL_checkudata(L, 1, HL_LUA_SSH_MT);
+    /* Nothing is parked here (below); were a wait left, its wake and its owner
+     * must not reach this userdata. */
+    if (o->ctx) {
+        ssh_cancel_wake(o->ctx, o->loop);
+        o->ctx->driver = NULL;
+        o->ctx = NULL;
+    }
     if (o->s) {
         /* NOT ssh_unpark here: resuming a coroutine from a finalizer is not
          * something the runtime guarantees. It is also unnecessary - while a
