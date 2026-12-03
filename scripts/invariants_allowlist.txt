@@ -51,6 +51,9 @@ INV-2  src/hull/agent/sql.c:*  # agent read-only reader: needs the raw handle fo
 INV-2  src/hull/runtime/lua/mod_db_udf.c:*  # SQL udf bridge: sqlite3_value / sqlite3_result / create_function are the udf API itself
 INV-2  src/hull/runtime/js/mod_db_udf.c:*  # SQL udf bridge: sqlite3_value / sqlite3_result / create_function are the udf API itself
 
+# INV-3: calls the lint reads as a park that park nothing.
+INV-3  src/hull/runtime/js/mod_request.c:mp_drop_left_read  # unregisters a read the ended run left parked (hl_cap_multipart_park with a NULL callback); nothing waits after it, and it runs from the run's end, never from app code
+
 # INV-4: JS entry machinery
 INV-4  src/hull/runtime/js/async.c:hl_js_run_yield_check  # transaction machinery: rolls back the transaction a waiting run held and fails its run / tag
 INV-4  src/hull/runtime/js/async.c:hl_js_txn_left_open  # transaction machinery: rolls back a transaction code no entry waits on left open; the caller fails the tag
