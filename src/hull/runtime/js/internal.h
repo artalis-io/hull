@@ -399,6 +399,11 @@ int hl_js_async_gate(JSContext *ctx, HlJS *js, const char *what);
  * response is never sent over a live suspension. 1 = deferred (treat the run
  * as still pending), 0 = not. */
 int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, struct HlReqLife *life);
+/* The run is over and the only thing holding @p life's connection is a body
+ * read it left parked (D1a: "OP, a body read the run left parked"): the read
+ * is unregistered and freed, never to resume, and the record is FREE again,
+ * so the frame answers. 1 = it dropped one. */
+int hl_js_drop_left_read(struct HlReqLife *life);
 
 /* The resume running now stopped at its time limit (answered 503, not 500).
  * Read while its flags are current: the next arm resets them. */

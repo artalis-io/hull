@@ -5,6 +5,9 @@
 #   late-read   a body read the run left parked is dropped when the request
 #               is answered, even when the body ends in the same parse
 #               (on_data, then on_complete): it never runs app code later.
+#   frame-left  a handler that ends in its own dispatch frame with a body
+#               read still parked (it throws, or answers) is answered, and
+#               the read never runs app code after it (review R1).
 #   f2-first    a run deferred to the op holding the connection trips twice
 #               (instruction limit, then time limit): its first cause is its
 #               outcome (500).
@@ -39,6 +42,18 @@ app.post("/up", async (req, res) => {
     res.text("first=" + (first.value && first.value.name));
 }, { multipart: { maxPartSize: 1 << 20 } });
 app.get("/late", (req, res) => res.text("late=" + late));
+let frameLate = 0;
+app.post("/frame-throw", async (req, res) => {
+    const it = req.multipart()[Symbol.asyncIterator]();
+    it.next().then(() => { frameLate++; }, () => { frameLate++; });
+    throw new Error("bad input");
+}, { multipart: { maxPartSize: 1 << 20 } });
+app.post("/frame-answer", async (req, res) => {
+    const it = req.multipart()[Symbol.asyncIterator]();
+    it.next().then(() => { frameLate++; }, () => { frameLate++; });
+    res.text("hi");
+}, { multipart: { maxPartSize: 1 << 20 } });
+app.get("/frame-late", (req, res) => res.text("frameLate=" + frameLate));
 app.get("/f2first", async (req, res) => {
     const holder = hull.sleep(300);
     const det = hull.sleep(10);
@@ -113,6 +128,17 @@ try:
     time.sleep(0.3)
     g = get(port, "/late")
     check("late-read: the left read never ran app code after the answer", g.endswith(b"late=0"), g[-30:])
+    body = b'--B\r\nContent-Disposition: form-data; name="a"\r\n\r\nxyz\r\n--B--\r\n'
+    for path, want_status, want_body in (("/frame-throw", b"HTTP/1.1 500", None), ("/frame-answer", b"HTTP/1.1 200", b"hi")):
+        c = socket.create_connection(("127.0.0.1", port))
+        c.sendall(b"POST %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: %d\r\n\r\n" % (path.encode(), len(body)))
+        time.sleep(0.1)
+        c.sendall(body)
+        g = readall(c, 5); c.close()
+        check("frame-left %s: answered" % path, g.startswith(want_status) and (want_body is None or g.endswith(want_body)), g[:60])
+    time.sleep(0.3)
+    g = get(port, "/frame-late")
+    check("frame-left: the left reads never ran app code after the handler", g.endswith(b"frameLate=0"), g[-30:])
 finally:
     stop(P, "a")
 

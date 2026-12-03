@@ -263,6 +263,23 @@ int hl_js_frame_may_send(HlJS *js, KlHttpConn *conn, const HlReqLife *life)
     return 0;
 }
 
+int hl_js_drop_left_read(HlReqLife *life)
+{
+    if (!life || !hl_req_life_live(life) || life->owner != HL_OWNER_OP)
+        return 0;
+    if (!life->read_holds || life->attached != 0)
+        return 0;
+    void (*drop)(void *) = life->read_drop;
+    void *rctx = life->read_ctx;
+    *life->read_holds = 0;
+    life->read_holds = NULL;
+    life->read_drop = NULL;
+    life->read_ctx = NULL;
+    HL_OWNER_EXPECT(hl_owner_read_left(&life->owner));
+    if (drop) drop(rctx);   /* unlinked, as FrameEnd does */
+    return 1;
+}
+
 int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, HlReqLife *life)
 {
     if (!life || !hl_req_life_live(life) || life->owner != HL_OWNER_OP)
@@ -270,17 +287,8 @@ int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, HlReqLife *life)
     (void)link;
     /* Only a body read the handler left parked: it need never resume (the
      * client may send no more), so the run is not deferred to it. */
-    if (life->read_holds && life->attached == 0) {
-        void (*drop)(void *) = life->read_drop;
-        void *rctx = life->read_ctx;
-        *life->read_holds = 0;
-        life->read_holds = NULL;
-        life->read_drop = NULL;
-        life->read_ctx = NULL;
-        HL_OWNER_EXPECT(hl_owner_read_left(&life->owner));
-        if (drop) drop(rctx);   /* unlinked, as FrameEnd does */
+    if (hl_js_drop_left_read(life))
         return 0;
-    }
     if (js->last_async_cont) {
         hl_js_run_wire(hl_js_cont_link((HlAsyncCont *)js->last_async_cont),
                        js->ctx, link->handler_promise, link->once);
