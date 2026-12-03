@@ -962,7 +962,13 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
             jc->life->parked == 0 && jc->life->attached == 0) {
             hl_req_life_kill(jc->life);
             if (run) run->done = 1;
-            if (dropped_unwaited) {
+            /* A run the wait check above failed (it held a transaction
+             * across this wait) is never answered as its code left it
+             * (audits 32 / 33; review F1): the 500 below, as the dispatch
+             * frame answers the same case. */
+            int failed = (run && run->txn_held) ||
+                         hl_js_run_tag_failed(js, jc->link.run_tag);
+            if (dropped_unwaited && !failed) {
                 /* The handler's run is over by D1a's rule: it is answered
                  * as it left its response (frame_end, FREE: send). */
                 log_warn("[hull:c] multipart handler awaits a promise Hull "

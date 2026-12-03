@@ -862,10 +862,16 @@ an async function or async generator, the async-from-sync iterator,
 that adopts the promise (its thenable job calls `then`).
 
 **What it establishes, and what it does not.** 0 means no code is attached to
-the promise: its settlement can run nothing. 1 means a reaction was attached
-at some point - not that anything is still waiting: a `p.then(f)` whose
-derived promise nobody uses sets it, and it stays set after the reactions
-ran. Hull relies on the 0 only.
+the promise *now*: settling it at this moment would run nothing. It says
+nothing about code that holds the promise and attaches to it later (`const p
+= it.next(); await gate; await p;`). 1 means a reaction was attached at some
+point - not that anything is still waiting: a `p.then(f)` whose derived
+promise nobody uses sets it, and it stays set after the reactions ran. Hull
+relies on the 0 only, and only where D1a already calls the run over (below):
+a read kept and awaited after such a wait is not waited for - the run ended,
+was answered, and that await never settles. An own `then` on the instance is
+called instead of the intrinsic by an adopting resolve; one that never calls
+the intrinsic attaches nothing, and the flag correctly stays 0.
 
 **Hull's use** (`runtime/js/mod_request.c`, `hl_js_drop_unwaited_read`): at the
 end of a frame whose handler is still pending, a multipart body read that is
