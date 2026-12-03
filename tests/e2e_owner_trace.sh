@@ -57,7 +57,11 @@ app.get("/undriven", async (q, r) => { await new Promise(() => {}); });
 app.get("/waitundriven", async (q, r) => { await sl(10); await new Promise(() => {}); });
 app.get("/allundriven", async (q, r) => { await Promise.all([sl(10), sl(40)]); await new Promise(() => {}); });
 app.get("/longall", async (q, r) => { await Promise.all([sl(20), sl(3000)]); r.text("ok"); });
-const SLOW = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<1500000) SELECT count(*) FROM c";
+// Runs until the instruction budget stops it: the same work on any machine
+// (about 150 ms on a fast x86), which keeps the queue full far longer than
+// the harness's 20 ms between sending /fillq and probing. (/fillq itself is
+// answered only once its queries end - the hold - so it is not awaited.)
+const SLOW = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<1000000000000) SELECT count(*) FROM c";
 app.get("/fillq", (q, r) => { const c = db.default(); for (let i = 0; i < 4; i++) { try { c.async.query(SLOW).catch(() => {}); } catch (e) {} } r.text("ok"); });
 // A wait refused after it was made (the worker queue is full): undone.
 // false: the queue was not full - the precondition, not the outcome. Such a
@@ -144,7 +148,9 @@ try:
             # not (the precondition): fill again, a bounded number of times.
             for attempt in range(6):
                 if rt == "js":
-                    time.sleep(1.5); threading.Thread(target=req, args=("/fillq",)).start(); time.sleep(.12)
+                    # Fill, then probe 20 ms later (not awaited: /fillq is held
+                    # until its queries end, and they keep the queue full ~150 ms+).
+                    time.sleep(1.5); threading.Thread(target=req, args=("/fillq",)).start(); time.sleep(.02)
                 r, o, none = scen(p)
                 if r != "409": break
                 print("    (%s: queue not full on attempt %d; filling again)" % (p, attempt + 1)); time.sleep(1.5)
