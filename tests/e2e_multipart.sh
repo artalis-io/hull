@@ -1031,8 +1031,9 @@ fi
 # valueOf, an option getter). That code could park a multipart read, and the
 # op made right after ran detached beside it: the request was never
 # answered. Every op is now refused there, coded wait_refused, and the
-# request is answered. The client sends the first part, waits, then the rest,
-# so the read made in the conversion really waits.
+# request is answered. The client sends the first part, then the rest only
+# once the conversion's read has parked (the app counts parks, /parked), so
+# that read really waits - no timing assumption.
 if [ "$RUNTIME" != "lua" ]; then
     echo ""
     echo "=== E2E multipart: an op made while app code parked a read (js) ==="
@@ -1045,9 +1046,11 @@ app.manifest({ name: "mp-park-js", version: "0.0.1",
                modules: ["hull/http-server@1", "hull/db@1", "hull/worker@1"] });
 
 app.get("/health", async (req, res) => res.text("ok"));
+let parked = 0;
+app.get("/parked", (req, res) => res.text(String(parked)));
 
 const mp = { multipart: { maxPartSize: 1024 * 1024 } };
-const parkAnd = (it, v) => { it.next().catch(() => {}); return v; };
+const parkAnd = (it, v) => { it.next().catch(() => {}); parked++; return v; };
 const ops = {
     db:     (it) => db.default().async.query({ toString: () => parkAnd(it, "SELECT 1") }),
     sleep:  (it) => hull.sleep({ valueOf: () => parkAnd(it, 5) }),
@@ -1073,9 +1076,25 @@ import socket, sys, time
 port, op = int(sys.argv[1]), sys.argv[2]
 A = b'--b\r\nContent-Disposition: form-data; name="a"\r\n\r\nAAA\r\n'
 R = b'--b\r\nContent-Disposition: form-data; name="c"\r\n\r\nCCC\r\n--b--\r\n'
+def parked():
+    q = socket.create_connection(("127.0.0.1", port)); q.settimeout(5)
+    q.sendall(b"GET /parked HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    g = b""
+    try:
+        while True:
+            x = q.recv(999)
+            if not x: break
+            g += x
+    except OSError: pass
+    q.close()
+    try: return int(g.split(b"\r\n\r\n", 1)[1])
+    except (IndexError, ValueError): return -1
+n0 = parked()
 c = socket.create_connection(("127.0.0.1", port)); c.settimeout(5)
 c.sendall(b"POST /%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: %d\r\n\r\n" % (op.encode(), len(A) + len(R)) + A)
-time.sleep(0.5)
+end = time.monotonic() + 10
+while parked() < n0 + 1 and time.monotonic() < end:   # the conversion's read parked
+    time.sleep(0.01)
 try: c.sendall(R)
 except OSError: pass
 g = b""

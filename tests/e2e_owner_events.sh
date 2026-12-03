@@ -8,6 +8,14 @@
 #   frame-left  a handler that ends in its own dispatch frame with a body
 #               read still parked (it throws, or answers) is answered, and
 #               the read never runs app code after it (review R1).
+#   unwaited    a handler waiting only on a promise Hull does not drive,
+#               with a body read left that nothing reacts to, is answered as
+#               it left its response at once - from its dispatch frame and
+#               from a pump (review L1); an awaited read, and one with a
+#               .then, still wait for the body (the latter then answered 500,
+#               audit 20).
+# Every read case sends its body only once the handler's read has parked
+# (the handler counts it, the client polls /parked): no timing assumption.
 #   f2-first    a run deferred to the op holding the connection trips twice
 #               (instruction limit, then time limit): its first cause is its
 #               outcome (500).
@@ -34,10 +42,13 @@ cat > "$W/app.js" <<'EOF'
 import { app } from "hull:app";
 import { db } from "hull:db";
 app.manifest({ modules: ["hull/http-server@1", "hull/db@1"] });
+let parked = 0;   // reads parked so far: the client sends a body only after
+app.get("/parked", (req, res) => res.text(String(parked)));
 let late = 0;
 app.post("/up", async (req, res) => {
     const it = req.multipart()[Symbol.asyncIterator]();
-    const first = await it.next();
+    const p1 = it.next(); parked++;
+    const first = await p1;
     it.next().finally(() => { late++; });
     res.text("first=" + (first.value && first.value.name));
 }, { multipart: { maxPartSize: 1 << 20 } });
@@ -45,15 +56,44 @@ app.get("/late", (req, res) => res.text("late=" + late));
 let frameLate = 0;
 app.post("/frame-throw", async (req, res) => {
     const it = req.multipart()[Symbol.asyncIterator]();
-    it.next().then(() => { frameLate++; }, () => { frameLate++; });
+    it.next().then(() => { frameLate++; }, () => { frameLate++; }); parked++;
     throw new Error("bad input");
 }, { multipart: { maxPartSize: 1 << 20 } });
 app.post("/frame-answer", async (req, res) => {
     const it = req.multipart()[Symbol.asyncIterator]();
-    it.next().then(() => { frameLate++; }, () => { frameLate++; });
+    it.next().then(() => { frameLate++; }, () => { frameLate++; }); parked++;
     res.text("hi");
 }, { multipart: { maxPartSize: 1 << 20 } });
 app.get("/frame-late", (req, res) => res.text("frameLate=" + frameLate));
+const mpo = { multipart: { maxPartSize: 1 << 20 } };
+const never = () => new Promise(() => {});
+app.post("/l1-dispatch", async (req, res) => {
+    const it = req.multipart()[Symbol.asyncIterator]();
+    it.next(); parked++;                 // nothing reacts to this read
+    res.text("ok");
+    await never();
+}, mpo);
+app.post("/l1-pump", async (req, res) => {
+    const it = req.multipart()[Symbol.asyncIterator]();
+    const p1 = it.next(); parked++;
+    await p1;                            // the first part
+    it.next(); parked++;                 // nothing reacts to this one
+    res.text("ok");
+    await never();
+}, mpo);
+app.post("/l1-awaited", async (req, res) => {
+    const it = req.multipart()[Symbol.asyncIterator]();
+    const p = it.next(); parked++;
+    res.text("early");
+    await p;                             // waited on: the body decides
+    res.text("got");
+}, mpo);
+app.post("/l1-then", async (req, res) => {
+    const it = req.multipart()[Symbol.asyncIterator]();
+    it.next().then(() => {}); parked++;  // a reaction: kept waiting
+    res.text("ok");
+    await never();
+}, mpo);
 app.get("/f2first", async (req, res) => {
     const holder = hull.sleep(300);
     const det = hull.sleep(10);
@@ -109,6 +149,17 @@ def readall(c, t=8):
             g += x
     except OSError as e: g += b" [" + type(e).__name__.encode() + b"]"
     return g
+def parked_now(port):
+    g = get(port, "/parked")
+    try: return int(g.split(b"\r\n\r\n", 1)[1])
+    except (IndexError, ValueError): return -1
+def wait_parked(port, n, t=10):
+    """Until the server has parked n reads in all (it counts them)."""
+    end = time.monotonic() + t
+    while time.monotonic() < end:
+        if parked_now(port) >= n: return True
+        time.sleep(0.01)
+    return False
 def get(port, path):
     c = socket.create_connection(("127.0.0.1", port))
     c.sendall(b"GET %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" % path.encode()); g = readall(c); c.close(); return g
@@ -119,9 +170,10 @@ P, port = start([], "a")
 try:
     for i in range(3):
         part = b'--B\r\nContent-Disposition: form-data; name="a"\r\n\r\nxyz'
+        n0 = parked_now(port)
         c = socket.create_connection(("127.0.0.1", port))
         c.sendall(b"POST /up HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: %d\r\n\r\n" % len(part))
-        time.sleep(0.1)
+        check("late-read %d: the read parked before the body" % i, wait_parked(port, n0 + 1), parked_now(port))
         c.sendall(part)
         g = readall(c); c.close()
         check("late-read %d: answered from the first part" % i, g.startswith(b"HTTP/1.1 200") and g.endswith(b"first=a"), g[-60:])
@@ -130,15 +182,57 @@ try:
     check("late-read: the left read never ran app code after the answer", g.endswith(b"late=0"), g[-30:])
     body = b'--B\r\nContent-Disposition: form-data; name="a"\r\n\r\nxyz\r\n--B--\r\n'
     for path, want_status, want_body in (("/frame-throw", b"HTTP/1.1 500", None), ("/frame-answer", b"HTTP/1.1 200", b"hi")):
+        n0 = parked_now(port)
         c = socket.create_connection(("127.0.0.1", port))
         c.sendall(b"POST %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: %d\r\n\r\n" % (path.encode(), len(body)))
-        time.sleep(0.1)
+        check("frame-left %s: the read parked before the body" % path, wait_parked(port, n0 + 1), parked_now(port))
         c.sendall(body)
         g = readall(c, 5); c.close()
         check("frame-left %s: answered" % path, g.startswith(want_status) and (want_body is None or g.endswith(want_body)), g[:60])
     time.sleep(0.3)
     g = get(port, "/frame-late")
     check("frame-left: the left reads never ran app code after the handler", g.endswith(b"frameLate=0"), g[-30:])
+
+    # unwaited (L1). The body is held back: only an answer that does not
+    # wait for it can arrive.
+    part1 = b'--B\r\nContent-Disposition: form-data; name="a"\r\n\r\nxyz\r\n'
+    full = part1 + b'--B\r\nContent-Disposition: form-data; name="b"\r\n\r\nqqq\r\n--B--\r\n'
+    def post_head(path, n_body):
+        c = socket.create_connection(("127.0.0.1", port))
+        c.sendall(b"POST %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: %d\r\n\r\n" % (path.encode(), n_body))
+        return c
+    def quiet(c, t):
+        """Nothing arrives within t seconds."""
+        c.settimeout(t)
+        try: return c.recv(1) == b"" and False
+        except socket.timeout: return True
+        except OSError: return False
+    n0 = parked_now(port)
+    c = post_head("/l1-dispatch", len(full))
+    check("unwaited dispatch: the read parked", wait_parked(port, n0 + 1), parked_now(port))
+    g = readall(c, 3); c.close()
+    check("unwaited dispatch: answered as left, without the body", g.startswith(b"HTTP/1.1 200") and g.endswith(b"ok"), g[:60])
+    n0 = parked_now(port)
+    c = post_head("/l1-pump", len(full))
+    check("unwaited pump: the first read parked", wait_parked(port, n0 + 1), parked_now(port))
+    c.sendall(part1)                       # the first part only; the rest is held
+    check("unwaited pump: the second read parked", wait_parked(port, n0 + 2), parked_now(port))
+    g = readall(c, 3); c.close()
+    check("unwaited pump: answered as left, without the rest", g.startswith(b"HTTP/1.1 200") and g.endswith(b"ok"), g[:60])
+    n0 = parked_now(port)
+    c = post_head("/l1-awaited", len(full))
+    check("awaited: the read parked", wait_parked(port, n0 + 1), parked_now(port))
+    check("awaited: still waits for the body", quiet(c, 0.5), "")
+    c.sendall(full)
+    g = readall(c, 5); c.close()
+    check("awaited: answered once the body came", g.startswith(b"HTTP/1.1 200") and g.endswith(b"got"), g[:60])
+    n0 = parked_now(port)
+    c = post_head("/l1-then", len(full))
+    check("then: the read parked", wait_parked(port, n0 + 1), parked_now(port))
+    check("then: still waits for the body", quiet(c, 0.5), "")
+    c.sendall(full)
+    g = readall(c, 5); c.close()
+    check("then: answered 500 once the body came (audit 20)", g.startswith(b"HTTP/1.1 500"), g[:60])
 finally:
     stop(P, "a")
 
