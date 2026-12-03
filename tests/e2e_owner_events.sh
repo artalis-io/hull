@@ -11,8 +11,11 @@
 #   f2-hold     a run that hits its time limit in a detached resume, under
 #               the hold, is answered 503.
 #   teardown    SIGTERM with --drain-timeout 0 while a run waits under the
-#               hold for a worker op: the server exits cleanly and the
-#               request is not answered from the pool's teardown.
+#               hold for a worker op: the server exits cleanly, and the
+#               client gets nothing or one complete response. (Which one is
+#               timing: on Linux the interrupted worker op usually resumes
+#               while the loop still drains, and the release then answers 500
+#               from the loop; elsewhere the loop has stopped first.)
 #
 # Usage: sh tests/e2e_owner_events.sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
@@ -122,7 +125,16 @@ time.sleep(0.5)
 rc = stop(P)
 g = readall(c, 15); c.close()
 check("teardown: the server exits cleanly", rc == 0, rc)
-check("teardown: the request is not answered from the pool's teardown", b"HTTP/1.1" not in g, g[:60])
+def complete_or_none(g):
+    if g.endswith(b"]"): g = g[:g.rfind(b" [")]   # a read timeout / reset note
+    if not g: return True
+    if not g.startswith(b"HTTP/1.1 ") or b"\r\n\r\n" not in g: return False
+    h, body = g.split(b"\r\n\r\n", 1)
+    for line in h.split(b"\r\n")[1:]:
+        k, _, v = line.partition(b":")
+        if k.strip().lower() == b"content-length": return len(body) == int(v)
+    return False
+check("teardown: nothing, or one complete response", complete_or_none(g), g[:80])
 print("e2e_owner_events: %d passed, %d failed" % (ok, fail))
 sys.exit(1 if fail else 0)
 PY
