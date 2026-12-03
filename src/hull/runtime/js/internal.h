@@ -222,7 +222,7 @@ void hl_js_request_register(JSContext *ctx);
  * (the response, a timer reschedule, a ws teardown), and whichever resumes
  * LAST must still hold the handler promise. Every JS continuation type
  * starts with HlJsContHead, so the chain links any of them. */
-typedef struct {
+typedef struct HlJsRunOnce {   /* tagged: http_weakstub.c names it */
     int refs;
     int done;
     /* The run went over its instruction budget. Its handler promise will

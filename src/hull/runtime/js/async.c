@@ -458,8 +458,10 @@ int hl_js_entry_park(HlJS *js, JSValue ret, int *state)
      * is over. A body read nothing reacts to is not something it waits on
      * (O20): when that read is its only continuation, it is dropped here,
      * and the entry ends as an undriven wait (review L1). */
+#ifdef HL_ENABLE_HTTP_SERVER   /* body reads exist only with the server */
     if (js->last_async_cont)
         (void)hl_js_drop_unwaited_read(js, js->active_life, NULL, 0);
+#endif
     if (!js->last_async_cont) {
         /* Waiting on a promise Hull does not drive: the entry ends now, but
          * the handler may yet resume - from whichever later entry settles
