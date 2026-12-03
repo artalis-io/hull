@@ -476,7 +476,11 @@ the read ran app code after it (review R1, present on `main`).
 *A run still pending on a promise Hull does not drive* is over too when its only continuation is a
 parked read **no code reacts to** (review L1): that read is not something it waits on. Hull asks the
 engine (`JS_PromiseIsHandled`, QuickJS patch 0013, read-only), and trusts only the negative: a
-promise never handled has nothing attached, so its settlement can run nothing. A handled promise
+promise never handled has nothing attached *now*. It says nothing about code that keeps the promise
+and attaches later (`const p = it.next(); await gate; await p;`): by this rule that run is over -
+answered, its read dropped - and the later `await p` never settles. A run that holds a database
+transaction across such a wait is failed as any other (500, audits 32 / 33), from a pump as from
+the dispatch frame. A handled promise
 (awaited, or with a `.then`) may or may not still have a waiter, and keeps the wait: an awaited read
 waits for the body, and a read with a `.then` behaves as before (it waits, and a run still pending
 when it resumes is answered 500, audit 20). A read dropped this way leaves the run waiting only on a
