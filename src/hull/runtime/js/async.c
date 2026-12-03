@@ -276,6 +276,7 @@ int hl_js_drop_left_read(HlReqLife *life)
     life->read_drop = NULL;
     life->read_ctx = NULL;
     HL_OWNER_EXPECT(hl_owner_read_left(&life->owner));
+    life->read_dropped = 1;
     if (drop) drop(rctx);   /* unlinked, as FrameEnd does */
     return 1;
 }
@@ -453,6 +454,12 @@ int hl_js_entry_park(HlJS *js, JSValue ret, int *state)
     }
     if (st != JS_PROMISE_PENDING)
         return 0;
+    /* D1a frame_end: a run that waits only on a promise Hull does not drive
+     * is over. A body read nothing reacts to is not something it waits on
+     * (O20): when that read is its only continuation, it is dropped here,
+     * and the entry ends as an undriven wait (review L1). */
+    if (js->last_async_cont)
+        (void)hl_js_drop_unwaited_read(js, js->active_life, NULL, 0);
     if (!js->last_async_cont) {
         /* Waiting on a promise Hull does not drive: the entry ends now, but
          * the handler may yet resume - from whichever later entry settles

@@ -54130,6 +54130,19 @@ JSPromiseStateEnum JS_PromiseState(JSContext *ctx, JSValue promise)
     return s->promise_state;
 }
 
+/* HULL PATCH 0013: read-only view of JSPromiseData.is_handled, which
+   perform_promise_then sets (and nothing clears) when a reaction is
+   attached. It records that a reaction was attached at some point, not that
+   anything is still waiting. */
+int JS_PromiseIsHandled(JSContext *ctx, JSValueConst promise)
+{
+    JSPromiseData *s = JS_GetOpaque(promise, JS_CLASS_PROMISE);
+    (void)ctx;
+    if (!s)
+        return -1;
+    return s->is_handled != 0;
+}
+
 JSValue JS_PromiseResult(JSContext *ctx, JSValue promise)
 {
     JSPromiseData *s = JS_GetOpaque(promise, JS_CLASS_PROMISE);

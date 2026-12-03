@@ -404,6 +404,14 @@ int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, struct HlReqLife *lif
  * is unregistered and freed, never to resume, and the record is FREE again,
  * so the frame answers. 1 = it dropped one. */
 int hl_js_drop_left_read(struct HlReqLife *life);
+/* The frame's handler is still pending, and the only continuation it made
+ * (js->last_async_cont, nothing unwired before it) is a body read of @p life
+ * whose promise no code reacts to (JS_PromiseIsHandled 0; QuickJS patch
+ * 0013): the run does not wait on that read (D1a O20), so it is dropped
+ * (hl_js_drop_left_read). In a pump (@p in_pump), @p run must be the run's
+ * record with no other continuation and no hold. 1 = dropped. */
+int hl_js_drop_unwaited_read(HlJS *js, struct HlReqLife *life,
+                             const HlJsRunOnce *run, int in_pump);
 
 /* The resume running now stopped at its time limit (answered 503, not 500).
  * Read while its flags are current: the next arm resets them. */

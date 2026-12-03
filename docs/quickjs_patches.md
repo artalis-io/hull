@@ -844,3 +844,36 @@ byte more throws; 1 MiB normalizes and one code unit more throws, in
 `normalize` and both sides of `localeCompare`) and `manifest_limits` (the
 manifest's values apply, and the defaults come back). Tests that measure the
 engine itself on larger inputs lift the ceilings (`a5_no_input_limits`).
+
+## Patch 0013 - read whether a promise was ever handled
+
+**Files:** `vendor/quickjs/quickjs.c` (`JS_PromiseIsHandled`), `quickjs.h`
+(its declaration)
+**Found by:** independent review of the gateway combined candidate (L1)
+**Upstream:** Hull-specific.
+
+A read-only accessor for `JSPromiseData.is_handled`: 1 if a reaction was ever
+attached to the promise, 0 if never, -1 for a value that is not a promise. No
+promise behaviour, object layout or job scheduling changes: the field already
+exists, and only `perform_promise_then` sets it (to true, never back), the one
+function every reaction goes through - `then` / `catch` / `finally`, `await` in
+an async function or async generator, the async-from-sync iterator,
+`Promise.all` / `race` / `any` / `allSettled` (through `then`), and a resolve
+that adopts the promise (its thenable job calls `then`).
+
+**What it establishes, and what it does not.** 0 means no code is attached to
+the promise: its settlement can run nothing. 1 means a reaction was attached
+at some point - not that anything is still waiting: a `p.then(f)` whose
+derived promise nobody uses sets it, and it stays set after the reactions
+ran. Hull relies on the 0 only.
+
+**Hull's use** (`runtime/js/mod_request.c`, `hl_js_drop_unwaited_read`): at the
+end of a frame whose handler is still pending, a multipart body read that is
+the run's only remaining continuation and whose promise was never handled is
+not waited on (D1a frame_end, "a run that waits only on a promise Hull does not
+drive"; O20): it is dropped, and the request ends as an undriven wait. An
+awaited read, or one with a `.then`, keeps the wait.
+
+**On upgrade:** check that `is_handled` still exists, that `perform_promise_then`
+is still the only place reactions are added (`promise_reactions` list adds), and
+that nothing clears the flag.

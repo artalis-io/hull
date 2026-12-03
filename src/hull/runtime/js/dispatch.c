@@ -235,7 +235,10 @@ int hl_js_dispatch(HlJS *js, int handler_id,
          * resume's frame end does, and tell Keel the response is ready -
          * else the request was never answered and the read ran app code
          * after the handler ended (combined-candidate review R1). */
-        if (hl_js_drop_left_read(life))
+        (void)hl_js_drop_left_read(life);
+        /* Also dropped earlier in this frame (hl_js_entry_park: a read
+         * nothing reacts to, review L1). */
+        if (life->read_dropped)
             kl_http_request_send_response(req);
         /* This frame answers it, unless an op the handler left un-awaited
          * has the connection: Keel then answers when that op resumes. */

@@ -188,6 +188,9 @@ typedef struct HlJsMpCont {
     HlAllocator  *alloc;
     JSValue       resolve;        /* of the iter.next/chunks.next/read Promise */
     JSValue       reject;
+    /* That Promise, held: whether any code reacts to it decides whether the
+     * run waits on this read (JS_PromiseIsHandled, hl_js_drop_unwaited_read). */
+    JSValue       promise;
     KlHttpConn       *conn;
     KlHttpRequest    *req;        /* for kl_http_request_send_response at completion */
     HlJsMpIter   *iter;           /* not owned; ref-bumped at construction */
@@ -926,6 +929,11 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
          * HlJsAsyncCont - the slot dispatches to the right setter). */
         HlJsRunOnce *run = jc->link.once;
         int rewired = 0;
+        /* The only continuation this pump's drain made is a body read no
+         * code reacts to: the run does not wait on it (D1a O20, review L1).
+         * Dropped, the run waits only on a promise Hull does not drive. */
+        int dropped_unwaited = js->last_async_cont && jc->life &&
+            hl_js_drop_unwaited_read(js, jc->life, run, 1);
         if (js->last_async_cont) {
             HlJsRunLink *nl = hl_js_cont_link((HlAsyncCont *)js->last_async_cont);
             hl_js_run_wire(nl, ctx, jc->link.handler_promise, jc->link.once);
@@ -952,12 +960,22 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         if (handler_pending && conn && !rewired && jc->life &&
             hl_req_life_live(jc->life) && jc->life->owner == HL_OWNER_FREE &&
             jc->life->parked == 0 && jc->life->attached == 0) {
-            log_warn("[hull:c] multipart handler awaits a promise Hull does "
-                     "not drive; the request ends now with a 500");
             hl_req_life_kill(jc->life);
             if (run) run->done = 1;
-            if (hl_js_frame_may_send(js, conn, jc->life))
-                hl_js_http_resume_error(js, conn, jc->req);
+            if (dropped_unwaited) {
+                /* The handler's run is over by D1a's rule: it is answered
+                 * as it left its response (frame_end, FREE: send). */
+                log_warn("[hull:c] multipart handler awaits a promise Hull "
+                         "does not drive and left a body read nothing waits "
+                         "on; the request ends now");
+                if (hl_js_frame_may_send(js, conn, jc->life))
+                    hl_js_http_resume_send(js, conn, jc->req);
+            } else {
+                log_warn("[hull:c] multipart handler awaits a promise Hull "
+                         "does not drive; the request ends now with a 500");
+                if (hl_js_frame_may_send(js, conn, jc->life))
+                    hl_js_http_resume_error(js, conn, jc->req);
+            }
         }
         JS_FreeValue(ctx, jc->link.handler_promise);
         jc->link.handler_promise = JS_UNDEFINED;
@@ -978,6 +996,24 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
     /* Done. Free the cont. */
     if (frame_life) (void)hl_owner_frame_sends(&frame_life->owner);
     self->destroy(self);
+}
+
+int hl_js_drop_unwaited_read(HlJS *js, HlReqLife *life,
+                             const HlJsRunOnce *run, int in_pump)
+{
+    HlAsyncCont *c = (HlAsyncCont *)js->last_async_cont;
+    if (!c || !life || c->resume != mp_js_pump)
+        return 0;
+    HlJsMpCont *jc = (HlJsMpCont *)c;
+    if (jc->link.unwired_prev || jc->life != life || !jc->holds || !jc->parked)
+        return 0;
+    if (in_pump && (!run || run->refs != 1 || run->hold))
+        return 0;
+    /* Only "never handled" is trusted: a handled promise may or may not
+     * still have a waiter, and keeps the wait (docs/quickjs_patches.md 0013). */
+    if (JS_PromiseIsHandled(js->ctx, jc->promise) != 0)
+        return 0;
+    return hl_js_drop_left_read(life);
 }
 
 static void mp_js_park_thunk(void *ctx, HlMultipartResumeReason reason)
@@ -1049,8 +1085,10 @@ static void mp_js_cont_destroy(HlAsyncCont *self)
         hl_mp_iter_unref(jc->iter);
         jc->iter = NULL;
     }
-    if (jc->js && jc->js->ctx)
+    if (jc->js && jc->js->ctx) {
         JS_FreeValue(jc->js->ctx, jc->owner);
+        JS_FreeValue(jc->js->ctx, jc->promise);
+    }
     mp_cont_set_parked(jc, 0, hl_owner_undo_op);
     hl_req_life_release(jc->life);
     jc->life = NULL;
@@ -1111,7 +1149,7 @@ static const char *mp_park_refusal(const HlJsMpIter *it)
 
 static int mp_js_park(JSContext *ctx, HlJsMpIter *it, MpMode mode,
                        HlJsMpPart *part, HlJsMpChunks *chunks,
-                       JSValueConst owner,
+                       JSValueConst owner, JSValueConst promise,
                        JSValue resolve, JSValue reject, const char **why)
 {
     HlJS *js = it->js;
@@ -1132,6 +1170,7 @@ static int mp_js_park(JSContext *ctx, HlJsMpIter *it, MpMode mode,
     jc->alloc           = it->alloc;
     jc->resolve         = resolve;
     jc->reject          = reject;
+    jc->promise         = JS_DupValue(ctx, promise);
     jc->link.handler_promise = JS_UNDEFINED;
     jc->conn            = conn;
     jc->req             = it->req;
@@ -1248,7 +1287,7 @@ static JSValue js_iter_next(JSContext *ctx, JSValueConst this_val,
     JSValue promise = JS_NewPromiseCapability(ctx, resolving);
     if (JS_IsException(promise)) return JS_EXCEPTION;
     const char *why = NULL;
-    if (mp_js_park(ctx, it, MP_MODE_ITER, NULL, NULL, JS_UNDEFINED,
+    if (mp_js_park(ctx, it, MP_MODE_ITER, NULL, NULL, JS_UNDEFINED, promise,
                     resolving[0], resolving[1], &why) != 0) {
         JS_FreeValue(ctx, resolving[0]);
         JS_FreeValue(ctx, resolving[1]);
@@ -1313,6 +1352,7 @@ static JSValue js_part_read(JSContext *ctx, JSValueConst this_val,
     jc->alloc           = it->alloc;
     jc->resolve         = resolving[0];
     jc->reject          = resolving[1];
+    jc->promise         = JS_DupValue(ctx, promise);
     jc->link.handler_promise = JS_UNDEFINED;
     jc->conn            = it->js->active_conn;
     jc->req             = it->req;
@@ -1398,7 +1438,7 @@ static JSValue js_chunks_next(JSContext *ctx, JSValueConst this_val,
     JSValue promise = JS_NewPromiseCapability(ctx, resolving);
     if (JS_IsException(promise)) return JS_EXCEPTION;
     const char *why = NULL;
-    if (mp_js_park(ctx, it, MP_MODE_CHUNKS, NULL, c, this_val,
+    if (mp_js_park(ctx, it, MP_MODE_CHUNKS, NULL, c, this_val, promise,
                     resolving[0], resolving[1], &why) != 0) {
         JS_FreeValue(ctx, resolving[0]);
         JS_FreeValue(ctx, resolving[1]);

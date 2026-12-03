@@ -47,6 +47,10 @@ typedef struct HlReqLife {
      * it parked); with read_holds, and cleared with it. NULL elsewhere. */
     void (*read_drop)(void *ctx);
     void *read_ctx;
+    /* A body read the run left parked was dropped (hl_js_drop_left_read):
+     * Keel was reading the body for it, so the frame that answers must tell
+     * Keel the response is ready (kl_http_request_send_response). */
+    int read_dropped;
     /* 1 for a request test.get dispatches (HlRuntime.test_dispatching),
      * whose response lives on its caller's stack and is gone when the call
      * returns (an HTTP/2 stream's request has no connection either, so the
@@ -71,6 +75,7 @@ static inline HlReqLife *hl_req_life_new(void)
     l->read_holds = NULL;
     l->read_drop = NULL;
     l->read_ctx = NULL;
+    l->read_dropped = 0;
     l->no_conn = 0;
     return l;
 }
