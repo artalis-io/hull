@@ -427,7 +427,10 @@ dispatch the connection's next request there, and a holder can become due inside
 non-reentrancy guard then leaves that holder to its deadline, which is F1's behaviour again. Before
 Commit B lands, a nested holder must be completed promptly without re-entering the exit - for instance
 by the enclosing exit, after its completion returns, under a bound - and `EntryExit.tla` must model it.
-Non-reentrancy and timely completion are separate requirements; Commit B must meet both.
+Non-reentrancy and timely completion are separate requirements; Commit B must meet both. The
+deadline fallback (`hl_js_hold_due`) completes a holder without going through the exit, so it does
+not set the slot's `completing`: an exit nested in a deadline-driven completion would not be refused.
+Unreachable in Commit A (no dispatch from a completion); Commit B's guard must cover both paths.
 
 *Tests.* `tests/hull/cap/test_due.c` (the slot: once, cleared by a hang-up, not under a binding call,
 not re-entered, a second holder refused - a death test in strict builds - and the detached resume's exit
