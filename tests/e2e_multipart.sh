@@ -1095,6 +1095,9 @@ c.sendall(b"POST /%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: m
 end = time.monotonic() + 10
 while parked() < n0 + 1 and time.monotonic() < end:   # the conversion's read parked
     time.sleep(0.01)
+if parked() < n0 + 1:
+    print("NOT-PARKED the conversion's read never parked")   # fails both checks below
+    sys.exit(0)
 try: c.sendall(R)
 except OSError: pass
 g = b""

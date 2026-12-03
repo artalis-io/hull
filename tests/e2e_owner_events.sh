@@ -13,7 +13,8 @@
 #               it left its response at once - from its dispatch frame and
 #               from a pump (review L1); an awaited read, and one with a
 #               .then, still wait for the body (the latter then answered 500,
-#               audit 20).
+#               audit 20); one holding a transaction across the wait is
+#               answered 500 from both (audits 32 / 33, review F1).
 # Every read case sends its body only once the handler's read has parked
 # (the handler counts it, the client polls /parked): no timing assumption.
 #   f2-first    a run deferred to the op holding the connection trips twice
@@ -79,6 +80,24 @@ app.post("/l1-pump", async (req, res) => {
     await p1;                            // the first part
     it.next(); parked++;                 // nothing reacts to this one
     res.text("ok");
+    await never();
+}, mpo);
+// The same, holding a transaction across the wait: never answered as left
+// (audits 32 / 33) - 500 from a pump as from the dispatch frame (review F1).
+app.post("/l1-dispatch-txn", async (req, res) => {
+    const it = req.multipart()[Symbol.asyncIterator]();
+    it.next(); parked++;
+    res.text("ok");
+    db.default().exec("BEGIN");
+    await never();
+}, mpo);
+app.post("/l1-pump-txn", async (req, res) => {
+    const it = req.multipart()[Symbol.asyncIterator]();
+    const p1 = it.next(); parked++;
+    await p1;
+    it.next(); parked++;
+    res.text("ok");
+    db.default().exec("BEGIN");
     await never();
 }, mpo);
 app.post("/l1-awaited", async (req, res) => {
@@ -219,6 +238,18 @@ try:
     check("unwaited pump: the second read parked", wait_parked(port, n0 + 2), parked_now(port))
     g = readall(c, 3); c.close()
     check("unwaited pump: answered as left, without the rest", g.startswith(b"HTTP/1.1 200") and g.endswith(b"ok"), g[:60])
+    n0 = parked_now(port)
+    c = post_head("/l1-dispatch-txn", len(full))
+    check("unwaited dispatch, transaction held: the read parked", wait_parked(port, n0 + 1), parked_now(port))
+    g = readall(c, 3); c.close()
+    check("unwaited dispatch, transaction held: answered 500", g.startswith(b"HTTP/1.1 500"), g[:60])
+    n0 = parked_now(port)
+    c = post_head("/l1-pump-txn", len(full))
+    check("unwaited pump, transaction held: the first read parked", wait_parked(port, n0 + 1), parked_now(port))
+    c.sendall(part1)
+    check("unwaited pump, transaction held: the second read parked", wait_parked(port, n0 + 2), parked_now(port))
+    g = readall(c, 3); c.close()
+    check("unwaited pump, transaction held: answered 500, not as left", g.startswith(b"HTTP/1.1 500"), g[:60])
     n0 = parked_now(port)
     c = post_head("/l1-awaited", len(full))
     check("awaited: the read parked", wait_parked(port, n0 + 1), parked_now(port))
