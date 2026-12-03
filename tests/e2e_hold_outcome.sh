@@ -15,12 +15,23 @@ HULL="$SRCDIR/build/hull"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 cat > "$W/app.js" <<'EOF'
 import { app } from "hull:app";
-app.manifest({ modules: ["hull/http-server@1"] });
+import { db } from "hull:db";
+app.manifest({ modules: ["hull/http-server@1", "hull/db@1"] });
 app.get("/ping", (req, res) => res.text("pong"));
 // Two ops: the second runs detached and overruns its time limit in a native
 // call (time, no instructions); the run is finished by the first op's resume.
 app.get("/limit", async (req, res) => {
     await Promise.all([hull.sleep(400), (async () => { await hull.sleep(20); hull._testNativeSleep(500); })()]);
+    res.text("never");
+});
+// A transaction held across a wait fails the run with a 500 (as on a
+// synchronous entry), even when the run also overruns its time limit after.
+app.get("/txn", async (req, res) => {
+    const p = hull.sleep(10);
+    db.default().exec("BEGIN");
+    await null;
+    hull._testNativeSleep(500);
+    await p;
     res.text("never");
 });
 // The plain case, finished by the run that tripped (the control).
@@ -30,7 +41,7 @@ exec python3 - "$HULL" "$W" <<'PY'
 import os, socket, subprocess, sys, time
 hull, w = sys.argv[1:3]
 s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-P = subprocess.Popen([hull, w + "/app.js", "-p", str(port), "-d", ":memory:", "--max-run-ms", "300"],
+P = subprocess.Popen([hull, w + "/app.js", "-p", str(port), "-d", w + "/x.db", "--max-run-ms", "300"],
                      env=dict(os.environ, HULL_TEST_NATIVE_SLEEP="1"), stdout=open(w + "/log", "w"), stderr=subprocess.STDOUT)
 ok = fail = 0
 def get(path, queue_ping=False):
@@ -66,6 +77,8 @@ try:
     check("control: a run stopped by its time limit is answered 503", " 503 " in st, st)
     st, _ = get("/limit")
     check("the same, finished by another continuation of the run", " 503 " in st, st)
+    st, _ = get("/txn")
+    check("a transaction held across a wait is a 500, not the time limit", " 500 " in st, st)
     st, pong = get("/limit", queue_ping=True)
     check("the same, with another request served meanwhile", " 503 " in st, st)
     check("the request served meanwhile is answered", pong.endswith(b"pong"), pong[:40])

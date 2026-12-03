@@ -400,19 +400,34 @@ int hl_js_async_gate(JSContext *ctx, HlJS *js, const char *what);
  * as still pending), 0 = not. */
 int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, struct HlReqLife *life);
 
-/* May this resume's frame answer its request (req_owner.h FrameEnd)? */
-struct HlReqLife;
-/* The run on this VM stopped at its time limit (answered 503, not 500).
- * Read while that run's flags are current: the next arm resets them. */
+/* The resume running now stopped at its time limit (answered 503, not 500).
+ * Read while its flags are current: the next arm resets them. */
 static inline int hl_js_run_hit_limit(const HlJS *js)
 { return js->budget_tripped && js->budget_timed_out && !js->budget_txn_failed; }
 
-/* The same for a run that may have tripped in an earlier resume: the run's
- * own record, since the continuation finishing it runs under a fresh budget
- * (review F2). */
-static inline int hl_js_run_once_hit_limit(const HlJS *js, const HlJsRunOnce *once)
-{ return hl_js_run_hit_limit(js) || (once && once->timed_out); }
+/* Record that @p once tripped, if the resume running now did. The FIRST
+ * cause is the run's: a later continuation runs under a fresh budget, and its
+ * own trip does not change how the run ended (review F2). */
+static inline void hl_js_run_mark_tripped(const HlJS *js, HlJsRunOnce *once)
+{
+    if (!once || !js->budget_tripped || once->tripped) return;
+    once->tripped = 1;
+    once->timed_out = hl_js_run_hit_limit(js);
+}
 
+/* How a run ended, from its own record once it has one (the continuation
+ * ending it may run under a fresh budget); a transaction held across a wait
+ * comes first, as on a synchronous entry. */
+static inline int hl_js_run_once_hit_limit(const HlJS *js, const HlJsRunOnce *once)
+{
+    if (once && once->txn_held) return 0;
+    if (once && once->tripped) return once->timed_out;
+    return hl_js_run_hit_limit(js);
+}
+const char *hl_js_run_once_reason(const HlJS *js, const HlJsRunOnce *once);
+
+/* May this resume's frame answer its request (req_owner.h FrameEnd)? */
+struct HlReqLife;
 int hl_js_frame_may_send(HlJS *js, struct KlHttpConn *conn,
                          const struct HlReqLife *life);
 

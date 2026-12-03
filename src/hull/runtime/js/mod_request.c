@@ -829,10 +829,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
     /* Over the instruction budget (now or earlier in the run): the handler's
      * promise never settles, so finish the run as failed - see
      * hl_js_async_resume. */
-    if (js->budget_tripped && jc->link.once) {
-        jc->link.once->tripped = 1;
-        if (hl_js_run_hit_limit(js)) jc->link.once->timed_out = 1;
-    }
+    hl_js_run_mark_tripped(js, jc->link.once);
     int tripped = js->budget_tripped ||
                   (jc->link.once && jc->link.once->tripped);
     if ((tripped || aborted) && state == JS_PROMISE_PENDING &&
@@ -904,7 +901,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
          * remote request body, and fprintf wrote its ESC / CR / LF raw to the
          * operator's terminal and log (audit 34). */
         log_error("[hull:c] async js handler error: %s",
-                msg ? msg : tripped ? hl_js_trip_reason(js)
+                msg ? msg : tripped ? hl_js_run_once_reason(js, jc->link.once)
                           : aborted ? "waited holding a database transaction"
                                     : "(unknown)");
         if (msg) JS_FreeCString(ctx, msg);

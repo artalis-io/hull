@@ -191,7 +191,7 @@ HlJsRunOnce *hl_js_run_attach(HlJS *js, JSValue promise)
     if (!run) return NULL;
     /* Over budget already: the handler's promise never settles, so the
      * first continuation to resume finishes the run as failed. */
-    if (js->budget_tripped) { run->tripped = 1; if (hl_js_run_hit_limit(js)) run->timed_out = 1; }
+    hl_js_run_mark_tripped(js, run);
     run->refs++;
     return run;
 }
@@ -199,7 +199,7 @@ HlJsRunOnce *hl_js_run_attach(HlJS *js, JSValue promise)
 void hl_js_run_drop(HlJS *js, HlJsRunOnce *run)
 {
     if (!run) return;
-    if (js->budget_tripped) { run->tripped = 1; if (hl_js_run_hit_limit(js)) run->timed_out = 1; }
+    hl_js_run_mark_tripped(js, run);
     hl_js_run_once_release(run);
 }
 
@@ -207,10 +207,7 @@ void hl_js_run_drop(HlJS *js, HlJsRunOnce *run)
  * resume)? Marks the run when it is the current resume that tripped. */
 static int hl_js_run_tripped(HlJS *js, HlJsRunLink *link)
 {
-    if (js->budget_tripped && link->once) {
-        link->once->tripped = 1;
-        if (hl_js_run_hit_limit(js)) link->once->timed_out = 1;
-    }
+    hl_js_run_mark_tripped(js, link->once);
     return js->budget_tripped || (link->once && link->once->tripped);
 }
 
@@ -235,6 +232,15 @@ static void hl_js_cli_main_trip(HlJS *js, const char *why)
 
 /* May this resume's frame answer its request? Only with the connection free:
  * anything else would answer over a suspended op, or the next request. */
+const char *hl_js_run_once_reason(const HlJS *js, const HlJsRunOnce *once)
+{
+    if (once && once->txn_held)
+        return "the run waited holding a database transaction";
+    if (once && once->tripped)
+        return once->timed_out ? HL_RUN_TIME_LIMIT_MSG : "instruction limit exceeded";
+    return hl_js_trip_reason(js);
+}
+
 int hl_js_frame_may_send(HlJS *js, KlHttpConn *conn, const HlReqLife *life)
 {
     /* Keel's own view first, in every build: the record must agree with it
@@ -244,8 +250,8 @@ int hl_js_frame_may_send(HlJS *js, KlHttpConn *conn, const HlReqLife *life)
     if (conn && hl_net_op_holder(js->base.net_ctx, (HlReqHandle *)conn)) {
         HL_OWNER_NEVER("answering over an op Keel still has suspended");
         log_error("[hull:c] a resumed request's connection is suspended by an "
-                  "operation its run does not own; its response is left to "
-                  "that operation's completion");
+                  "operation its run does not own; nothing is sent from this "
+                  "resume");
         return 0;
     }
     if (life && hl_owner_frame_end(life->owner, 1) == HL_FRAME_SEND) return 1;
@@ -1108,8 +1114,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
             js->last_async_cont = NULL;
         }
         const char *shown = msg ? msg : tripped
-            ? (hl_js_run_once_hit_limit(js, jc->link.once) ? HL_RUN_TIME_LIMIT_MSG
-                                                            : hl_js_trip_reason(js))
+            ? hl_js_run_once_reason(js, jc->link.once)
             : aborted ? abort_why : "(unknown)";
         if (conn)
             log_error("[hull:c] async js handler error: %s", shown);
