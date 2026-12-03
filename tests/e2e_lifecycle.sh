@@ -20,7 +20,10 @@ import { app } from "hull:app";
 import { db } from "hull:db";
 app.manifest({ modules: ["hull/http-server@1", "hull/db@1"] });
 const sl = (n) => hull.sleep(n);
-const slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<30000000) SELECT max(x) FROM c";
+// Runs until the instruction budget stops it: the same work on any machine
+// (~0.5 s at the default budget on a fast x86), so the queue stays full
+// well past the probe, which follows the fill by ~50 ms.
+const slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<1000000000000) SELECT max(x) FROM c";
 const mp = { multipart: { maxPartSize: 1 << 20 } };
 app.get("/stats", (q, r) => r.json(hull._testLifecycleStats()));
 app.get("/sync", (q, r) => r.text("ok"));
@@ -86,7 +89,7 @@ for rt in rts:
             for p in plan: req(*p)
             req("GET", "/hang", hang=True)
         if rt == "js":
-            f = socket.create_connection(("127.0.0.1", port)); f.sendall(b"GET /fill HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); time.sleep(0.3)
+            f = socket.create_connection(("127.0.0.1", port)); f.sendall(b"GET /fill HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); time.sleep(0.05)
             check("[js] a refused op is answered", req("GET", "/busy").endswith(b"busy"), "")
             f.settimeout(15); 
             try:

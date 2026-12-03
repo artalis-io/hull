@@ -20,7 +20,10 @@ cat > "$W/app.js" <<'EOF'
 import { app } from "hull:app";
 import { db } from "hull:db";
 app.manifest({ modules: ["hull/http-server@1", "hull/db@1"] });
-const slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<30000000) SELECT max(x) FROM c";
+// Runs until the instruction budget stops it: the same work on any machine
+// (~0.5 s at the default budget on a fast x86), so the queue stays full
+// well past the probe, which follows the fill by ~50 ms.
+const slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<1000000000000) SELECT max(x) FROM c";
 app.get("/ping", (req, res) => res.text("pong"));
 // Fills the one worker and the one queue slot.
 app.get("/fill", async (req, res) => {
@@ -73,11 +76,11 @@ try:
     for _ in range(100):
         try: socket.create_connection(("127.0.0.1", port)).close(); break
         except OSError: time.sleep(0.1)
-    f = send("/fill"); time.sleep(0.3)          # the worker and the queue slot are taken
+    f = send("/fill"); time.sleep(0.05)         # the worker and the queue slot are taken
     g = read(send("/undo"))
     check("undo: a refused op gives the connection back, the request is answered", g.startswith(b"HTTP/1.1 200") and b"refused:busy" in g, g[:80])
     read(f)
-    f = send("/fill"); time.sleep(0.3)
+    f = send("/fill"); time.sleep(0.05)
     g = read(send("/undo-wait"))
     check("undo: a wait after a refused op still holds the request", g.startswith(b"HTTP/1.1 200") and g.endswith(b"after:busy"), g[-60:])
     read(f)
