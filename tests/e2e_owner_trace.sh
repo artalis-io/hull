@@ -22,8 +22,9 @@ app.get("/long", function(q, r) hull.sleep(3000); r:text("ok") end)
 local db = require("hull.db")
 -- A wait refused after it was made (the worker queue is full): undone.
 local function fill() local c = db.default(); for i = 1, 8 do hull.async(function() pcall(c.async.query, "SELECT 1") end) end return c end
-app.get("/undo", function(q, r) local c = fill(); local ok, e = pcall(c.async.query, "SELECT 1"); if ok then error("not refused") end r:text("ok") end)
-app.get("/undowait", function(q, r) local c = fill(); local ok = pcall(c.async.query, "SELECT 1"); if ok then error("not refused") end hull.sleep(20); r:text("ok") end)
+-- 409: the queue was not full (the precondition, not the outcome); the harness fills again.
+app.get("/undo", function(q, r) local c = fill(); local ok, e = pcall(c.async.query, "SELECT 1"); if ok then r:status(409):text("not-full") return end r:text("ok") end)
+app.get("/undowait", function(q, r) local c = fill(); local ok = pcall(c.async.query, "SELECT 1"); if ok then r:status(409):text("not-full") return end hull.sleep(20); r:text("ok") end)
 app.get("/task", function(q, r) local t = hull.async(function() hull.sleep(10) end); t:wait(); r:text("ok") end)
 app.get("/fire", function(q, r) hull.async(function() hull.sleep(150); hull.sleep(10) end); r:text("ok") end)
 local n, again = 0, false
@@ -59,9 +60,11 @@ app.get("/longall", async (q, r) => { await Promise.all([sl(20), sl(3000)]); r.t
 const SLOW = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<1500000) SELECT count(*) FROM c";
 app.get("/fillq", (q, r) => { const c = db.default(); for (let i = 0; i < 4; i++) { try { c.async.query(SLOW).catch(() => {}); } catch (e) {} } r.text("ok"); });
 // A wait refused after it was made (the worker queue is full): undone.
-const refused = () => { try { db.default().async.query("SELECT 1"); } catch (e) { return; } throw new Error("not refused"); };
-app.get("/undo", (q, r) => { refused(); r.text("ok"); });
-app.get("/undowait", async (q, r) => { refused(); await sl(20); r.text("ok"); });
+// false: the queue was not full - the precondition, not the outcome. Such a
+// request answers 409 and the harness fills the queue again.
+const refused = () => { try { db.default().async.query("SELECT 1").catch(() => {}); } catch (e) { return true; } return false; };
+app.get("/undo", (q, r) => { if (!refused()) return r.status(409).text("not-full"); r.text("ok"); });
+app.get("/undowait", async (q, r) => { if (!refused()) return r.status(409).text("not-full"); await sl(20); r.text("ok"); });
 let g = null;
 app.get("/foreign1", async () => { await new Promise((res) => { g = res; }); await sl(10); });
 app.get("/foreign2", async (q, r) => { g(); await null; await null; await null; r.text("ok"); });
@@ -136,9 +139,18 @@ try:
         ("/waiterr", "500", seq("take_op", "wait conn=1", "op_resumed", "send")),
         ("/undo", "200", seq("take_op", "wait conn=1", "undo_op", "send")),
         ("/undowait", "200", seq("take_op", "wait conn=1", "undo_op", "take_op", "wait conn=1", "op_resumed", "send"))]:
-        if rt == "js" and p.startswith("/undo"):
-            time.sleep(1.5); threading.Thread(target=req, args=("/fillq",)).start(); time.sleep(.12)
-            r, o, none = scen(p); eq(p, (r, [x for x in o if "undo_op" in x]), (st, [want])); time.sleep(1.5); continue
+        if p.startswith("/undo"):
+            # The queue must be full when the op is made. A 409 says it was
+            # not (the precondition): fill again, a bounded number of times.
+            for attempt in range(6):
+                if rt == "js":
+                    time.sleep(1.5); threading.Thread(target=req, args=("/fillq",)).start(); time.sleep(.12)
+                r, o, none = scen(p)
+                if r != "409": break
+                print("    (%s: queue not full on attempt %d; filling again)" % (p, attempt + 1)); time.sleep(1.5)
+            eq(p, (r, [x for x in o if "undo_op" in x] if rt == "js" else o), (st, [want]))
+            if rt == "js": time.sleep(1.5)
+            continue
         eq(p, scen(p)[:2], (st, [want]))
     if rt == "js":
         T1 = ("take_op", "wait conn=1"); D1 = ("wait conn=0",)

@@ -1,0 +1,128 @@
+#!/bin/sh
+# E2E: request outcomes at the edges of the ownership record (QuickJS, any
+# build). Each case drives one path production code takes on its own:
+#
+#   late-read   a body read the run left parked is dropped when the request
+#               is answered, even when the body ends in the same parse
+#               (on_data, then on_complete): it never runs app code later.
+#   f2-first    a run deferred to the op holding the connection trips twice
+#               (instruction limit, then time limit): its first cause is its
+#               outcome (500).
+#   f2-hold     a run that hits its time limit in a detached resume, under
+#               the hold, is answered 503.
+#   teardown    SIGTERM with --drain-timeout 0 while a run waits under the
+#               hold for a worker op: the server exits cleanly and the
+#               request is not answered from the pool's teardown.
+#
+# Usage: sh tests/e2e_owner_events.sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -u
+SRCDIR="$(cd "$(dirname "$0")/.." && pwd)"
+HULL="$SRCDIR/build/hull"
+[ -x "$HULL" ] || { echo "e2e_owner_events: build hull first"; exit 1; }
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+cat > "$W/app.js" <<'EOF'
+import { app } from "hull:app";
+import { db } from "hull:db";
+app.manifest({ modules: ["hull/http-server@1", "hull/db@1"] });
+let late = 0;
+app.post("/up", async (req, res) => {
+    const it = req.multipart()[Symbol.asyncIterator]();
+    const first = await it.next();
+    it.next().finally(() => { late++; });
+    res.text("first=" + (first.value && first.value.name));
+}, { multipart: { maxPartSize: 1 << 20 } });
+app.get("/late", (req, res) => res.text("late=" + late));
+app.get("/f2first", async (req, res) => {
+    const holder = hull.sleep(300);
+    const det = hull.sleep(10);
+    det.then(() => { for (;;) {} });
+    await holder;
+    hull._testNativeSleep(500);
+    res.text("never");
+});
+app.get("/f2hold", async (req, res) => {
+    await Promise.all([hull.sleep(10), hull.sleep(50)]);
+    hull._testNativeSleep(500);
+    res.text("never");
+});
+const slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<30000000) SELECT max(x) FROM c";
+app.get("/teardown", async (req, res) => {
+    await Promise.all([hull.sleep(10), db.default().async.query(slow)]);
+    res.text("answered");
+});
+EOF
+exec python3 - "$HULL" "$W" <<'PY'
+import os, socket, subprocess, sys, time
+hull, w = sys.argv[1:3]
+ok = fail = 0
+def check(name, cond, got):
+    global ok, fail
+    if cond: ok += 1; print("  PASS: " + name)
+    else: fail += 1; print("  FAIL: %s - got: %s" % (name, got))
+def start(extra, tag):
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    P = subprocess.Popen([hull, w + "/app.js", "-p", str(port), "-d", w + "/x-%s.db" % tag] + extra,
+                         env=dict(os.environ, HULL_TEST_NATIVE_SLEEP="1"),
+                         stdout=open(w + "/log-" + tag, "w"), stderr=subprocess.STDOUT)
+    for _ in range(100):
+        try: socket.create_connection(("127.0.0.1", port)).close(); break
+        except OSError: time.sleep(0.1)
+    return P, port
+def stop(P):
+    P.terminate()
+    try: return P.wait(10)
+    except subprocess.TimeoutExpired: P.kill(); P.wait(5); return "killed"
+def readall(c, t=8):
+    c.settimeout(t); g = b""
+    try:
+        while True:
+            x = c.recv(65536)
+            if not x: break
+            g += x
+    except OSError as e: g += b" [" + type(e).__name__.encode() + b"]"
+    return g
+def get(port, path):
+    c = socket.create_connection(("127.0.0.1", port))
+    c.sendall(b"GET %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" % path.encode()); g = readall(c); c.close(); return g
+
+# late-read: the body (no closing boundary) arrives in one write after the
+# handler parked; Keel runs on_data, then on_complete, in one parse.
+P, port = start([], "a")
+try:
+    for i in range(3):
+        part = b'--B\r\nContent-Disposition: form-data; name="a"\r\n\r\nxyz'
+        c = socket.create_connection(("127.0.0.1", port))
+        c.sendall(b"POST /up HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: %d\r\n\r\n" % len(part))
+        time.sleep(0.1)
+        c.sendall(part)
+        g = readall(c); c.close()
+        check("late-read %d: answered from the first part" % i, g.startswith(b"HTTP/1.1 200") and g.endswith(b"first=a"), g[-60:])
+    time.sleep(0.3)
+    g = get(port, "/late")
+    check("late-read: the left read never ran app code after the answer", g.endswith(b"late=0"), g[-30:])
+finally:
+    stop(P)
+
+# f2: limits per run.
+P, port = start(["--max-instructions", "1000000", "--max-run-ms", "200"], "b")
+try:
+    g = get(port, "/f2first")
+    check("f2-first: the first cause (instruction limit) is the outcome: 500", g.startswith(b"HTTP/1.1 500"), g[:40])
+    g = get(port, "/f2hold")
+    check("f2-hold: a time-limit trip under the hold is answered 503", g.startswith(b"HTTP/1.1 503"), g[:40])
+finally:
+    stop(P)
+
+# teardown under the hold.
+P, port = start(["--drain-timeout", "0", "--workers", "1"], "c")
+c = socket.create_connection(("127.0.0.1", port))
+c.sendall(b"GET /teardown HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+time.sleep(0.5)
+rc = stop(P)
+g = readall(c, 15); c.close()
+check("teardown: the server exits cleanly", rc == 0, rc)
+check("teardown: the request is not answered from the pool's teardown", b"HTTP/1.1" not in g, g[:60])
+print("e2e_owner_events: %d passed, %d failed" % (ok, fail))
+sys.exit(1 if fail else 0)
+PY

@@ -21,6 +21,7 @@
 #ifndef HL_SHARED_REQ_LIFE_H
 #define HL_SHARED_REQ_LIFE_H
 
+#include "hull/shared/lifecycle_stats.h"
 #include "hull/shared/req_owner.h"
 
 #include <stdlib.h>
@@ -59,6 +60,8 @@ static inline HlReqLife *hl_req_life_new(void)
 {
     HlReqLife *l = (HlReqLife *)malloc(sizeof *l);
     if (!l) return NULL;
+    HL_LC_ADD(lives, 1);
+    HL_LC_ADD(lives_made, 1);
     l->live = 1;
     l->refs = 1;
     l->owner = HL_OWNER_FREE;
@@ -79,14 +82,19 @@ static inline void hl_req_life_retain(HlReqLife *l)
 
 static inline void hl_req_life_release(HlReqLife *l)
 {
-    if (l && --l->refs == 0) { HL_OWNER_NOTE(&l->owner, "freed"); free(l); }
+    if (l && --l->refs == 0) {
+        HL_OWNER_NOTE(&l->owner, "freed");
+        HL_LC_ADD(lives, -1);
+        if (l->live) HL_LC_ADD(lives_ended, 1);   /* freed without a kill: counted here */
+        free(l);
+    }
 }
 
 /* Every holder now sees the request dead. Idempotent, keeps references:
  * any of several holders may learn first that the request is over. */
 static inline void hl_req_life_kill(HlReqLife *l)
 {
-    if (l) l->live = 0;
+    if (l && l->live) { l->live = 0; HL_LC_ADD(lives_ended, 1); }
 }
 
 /* The request's script work is over: kill, and drop the request's own

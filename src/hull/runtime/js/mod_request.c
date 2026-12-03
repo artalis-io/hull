@@ -40,6 +40,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/shared/lifecycle_stats.h"
 #include "hull/runtime/js.h"
 #include "hull/cap/vm_thread.h"   /* --vm-thread */
 #include "hull/utils/alloc.h"
@@ -1060,6 +1061,7 @@ static void mp_js_cont_destroy(HlAsyncCont *self)
             ? (void *)((char *)jc->link.unwired_prev - offsetof(HlJsContHead, link))
             : NULL;
     hl_js_run_unlink(&jc->link, jc->js ? jc->js->ctx : NULL);
+    HL_LC_ADD(mp_conts, -1);
     hl_alloc_free(jc->alloc, jc, sizeof(*jc));
 }
 
@@ -1119,6 +1121,7 @@ static int mp_js_park(JSContext *ctx, HlJsMpIter *it, MpMode mode,
 
     HlJsMpCont *jc = hl_alloc_malloc(it->alloc, sizeof(*jc));
     if (!jc) return -1;
+    HL_LC_ADD(mp_conts, 1);
     memset(jc, 0, sizeof(*jc));   /* a refused park destroys it before the push */
 
     jc->base.resume              = mp_js_pump;
@@ -1300,6 +1303,7 @@ static JSValue js_part_read(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, promise);
         return JS_ThrowOutOfMemory(ctx);
     }
+    HL_LC_ADD(mp_conts, 1);
     memset(jc, 0, sizeof(*jc));
     jc->base.resume              = mp_js_pump;
     jc->base.cancel              = mp_js_cont_cancel;

@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/shared/lifecycle_stats.h"
 #include "hull/shared/async.h"
 #include "hull/utils/alloc.h"
 #include "hull/net_backend.h"
@@ -58,6 +59,7 @@ static void hl_async_ctx_release(HlAsyncCtx *ctx)
     if (ctx->inflight && *ctx->inflight > 0)
         (*ctx->inflight)--;
     ctx->inflight = NULL;
+    HL_LC_ADD(async_ctxs, -1);
     hl_alloc_free(ctx->alloc, ctx, sizeof(HlAsyncCtx));
 }
 
@@ -102,6 +104,7 @@ HlAsyncCtx *hl_async_ctx_create(KlHttpServer *s, HlNetBackendCtx *net_ctx,
 
     HlAsyncCtx *ctx = hl_alloc_malloc(alloc, sizeof(HlAsyncCtx));
     if (!ctx) return NULL;
+    HL_LC_ADD(async_ctxs, 1);
 
     memset(ctx, 0, sizeof(*ctx));
     ctx->server = s;

@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/shared/lifecycle_stats.h"
 #include "refusal.h"
 #include "hull/runtime/lua.h"
 #include "internal.h"
@@ -935,6 +936,7 @@ static void hl_lua_async_destroy(HlAsyncCont *self)
     if (lc->holds)   /* never suspended: the frame has its connection back */
         HL_OWNER_EXPECT(hl_owner_undo_op(&lc->life->owner));
     hl_req_life_release(lc->life);
+    HL_LC_ADD(lua_conts, -1);
     hl_alloc_free(lc->alloc, lc, sizeof(HlLuaAsyncCont));
 }
 
@@ -948,6 +950,7 @@ HlAsyncCont *hl_lua_async_cont_create(HlLua *lua, HlAllocator *alloc,
 {
     HlLuaAsyncCont *lc = hl_alloc_malloc(alloc, sizeof(HlLuaAsyncCont));
     if (!lc) return NULL;
+    HL_LC_ADD(lua_conts, 1);
 
     lc->base.resume  = hl_lua_async_resume;
     lc->base.cancel  = hl_lua_async_cancel;
@@ -963,6 +966,7 @@ HlAsyncCont *hl_lua_async_cont_create(HlLua *lua, HlAllocator *alloc,
         HL_OWNER_NEVER("a wait was refused");
         log_error("[hull:c] a wait was refused: the request's connection is "
                   "not its run's to suspend");
+        HL_LC_ADD(lua_conts, -1);
         hl_alloc_free(alloc, lc, sizeof(HlLuaAsyncCont));
         return NULL;
     }
@@ -1891,6 +1895,32 @@ static int lua_hull_wake(lua_State *L)
     return 0;
 }
 
+/* hull._test_lifecycle_stats(): as JS hull._testLifecycleStats(), present
+ * only under HULL_TEST_LIFECYCLE=1. */
+static int lua_hull_test_lifecycle_stats(lua_State *L)
+{
+    HlLua *lua = get_hl_lua_from_L(L);
+    const HlLifecycleStats *s = &hl_lifecycle;
+    lua_createtable(L, 0, 8);
+    struct { const char *k; long v; } f[] = {
+        { "lives", s->lives }, { "lives_made", s->lives_made }, { "lives_ended", s->lives_ended },
+        { "lua_conts", s->lua_conts }, { "async_ctxs", s->async_ctxs },
+        { "stale_active", s->stale_active },
+        { "res_bases", lua ? (long)lua->res_bases.count : -1 },
+    };
+    for (size_t i = 0; i < sizeof f / sizeof f[0]; i++) {
+        lua_pushinteger(L, (lua_Integer)f[i].v);
+        lua_setfield(L, -2, f[i].k);
+    }
+    return 1;
+}
+
+static int lifecycle_hook_enabled(void)
+{
+    const char *e = getenv("HULL_TEST_LIFECYCLE");
+    return e && e[0] == '1' && e[1] == '\0';
+}
+
 /* hull._test_native_sleep(ms): the --vm-thread test hook (cap/vm_thread.h),
  * present only under HULL_TEST_NATIVE_SLEEP=1. Sleeps in C, deaf to the
  * budget and the run deadline. */
@@ -1947,6 +1977,10 @@ int luaopen_hull_hull(lua_State *L)
     lua_pop(L, 1);
 
     hl_lua_newlib(L, hull_funcs);
+    if (lifecycle_hook_enabled()) {
+        hl_lua_pushcfunction(L, lua_hull_test_lifecycle_stats);
+        lua_setfield(L, -2, "_test_lifecycle_stats");
+    }
     if (hl_vmt_test_hook_enabled()) {
         hl_lua_pushcfunction(L, lua_hull_test_native_sleep);
         lua_setfield(L, -2, "_test_native_sleep");

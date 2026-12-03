@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/shared/lifecycle_stats.h"
 #include "hull/shared/req_life.h"
 #include "internal.h"
 #include "hull/http_feature.h"  /* hl_lua_http_error_response (HTTP-feature seam) */
@@ -87,6 +88,8 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
     /* Reset scratch arena for this request */
     sh_arena_reset(lua->scratch);
 
+    /* An entry finds nothing of another request active (lifecycle oracle). */
+    if (lua->active_conn || lua->active_req || lua->active_life) HL_LC_ADD(stale_active, 1);
     /* Set per-request async context (for hull.sleep / http.get access) */
     lua->active_conn = kl_http_request_conn(req);
     lua->active_req = req;

@@ -1807,6 +1807,25 @@ e2e-vm-thread-all: $(BUILDDIR)/hull
 .PHONY: e2e-hold-outcome
 e2e-hold-outcome: $(BUILDDIR)/hull
 	sh tests/e2e_hold_outcome.sh
+# Every request is reclaimed: live request objects return to what the asking
+# request holds (hull._testLifecycleStats, HULL_TEST_LIFECYCLE=1).
+.PHONY: e2e-lifecycle
+e2e-lifecycle: $(BUILDDIR)/hull
+	sh tests/e2e_lifecycle.sh
+# The ownership record in a release build: a refused op, an undriven run.
+.PHONY: e2e-owner-release
+e2e-owner-release: $(BUILDDIR)/hull
+	sh tests/e2e_owner_release.sh
+# What follows each ownership event: more waits, the next request on the
+# connection, the lifecycle after hang-ups; no release guard may fire.
+.PHONY: e2e-owner-followon
+e2e-owner-followon: $(BUILDDIR)/hull
+	sh tests/e2e_owner_followon.sh
+# Outcomes at the record's edges: a read left parked when the body ends in
+# the answer's parse, a run's first trip cause, teardown under the hold.
+.PHONY: e2e-owner-events
+e2e-owner-events: $(BUILDDIR)/hull
+	sh tests/e2e_owner_events.sh
 # Who had each response's connection, transition by transition; needs a
 # strict build (make EXTRA_CFLAGS=-DHL_OWNER_STRICT), else it skips.
 .PHONY: e2e-owner-trace

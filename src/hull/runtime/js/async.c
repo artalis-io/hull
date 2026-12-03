@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/shared/lifecycle_stats.h"
 #include "hull/runtime/js.h"
 #include "internal.h"
 #include "db_wait.h"   /* hl_js_db_refuse_wait */
@@ -108,7 +109,7 @@ void hl_js_timer_reschedule(HlJSTimer *t);
 
 static void hl_js_run_once_release(HlJsRunOnce *o)
 {
-    if (o && --o->refs <= 0) free(o);
+    if (o && --o->refs <= 0) { HL_LC_ADD(runs, -1); free(o); }
 }
 
 /* An earlier continuation of the same handler run that has not been given
@@ -122,6 +123,7 @@ void hl_js_run_wire(HlJsRunLink *last, JSContext *ctx, JSValue promise,
 {
     if (!once) {
         once = (HlJsRunOnce *)malloc(sizeof *once);
+        if (once) HL_LC_ADD(runs, 1);
         if (once) {
             once->refs = 0; once->done = 0; once->tripped = 0; once->timed_out = 0;
             once->txn_held = 0; once->hold = NULL;
@@ -347,6 +349,7 @@ static void hl_js_hold_destroy(HlAsyncCont *self)
     HlJsHoldCont *h = (HlJsHoldCont *)self;
     hl_req_life_release(h->life);
     hl_js_run_once_release(h->run);
+    HL_LC_ADD(holds, -1);
     hl_alloc_free(h->alloc, h, sizeof *h);
 }
 
@@ -364,6 +367,7 @@ static int hl_js_hold_arm(HlJS *js, KlHttpConn *conn, KlHttpRequest *req,
         return -1;
     }
     memset(h, 0, sizeof *h);
+    HL_LC_ADD(holds, 1);
     h->base.resume  = hl_js_hold_resume;
     h->base.cancel  = hl_js_hold_cancel;
     h->base.destroy = hl_js_hold_destroy;
@@ -1360,6 +1364,7 @@ static void hl_js_async_destroy(HlAsyncCont *self)
     hl_js_cont_unattach(jc);   /* a never-armed op held nothing */
     hl_js_cont_unhold(jc, hl_owner_undo_op);
     hl_req_life_release(jc->life);
+    HL_LC_ADD(js_conts, -1);
     hl_alloc_free(jc->alloc, jc, sizeof(HlJsAsyncCont));
 }
 
@@ -1405,6 +1410,7 @@ HlAsyncCont *hl_js_async_cont_create(HlJS *js,
     }
     HlJsAsyncCont *jc = hl_alloc_malloc(alloc, sizeof(HlJsAsyncCont));
     if (!jc) return NULL;
+    HL_LC_ADD(js_conts, 1);
 
     jc->base.resume              = hl_js_async_resume;
     jc->base.cancel              = hl_js_async_cancel;
@@ -1929,6 +1935,35 @@ static JSValue js_hull_test_native_sleep(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+/* hull._testLifecycleStats(): the live counts of request objects
+ * (shared/lifecycle_stats.h) and this VM's request state, for tests that
+ * check every request is reclaimed. Present only under HULL_TEST_LIFECYCLE=1. */
+static JSValue js_hull_test_lifecycle_stats(JSContext *ctx, JSValueConst this_val,
+                                            int argc, JSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+    HlJS *js = (HlJS *)JS_GetContextOpaque(ctx);
+    JSValue o = JS_NewObject(ctx);
+    if (JS_IsException(o)) return o;
+    const HlLifecycleStats *s = &hl_lifecycle;
+    struct { const char *k; long v; } f[] = {
+        { "lives", s->lives }, { "livesMade", s->lives_made }, { "livesEnded", s->lives_ended },
+        { "runs", s->runs }, { "jsConts", s->js_conts }, { "mpConts", s->mp_conts },
+        { "holds", s->holds }, { "asyncCtxs", s->async_ctxs }, { "staleActive", s->stale_active },
+        { "resBases", js ? (long)js->res_bases.count : -1 },
+        { "mpReadBytes", js ? (long)js->mp_read_bytes : -1 },
+    };
+    for (size_t i = 0; i < sizeof f / sizeof f[0]; i++)
+        JS_SetPropertyStr(ctx, o, f[i].k, JS_NewInt64(ctx, f[i].v));
+    return o;
+}
+
+static int lifecycle_hook_enabled(void)
+{
+    const char *e = getenv("HULL_TEST_LIFECYCLE");
+    return e && e[0] == '1' && e[1] == '\0';
+}
+
 /* ── Global registration ─────────────────────────────────────────── */
 
 void hl_js_add_hull_global(JSContext *ctx)
@@ -1941,6 +1976,9 @@ void hl_js_add_hull_global(JSContext *ctx)
     if (hl_vmt_test_hook_enabled())
         JS_SetPropertyStr(ctx, hull, "_testNativeSleep",
             JS_NewCFunction(ctx, js_hull_test_native_sleep, "_testNativeSleep", 1));
+    if (lifecycle_hook_enabled())
+        JS_SetPropertyStr(ctx, hull, "_testLifecycleStats",
+            JS_NewCFunction(ctx, js_hull_test_lifecycle_stats, "_testLifecycleStats", 0));
 
     JS_SetPropertyStr(ctx, global, "hull", hull);
 

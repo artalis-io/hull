@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/shared/lifecycle_stats.h"
 #include "internal.h"
 #include "hull/shared/req_life.h"
 #include "hull/http_feature.h"  /* hl_js_http_error_response (HTTP-feature seam) */
@@ -111,6 +112,8 @@ int hl_js_dispatch(HlJS *js, int handler_id,
     hl_js_reset_request_as(js, HL_RUN_HTTP);   /* an HTTP handler's deadline */
 
     /* Set per-request async context (for hull.sleep / http.get access) */
+    /* An entry finds nothing of another request active (lifecycle oracle). */
+    if (js->active_conn || js->active_req || js->active_life) HL_LC_ADD(stale_active, 1);
     js->active_conn = kl_http_request_conn(req);
     js->active_req = req;
     js->last_async_cont = NULL;
