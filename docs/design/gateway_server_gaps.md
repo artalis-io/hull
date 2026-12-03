@@ -365,8 +365,15 @@ run that ends after `close()` is finished like any other.
 set its op's `deadline_ms` to a past time. A due holder is then completed (`RELEASING` to `DONE`) by whichever
 comes first, through the one function that makes that transition. One slot
 is enough: see "Several holders in one entry".
-1. **The exit of the outermost Hull entry**, on the loop thread, once the VM has returned, the op's own cleanup is over, and under `--vm-thread` the baton is back. Not the end of `hl_async_ctx_resume_detached`: JS's `hull.sleep` runs that on the VM thread, where completing would run Keel and a TLS redispatch would run the next handler with nothing able to abandon it.
-2. **The holder's deadline**, swept once per tick, for what no exit completed.
+1. **The exit of the outermost Hull entry**, on the loop thread, once the VM has returned, the op's own cleanup is over, and under `--vm-thread` the baton is back. In Commit A a holder becomes due only at the end of a detached JS resume, and every detached resume ends in `hl_async_ctx_resume_detached`, so the exit is that function's last statement (its ctx and continuation already freed). On the VM thread - JS's `hull.sleep` timer runs `hl_async_ctx_resume_detached` there, where completing would run Keel and a TLS redispatch would run the next handler with nothing able to abandon it - the exit does nothing, and the loop-side caller (`js_sleep_timer_fire`) exits once the baton is back.
+2. **The holder's deadline**, swept once per tick, for what no exit completed. Every completion by the deadline is logged (WARN), and so is every exit that leaves a due holder to it (below): in Commit A none is reachable.
+
+**Completion is not delivery.** The exit *completes* the holder: the request's life ends and Keel is handed the response, before the next entry runs. Delivering it is Keel's: Keel makes one immediate write at completion, and owns what is left - partial writes, TLS segments (one per write call: over TLS only the status line goes out immediately), socket backpressure - on later loop ticks. Hull does not wait for delivery: that would couple VM scheduling to the network. The contract:
+- **Hull** ends the request's lifecycle and initiates the response at the first eligible exit, never waiting for the deadline.
+- **Keel** owns subsequent transport progress.
+- **Shutdown** follows the configured drain policy: with `--drain-timeout 0`, output still pending is not waited for.
+- **Non-reentrancy** is mandatory (below).
+F1 (the deadline-only release) is closed under this contract; full delivery is not an implicit responsibility of the exit.
 
 **While stopping** there is no flush, but there are exits: the pool's teardown runs the `done_fn` of
 each op that had finished, and such a resume can end a run, whose response `main` delivers. Its exit
@@ -390,9 +397,9 @@ segment per call and the status line is a segment of its own, so a buffered resp
 inside the completion; plaintext never redrives; on a completion loop the send is posted. (An earlier
 version said it can.) It can in Commit B, where a stream's bytes may all be out already, so the rules
 and the model allow for it. So the exit
-- runs only at the outermost level, on the loop thread, with no VM code and no op cleanup on the stack, checked in every build;
+- runs only at the outermost level, on the loop thread, with no VM code and no op cleanup on the stack. Checked in every build: not on the VM thread, and not while a Hull binding call is in progress (the runtime's binding depth; C reached from QuickJS otherwise - a finalizer, the module loader, the interrupt handler - is not counted, and reaches no detached resume). "No op cleanup on the stack" holds by placement: the exit is the last statement of `hl_async_ctx_resume_detached`, after the ctx and continuation were freed. An exit skipped under a binding call (reachable only if Keel cannot arm the 0 ms timer of a synchronous resume) is logged and leaves the holder to its deadline;
 - touches nothing of the entry that exited after the first completion;
-- is not re-entered: an entry nested in a completion leaves its holder to the deadline;
+- is not re-entered: an entry nested in a completion leaves its holder to the deadline (logged). In Commit A no holder can become due inside a completion - Keel does not dispatch from one over plaintext, TLS or a completion loop, and HTTP/2 has no held connection - so the guard is defensive; see "Commit B prerequisites" for when it is not;
 - completes at most one holder, so a chain of redispatches cannot hold the loop;
 - empties the slot before completing, and a hang-up empties it too, so neither path can use a freed holder.
 
@@ -404,7 +411,30 @@ and the model allow for it. So the exit
 
 *What can still be lost.* A response whose own entry never returns after ending its run, as on
 `main`; and one left to its deadline (a second in one entry, or ended in an entry nested in a
-completion), if that entry or the next never returns, or the server stops first.
+completion - neither reachable in Commit A), if that entry or the next never returns, or the server
+stops first. And, by the transport contract above, the part of a completed response Keel had not
+written yet: over TLS everything after the status line, and over plaintext what did not fit the socket
+buffer, when the next entry blocks (it then waits behind it), the `--vm-thread` hard ceiling ends the
+process, or a `--drain-timeout 0` shutdown stops the loop.
+
+*Tracked separately: output starvation in `--vm-thread` standby.* While the loop thread is in standby
+(an abandoned run's native call), Keel moves no output for connections it holds, a completed response's
+remaining segments included. This is not accepted as a permanent property of Hull, and is tracked as
+its own item; it is outside F1.
+
+*Commit B prerequisites.* In Commit B a stream's bytes may all be out inside a completion, so Keel may
+dispatch the connection's next request there, and a holder can become due inside a completion. The
+non-reentrancy guard then leaves that holder to its deadline, which is F1's behaviour again. Before
+Commit B lands, a nested holder must be completed promptly without re-entering the exit - for instance
+by the enclosing exit, after its completion returns, under a bound - and `EntryExit.tla` must model it.
+Non-reentrancy and timely completion are separate requirements; Commit B must meet both.
+
+*Tests.* `tests/hull/cap/test_due.c` (the slot: once, cleared by a hang-up, not under a binding call,
+not re-entered, a second holder refused - a death test in strict builds - and the detached resume's exit
+after cleanup); `tests/e2e_entry_exit.sh` (a run ended right before a blocking entry: plaintext whole,
+TLS and an 8 MB body started, then whole; the `--vm-thread` ceiling exit and a SIGTERM with drain 0 after
+a completed response; every leg without a deadline fallback and with every request object reclaimed).
+On the deadline-only baseline the same e2e fails its six timeliness checks.
 
 **The two models.** `ResponseOwner.tla` assumes what `EntryExit.tla` establishes, and the reverse:
 
