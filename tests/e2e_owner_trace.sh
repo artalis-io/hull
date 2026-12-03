@@ -161,16 +161,16 @@ try:
     if rt == "js":
         T1 = ("take_op", "wait conn=1"); D1 = ("wait conn=0",)
         for p, st, want, settle in [
-            ("/all", "200", seq(*T1, *D1, *D1, "op_resumed", "hold", "release", "due", "released"), .2),
-            ("/allerr", "500", seq(*T1, *D1, "op_resumed", "hold", "release", "due", "released"), .2),
-            ("/allwait", "200", seq(*T1, *D1, "op_resumed", "hold", *D1, "release", "due", "released"), .2),
+            ("/all", "200", seq(*T1, *D1, *D1, "op_resumed", "hold", "release", "released"), .2),
+            ("/allerr", "500", seq(*T1, *D1, "op_resumed", "hold", "release", "released"), .2),
+            ("/allwait", "200", seq(*T1, *D1, "op_resumed", "hold", *D1, "release", "released"), .2),
             ("/race", "200", seq(*T1, *D1, "op_resumed", "send"), .3),
             ("/race2", "200", seq(*T1, *D1, "op_resumed", "send"), .3),
             ("/unawaited", "200", seq(*T1, "op_resumed", "send"), .3),
             ("/unawaited2", "200", seq(*T1, "op_resumed", *T1, "op_resumed", "send"), .3),
             ("/undriven", "200", seq("send"), .15),
             ("/waitundriven", "200", seq(*T1, "op_resumed", "send"), .15),
-            ("/allundriven", "200", seq(*T1, *D1, "op_resumed", "hold", "release", "due", "released"), .2)]:
+            ("/allundriven", "200", seq(*T1, *D1, "op_resumed", "hold", "release", "released"), .2)]:
             r, o, none = scen(p, settle=settle); eq(p, (r, o), (st, [want]))
         eq("hang-up while the holder has it: gone", scen("/longall", hang=.3, settle=.5)[:2], ("hung", [seq(*T1, *D1, "op_resumed", "hold", "gone")]))
         for p, st in (("/early", "400"), ("/earlythrow", "500"), ("/earlytrip", "500")):
@@ -185,7 +185,7 @@ try:
         c = conn(); a = len(lines()); r = []
         for p in (b"/all", b"/wait", b"/all", b"/sync"):
             c.sendall(b"GET %s HTTP/1.1\r\nHost: x\r\n\r\n" % p); r.append(c.recv(9999).split(b" ")[1].decode())
-        time.sleep(.2); o, none = owners(lines()[a:]); eq("keep-alive after a release: each request its own, once", (r, [k[-1] for k in o], none), (["200"] * 4, ["released", "send", "released", "send"], []))
+        time.sleep(.2); o, none = owners(lines()[a:]); eq("keep-alive after a release: each request its own, once", (r, [k[-1] for k in o], none), (["200"] * 4, ["released", "send", "released", "send"], ["exit", "exit"]))
         c.close(); req("/foreign1"); r, o, none = scen("/foreign2", settle=.3)
         eq("another run's wait belongs to no request and takes nothing", (r, o, none), ("200", [seq("send")], ["wait conn=0"]))
     eq("hang-up during a wait: gone, never answered", scen("/long", hang=.25, settle=.5)[:2], ("hung", [seq("take_op", "wait conn=1", "gone")]))

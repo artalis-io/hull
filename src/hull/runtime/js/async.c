@@ -321,11 +321,14 @@ typedef struct {
     HlAllocator  *alloc;
     int           outcome;  /* HL_JS_HOLD_*, or 0: send what res holds */
     int           limit;    /* an error outcome is the run's time limit (503) */
+    HlDue         due;      /* in js->base.due while RELEASING, if it is free */
+    HlAsyncCtx   *actx;
 } HlJsHoldCont;
 
 static void hl_js_hold_detach(HlJsHoldCont *h)
 {
     if (h->run) h->run->hold = NULL;
+    hl_due_clear(&h->js->base.due, &h->due);
 }
 
 static void hl_js_hold_resume(HlAsyncCont *self, void *driver)
@@ -395,14 +398,22 @@ static int hl_js_hold_arm(HlJS *js, KlHttpConn *conn, KlHttpRequest *req,
     return 0;
 }
 
-/* The hold's deadline, set by hl_js_hold_release: complete it from the event
- * loop, outside any frame - Keel sends the response, and may serve the
- * connection's next request from inside this call. */
+/* The one release: Keel sends the response, and may serve the connection's
+ * next request from inside this call. Off the slot already. */
+static void hl_js_hold_complete(HlDue *d)
+{
+    HlAsyncCtx *actx = ((HlJsHoldCont *)(void *)((char *)d - offsetof(HlJsHoldCont, due)))->actx;
+    hl_net_op_complete(actx->net_ctx, (HlSuspendOp *)&actx->op);
+}
+
+/* The fallback, for what no exit completed. */
 static void hl_js_hold_due(KlAsyncOp *op, void *user_data)
 {
-    HlAsyncCtx *actx = (HlAsyncCtx *)user_data;
-    HL_OWNER_NOTE(&((HlJsHoldCont *)actx->cont)->life->owner, "due");
-    hl_net_op_complete(actx->net_ctx, (HlSuspendOp *)op);
+    HlJsHoldCont *h = (HlJsHoldCont *)((HlAsyncCtx *)user_data)->cont;
+    (void)op;
+    HL_OWNER_NOTE(&h->life->owner, "deadline");
+    hl_due_clear(&h->js->base.due, &h->due);
+    hl_js_hold_complete(&h->due);
 }
 
 /* @p run is over: the loop completes its hold op, after which @p outcome is
@@ -417,6 +428,9 @@ static void hl_js_hold_release(HlAsyncCtx *hold, int outcome)
     /* Decided now, from this run's flags: by the time the loop sends, another
      * run may have re-armed them. */
     h->limit = outcome == HL_JS_HOLD_ERROR && hl_js_run_once_hit_limit(h->js, h->run);
+    h->actx = hold;
+    h->due.complete = hl_js_hold_complete;
+    hl_due_set(&h->js->base.due, &h->due);
     hold->op.on_deadline = hl_js_hold_due;
     hold->op.deadline_ms = 1;   /* past */
 }
@@ -1433,6 +1447,7 @@ HlAsyncCont *hl_js_async_cont_create(HlJS *js,
     jc->base.cancel              = hl_js_async_cancel;
     jc->base.destroy             = hl_js_async_destroy;
     jc->base.set_handler_promise = hl_js_async_cont_set_handler_promise_impl;
+    jc->base.due    = &js->base.due;
     jc->js          = js;
     jc->resolve     = resolve;
     jc->reject      = reject;
@@ -1565,13 +1580,15 @@ static void js_sleep_timer_fire_vmt_job(void *ud)
 }
 static void js_sleep_timer_fire(void *user)
 {
+    HlDueSlot *due = &((HlJsSleepTimer *)user)->js->base.due;
     HlVmThread *vmt = ((HlJsSleepTimer *)user)->js->base.vm_thread;
     if (vmt && !hl_vmt_on_vm_thread(vmt)) {
         js_sleep_timer_fire_vmt_args a = { user };
         (void)hl_vmt_run(vmt, js_sleep_timer_fire_vmt_job, &a, NULL, NULL);
-        return;
+    } else {
+        js_sleep_timer_fire_impl(user);
     }
-    js_sleep_timer_fire_impl(user);
+    hl_due_exit(due);   /* the baton is back */
 }
 
 static void js_sleep_timer_fire_impl(void *user)

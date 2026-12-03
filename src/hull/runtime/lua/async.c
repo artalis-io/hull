@@ -958,6 +958,7 @@ HlAsyncCont *hl_lua_async_cont_create(HlLua *lua, HlAllocator *alloc,
     lc->lua         = lua;
     lc->alloc       = alloc;
     lc->push_result = push_result;
+    lc->base.due    = &lua->base.due;
     lc->life        = lua->active_life;
     lc->holds       = 0;
     /* Every wait of a request with its connection takes it here, a parked

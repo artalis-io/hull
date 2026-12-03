@@ -266,12 +266,12 @@ static int js_call_enter(JSContext *ctx, void *opaque, JSEmbedderCall *call)
         hl_js_budget_throw(ctx);
         return -1;
     }
+    js->meter_depth++;   /* also the exit's guard (shared/due.h) */
     call->w[3] = js->max_instructions > 0;
     if (call->w[3]) {
         HlMeterMark m;
         call->w[2] = js_meter_reading(js, ctx);
         hl_meter_begin(&m, js->meter.mode != 0);
-        js->meter_depth++;
         call->w[0] = m.t0;
         call->w[1] = m.x0;
         call->w[4] = m.c0;
@@ -284,10 +284,9 @@ static JSValue js_call_leave(JSContext *ctx, void *opaque,
                              JSEmbedderCall *call, JSValue ret)
 {
     HlJS *js = (HlJS *)opaque;
+    js->meter_depth--;
     if (!call->w[3])
         return ret;
-    if (js->meter_depth > 0)
-        js->meter_depth--;
     if (js->budget_tripped)
         return ret;
     int64_t charged = (int64_t)(js_meter_reading(js, ctx) - call->w[2]);
@@ -1308,6 +1307,8 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
 
     /* Store HlJS pointer in context opaque for C functions to access */
     JS_SetContextOpaque(js->ctx, js);
+    js->base.due.vmt = &js->base.vm_thread;
+    js->base.due.bindings = &js->meter_depth;
 
     /* The internal store, before any module registers into it. */
     {

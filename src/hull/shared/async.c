@@ -9,6 +9,9 @@
  */
 
 #include "hull/shared/lifecycle_stats.h"
+#include "hull/shared/due.h"
+#include "hull/shared/req_owner.h"
+#include "hull/cap/vm_thread.h"
 #include "hull/shared/async.h"
 #include "hull/utils/alloc.h"
 #include "hull/net_backend.h"
@@ -43,6 +46,32 @@ void hl_async_teardown_run(HlAsyncTeardown **list, HlAsyncBackendCtx *loop)
         hl_async_teardown_unlink(t);
         if (t->stop) t->stop(t, loop);
     }
+}
+
+/* ── A finished response (shared/due.h) ──────────────────────────────── */
+
+void hl_due_set(HlDueSlot *s, HlDue *d)
+{
+    if (s && !s->due) s->due = d;
+}
+
+void hl_due_clear(HlDueSlot *s, const HlDue *d)
+{
+    if (s && s->due == d) s->due = NULL;
+}
+
+void hl_due_exit(HlDueSlot *s)
+{
+    if (!s || !s->due) return;
+    if (s->vmt && *s->vmt && hl_vmt_on_vm_thread(*s->vmt)) return;
+    if (s->bindings && *s->bindings > 0) return;
+    if (s->completing) return;
+    HlDue *d = s->due;
+    s->due = NULL;
+    HL_OWNER_NOTE(NULL, "exit");
+    s->completing = 1;
+    d->complete(d);   /* may free the holder, and the slot's runtime stays */
+    s->completing = 0;
 }
 
 /* ── KlAsyncOp callbacks ──────────────────────────────────────────── */
@@ -179,12 +208,16 @@ void hl_async_ctx_resume_detached(HlAsyncCtx *ctx)
     if (!ctx || !ctx->cont) return;
     hl_async_teardown_unlink(&ctx->track);
 
+    HlDueSlot *due = ctx->cont->due;
     ctx->cont->resume(ctx->cont, ctx->driver);
 
     if (ctx->free_driver && ctx->driver)
         ctx->free_driver(ctx->driver);
     ctx->cont->destroy(ctx->cont);
     hl_async_ctx_release(ctx);
+    /* The entry is over: hand finished responses to Keel (on the VM thread
+     * this does nothing, and the loop-side caller does). Last: ctx is gone. */
+    hl_due_exit(due);
 }
 
 void hl_async_ctx_cancel(HlAsyncCtx *ctx)
