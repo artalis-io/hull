@@ -412,6 +412,9 @@ static void hl_js_hold_due(KlAsyncOp *op, void *user_data)
     HlJsHoldCont *h = (HlJsHoldCont *)((HlAsyncCtx *)user_data)->cont;
     (void)op;
     HL_OWNER_NOTE(&h->life->owner, "deadline");
+    /* No exit took it (shared/due.h lists when): the fallback, made visible. */
+    log_warn("[hull:c] a finished response was handed to Keel by its "
+             "deadline, not at the exit of its entry");
     hl_due_clear(&h->js->base.due, &h->due);
     hl_js_hold_complete(&h->due);
 }

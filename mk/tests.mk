@@ -1809,6 +1809,12 @@ e2e-hold-outcome: $(BUILDDIR)/hull
 	sh tests/e2e_hold_outcome.sh
 # Every request is reclaimed: live request objects return to what the asking
 # request holds (hull._testLifecycleStats, HULL_TEST_LIFECYCLE=1).
+# A finished response is completed at the exit of its entry, not left to its
+# deadline: before a blocking next entry, a --vm-thread ceiling exit, and a
+# SIGTERM with drain 0 (D1a "Release", F1). Needs HULL_TEST_NATIVE_SLEEP.
+.PHONY: e2e-entry-exit
+e2e-entry-exit: $(BUILDDIR)/hull
+	sh tests/e2e_entry_exit.sh
 .PHONY: e2e-lifecycle
 e2e-lifecycle: $(BUILDDIR)/hull
 	sh tests/e2e_lifecycle.sh

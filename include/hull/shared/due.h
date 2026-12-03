@@ -3,12 +3,35 @@
  * Design: docs/design/gateway_server_gaps.md D1a "Release"; model:
  * docs/design/tla/EntryExit.tla. Implementation: shared/async.c.
  *
- * A holder whose response is final (req_owner.h RELEASING) takes its runtime's
- * slot, and its op's deadline is set as the fallback. It is completed at the
- * EXIT of the outermost Hull entry - on the loop thread, no VM code and no op
- * cleanup on the stack - or by that deadline. Each empties the slot first, and
- * so does a hang-up, so neither can use a freed holder. One slot: a second
- * holder in one entry is its deadline's.
+ * Contract. A holder whose response is final (req_owner.h RELEASING) takes
+ * its runtime's slot, and its op's deadline is set as the fallback. It is
+ * COMPLETED - the request's life ends and Keel is handed the response - at
+ * the exit of the outermost Hull entry, or by that deadline if no exit took
+ * it. Completion is not delivery: Keel then owns the transport (partial
+ * writes, TLS segments, backpressure) on later loop ticks, and a shutdown
+ * follows the configured drain policy (0 = pending output is not waited for).
+ *
+ * Where the exit runs. A holder becomes due only at the end of a detached JS
+ * resume, and every detached resume ends in hl_async_ctx_resume_detached,
+ * whose last statement is the exit (the op's ctx and continuation already
+ * freed). On the VM thread (--vm-thread: hull.sleep's timer resumes there)
+ * the exit does nothing, and the loop-side caller exits once the baton is
+ * back (js_sleep_timer_fire).
+ *
+ * The guards, and what they see. The exit does nothing (the holder waits for
+ * its deadline, with a WARN) when:
+ *   - it runs on the VM thread (above: the loop-side exit follows);
+ *   - a Hull binding call is in progress (`bindings`, the runtime's count of
+ *     binding calls; it does not see C reached from QuickJS otherwise - a
+ *     finalizer, the module loader, the interrupt handler - from none of
+ *     which a detached resume is reached);
+ *   - a completion is running (`completing`): the exit is not re-entered.
+ *     No holder can become due inside a completion in Commit A (Keel does not
+ *     redispatch from it); Commit B must provide timely completion for one
+ *     that can (D1a "Commit B prerequisites").
+ * One slot: a second due holder in one entry cannot happen (D1a "Several
+ * holders in one entry"); if it did, hl_due_set refuses it and it waits for
+ * its deadline (a strict build stops).
  *
  * The baton's holder only. SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -32,7 +55,8 @@ typedef struct HlDueSlot {
     int completing;
 } HlDueSlot;
 
-void hl_due_set(HlDueSlot *s, HlDue *d);
+/* 1: @p d is in the slot; 0: the slot was taken (d waits for its deadline). */
+int hl_due_set(HlDueSlot *s, HlDue *d);
 void hl_due_clear(HlDueSlot *s, const HlDue *d);   /* no-op for another's */
 /* The exit of an entry. Does nothing on the VM thread, or under a binding call
  * (an op that app code completed may resume inside it). Touch nothing the

@@ -12,6 +12,7 @@
 #include "hull/shared/due.h"
 #include "hull/shared/req_owner.h"
 #include "hull/cap/vm_thread.h"
+#include "log.h"
 #include "hull/shared/async.h"
 #include "hull/utils/alloc.h"
 #include "hull/net_backend.h"
@@ -50,9 +51,17 @@ void hl_async_teardown_run(HlAsyncTeardown **list, HlAsyncBackendCtx *loop)
 
 /* ── A finished response (shared/due.h) ──────────────────────────────── */
 
-void hl_due_set(HlDueSlot *s, HlDue *d)
+int hl_due_set(HlDueSlot *s, HlDue *d)
 {
-    if (s && !s->due) s->due = d;
+    if (!s) return 0;
+    if (s->due) {
+        HL_OWNER_NEVER("a second holder became due in one entry");
+        log_warn("[hull:c] a finished response waits for its deadline: "
+                 "another is already due in this entry");
+        return 0;
+    }
+    s->due = d;
+    return 1;
 }
 
 void hl_due_clear(HlDueSlot *s, const HlDue *d)
@@ -64,8 +73,20 @@ void hl_due_exit(HlDueSlot *s)
 {
     if (!s || !s->due) return;
     if (s->vmt && *s->vmt && hl_vmt_on_vm_thread(*s->vmt)) return;
-    if (s->bindings && *s->bindings > 0) return;
-    if (s->completing) return;
+    if (s->bindings && *s->bindings > 0) {
+        /* Reached only if an op resumes synchronously inside a binding call
+         * (Keel could not arm its 0 ms timer): its deadline completes it. */
+        HL_OWNER_NOTE(NULL, "exit-under-binding");
+        log_warn("[hull:c] a finished response waits for its deadline: its "
+                 "run ended inside a binding call");
+        return;
+    }
+    if (s->completing) {
+        HL_OWNER_NOTE(NULL, "exit-nested");
+        log_warn("[hull:c] a finished response waits for its deadline: its "
+                 "run ended inside another response's completion");
+        return;
+    }
     HlDue *d = s->due;
     s->due = NULL;
     HL_OWNER_NOTE(NULL, "exit");
