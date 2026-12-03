@@ -467,9 +467,22 @@ things: the owner says nothing about which context a continuation runs in (#1268
 
 **A parked body read** (`req.multipart()`) takes the connection as an op does, but nothing is
 suspended and nothing owes it a resume: the client may never send the rest. A run that ends with
-only such a read left does not wait for it (O20). One case is not changed by this work: a handler
-that leaves a read parked in the frame that dispatched it is never answered, today and after it.
-That is an existing defect, and the model's rule is what its fix must do.
+only such a read left does not wait for it (O20): the read is dropped (`read_left`) and the frame
+answers - at the end of a resume, of a multipart pump, and of the dispatch frame, which then tells
+Keel the response is ready (`kl_http_request_send_response`, the partner of `await_body`). Before
+this work a handler that settled in its dispatch frame with a read parked was never answered, and
+the read ran app code after it (review R1, present on `main`).
+
+*A run still pending on a promise Hull does not drive* is over too when its only continuation is a
+parked read **no code reacts to** (review L1): that read is not something it waits on. Hull asks the
+engine (`JS_PromiseIsHandled`, QuickJS patch 0013, read-only), and trusts only the negative: a
+promise never handled has nothing attached, so its settlement can run nothing. A handled promise
+(awaited, or with a `.then`) may or may not still have a waiter, and keeps the wait: an awaited read
+waits for the body, and a read with a `.then` behaves as before (it waits, and a run still pending
+when it resumes is answered 500, audit 20). A read dropped this way leaves the run waiting only on a
+promise Hull does not drive, so the request is answered as the handler left it (frame_end, `FREE`:
+send) - from the dispatch frame, and from a pump, where the 500 is kept for every other undriven
+wait.
 
 **API changes this requires**
 - **`res.stream()` is refused with code `busy` while an op of the request holds the connection** (`OP`). Such an op was started before the stream and not yet awaited. Open the stream first, or await the op. This replaces "the hold is handed over when that op resumes", and is what makes `close()` always release the connection. After `Promise.all` or any wait, opening works (`FREE` or `HOLDER`).
