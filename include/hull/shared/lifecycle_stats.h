@@ -29,4 +29,22 @@ __attribute__((weak)) HlLifecycleStats hl_lifecycle;
 
 #define HL_LC_ADD(field, n) ((void)(hl_lifecycle.field += (n)))
 
+#include <stdio.h>
+#include <stdlib.h>
+
+/* At the end of teardown, under HULL_TEST_LIFECYCLE=1: one stderr line with
+ * every live count, so a test can check shutdown reclaimed everything (all
+ * zero). Numbers only. Prints nothing otherwise. */
+static inline void hl_lifecycle_report_exit(void)
+{
+    const char *e = getenv("HULL_TEST_LIFECYCLE");
+    if (!e || e[0] != '1' || e[1] != '\0') return;
+    const HlLifecycleStats *s = &hl_lifecycle;
+    fprintf(stderr, "[hull:lifecycle] at exit: lives=%ld runs=%ld js_conts=%ld "
+            "mp_conts=%ld lua_conts=%ld holds=%ld async_ctxs=%ld "
+            "unended=%ld\n", s->lives, s->runs, s->js_conts, s->mp_conts,
+            s->lua_conts, s->holds, s->async_ctxs, s->lives_made - s->lives_ended);
+    fflush(stderr);
+}
+
 #endif /* HL_SHARED_LIFECYCLE_STATS_H */

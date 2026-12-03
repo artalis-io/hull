@@ -17,6 +17,9 @@
 #               while the loop still drains, and the release then answers 500
 #               from the loop; elsewhere the loop has stopped first.)
 #
+# Every server here stops on SIGTERM and must reclaim everything: its
+# "[hull:lifecycle] at exit" line (HULL_TEST_LIFECYCLE=1) reads all zero.
+#
 # Usage: sh tests/e2e_owner_events.sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
 set -u
@@ -66,16 +69,22 @@ def check(name, cond, got):
 def start(extra, tag):
     s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
     P = subprocess.Popen([hull, w + "/app.js", "-p", str(port), "-d", w + "/x-%s.db" % tag] + extra,
-                         env=dict(os.environ, HULL_TEST_NATIVE_SLEEP="1"),
+                         env=dict(os.environ, HULL_TEST_NATIVE_SLEEP="1", HULL_TEST_LIFECYCLE="1"),
                          stdout=open(w + "/log-" + tag, "w"), stderr=subprocess.STDOUT)
     for _ in range(100):
         try: socket.create_connection(("127.0.0.1", port)).close(); break
         except OSError: time.sleep(0.1)
     return P, port
-def stop(P):
+import re
+def stop(P, tag):
     P.terminate()
-    try: return P.wait(10)
-    except subprocess.TimeoutExpired: P.kill(); P.wait(5); return "killed"
+    try: rc = P.wait(10)
+    except subprocess.TimeoutExpired: P.kill(); P.wait(5); rc = "killed"
+    m = re.findall(r"\[hull:lifecycle\] at exit: (.*)", open(w + "/log-" + tag, errors="replace").read())
+    counts = dict(kv.split("=") for kv in m[-1].split()) if m else None
+    check("[%s] shutdown reclaimed every request object" % tag,
+          counts is not None and all(v == "0" for v in counts.values()), m[-1] if m else "no exit line")
+    return rc
 def readall(c, t=8):
     c.settimeout(t); g = b""
     try:
@@ -105,7 +114,7 @@ try:
     g = get(port, "/late")
     check("late-read: the left read never ran app code after the answer", g.endswith(b"late=0"), g[-30:])
 finally:
-    stop(P)
+    stop(P, "a")
 
 # f2: limits per run.
 P, port = start(["--max-instructions", "1000000", "--max-run-ms", "200"], "b")
@@ -115,14 +124,14 @@ try:
     g = get(port, "/f2hold")
     check("f2-hold: a time-limit trip under the hold is answered 503", g.startswith(b"HTTP/1.1 503"), g[:40])
 finally:
-    stop(P)
+    stop(P, "b")
 
 # teardown under the hold.
 P, port = start(["--drain-timeout", "0", "--workers", "1"], "c")
 c = socket.create_connection(("127.0.0.1", port))
 c.sendall(b"GET /teardown HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
 time.sleep(0.5)
-rc = stop(P)
+rc = stop(P, "c")
 g = readall(c, 15); c.close()
 check("teardown: the server exits cleanly", rc == 0, rc)
 def complete_or_none(g):
