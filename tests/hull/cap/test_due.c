@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef HL_OWNER_STRICT
+#include "hull/shared/req_owner.h"   /* hl_owner_fds_: the strict-abort log */
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -78,6 +79,9 @@ UTEST(due, second_holder_stops_a_strict_build) {
     ASSERT_TRUE(pid >= 0);
     if (pid == 0) {
         signal(SIGABRT, SIG_DFL);
+        /* This abort is the expected one: kept out of the strict-abort log a
+         * qualification run counts (HULL_OWNER_STRICT_LOG, opened at load). */
+        if (hl_owner_fds_[0] >= 0) { close(hl_owner_fds_[0]); hl_owner_fds_[0] = -1; }
         HlDueSlot s; memset(&s, 0, sizeof s);
         TDue a, b; t_init(&a, &s); t_init(&b, &s);
         (void)hl_due_set(&s, &a.due);
