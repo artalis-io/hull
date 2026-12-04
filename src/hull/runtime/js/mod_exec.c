@@ -297,7 +297,7 @@ static JSValue exec_run_broker(JSContext *ctx, HlJS *js, const char *name,
         JS_FreeValue(ctx, fns[1]);
         JS_FreeValue(ctx, promise);
         hl_async_ctx_free(actx);
-        return JS_ThrowInternalError(ctx, "exec.run: out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowInternalError(ctx, "exec.run: out of memory");
     }
     actx->cont = cont;
     actx->detached = (hl_js_cont_suspend_conn(cont) == NULL);
@@ -863,7 +863,7 @@ static JSValue stream_park(JSContext *ctx, HlExecStream *s, JSValueConst self, i
         JS_FreeValue(ctx, fns[1]);
         JS_FreeValue(ctx, promise);
         hl_async_ctx_free(actx);
-        return JS_ThrowOutOfMemory(ctx);
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowOutOfMemory(ctx);
     }
     actx->cont = cont;
     actx->detached = (hl_js_cont_suspend_conn(cont) == NULL);

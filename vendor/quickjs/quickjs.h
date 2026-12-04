@@ -934,6 +934,11 @@ typedef enum JSPromiseStateEnum {
 JSValue JS_NewPromiseCapability(JSContext *ctx, JSValue *resolving_funcs);
 JSPromiseStateEnum JS_PromiseState(JSContext *ctx, JSValue promise);
 JSValue JS_PromiseResult(JSContext *ctx, JSValue promise);
+/* HULL PATCH 0013: 1 if a reaction was ever attached to the promise (then /
+   catch / finally / await / Promise.all and kin, or adoption by a resolve),
+   0 if never, -1 if it is not a promise. Read-only; see
+   docs/quickjs_patches.md. */
+int JS_PromiseIsHandled(JSContext *ctx, JSValueConst promise);
 
 /* is_handled = TRUE means that the rejection is handled */
 typedef void JSHostPromiseRejectionTracker(JSContext *ctx, JSValueConst promise,

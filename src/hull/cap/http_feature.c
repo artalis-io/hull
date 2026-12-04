@@ -65,6 +65,12 @@ __attribute__((weak)) void hl_js_http_resume_error(struct HlJS *rt,
     (void)rt; (void)conn; (void)req;
 }
 
+__attribute__((weak)) void hl_js_http_resume_error_limit(struct HlJS *rt,
+        struct KlHttpConn *conn, struct KlHttpRequest *req, int limit)
+{
+    (void)rt; (void)conn; (void)req; (void)limit;
+}
+
 __attribute__((weak)) void hl_http_ws_registry_free(void *ws_registry)
 {
     (void)ws_registry;

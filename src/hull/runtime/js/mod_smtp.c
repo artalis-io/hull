@@ -367,7 +367,7 @@ static JSValue js_smtp_send(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, rf[0]); JS_FreeValue(ctx, rf[1]);
         JS_FreeValue(ctx, promise);
         hl_smtp_op_free(op); hl_async_ctx_free(actx);
-        result = JS_ThrowInternalError(ctx, "smtp.send: out of memory");
+        result = JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowInternalError(ctx, "smtp.send: out of memory");
         goto cleanup;
     }
     KlHttpConn *oconn = hl_js_cont_suspend_conn(cont);   /* NULL: detached */

@@ -78,6 +78,21 @@ rc=$(hull_rc "$WORK/pc/app")
 [ "$rc" = 7 ] || fail "pure-compute app should exit 7, got $rc"
 pass "pure-compute (preset) builds on the default base + runs (exit 7)"
 
+# ── 3a. the same in JS: the JS runtime's base objects link without the web
+# bindings. hl_js_entry_park (runtime/js/async.c) calls into the web layer's
+# multipart reader (hl_js_drop_unwaited_read); a compute app composes no web
+# bindings, so only the base's weak default (http_weakstub.c) can satisfy it.
+# Missing it, every JS compute app failed to link (combined-candidate
+# qualification, the HL_ENABLE_HTTP=0 leg).
+mkdir -p "$WORK/pcjs"
+printf 'import { app } from "hull:app";\napp.manifest({ modules: [] });\napp.main(() => 7);\n' > "$WORK/pcjs/app.js"
+if ! out=$("$HULL" build --no-verify-platform --flavor=pure-compute "$WORK/pcjs" -o "$WORK/pcjs/app" 2>&1); then
+    fail "pure-compute JS app should build (web-binding references need the base's weak defaults): $out"
+fi
+rc=$(hull_rc "$WORK/pcjs/app")
+[ "$rc" = 7 ] || fail "pure-compute JS app should exit 7, got $rc"
+pass "pure-compute JS app links without the web bindings + runs (exit 7)"
+
 # ── 3b. a built CLI binary's bare arguments are the app's ──────────────
 # A built binary takes no entry argument, so `./app alpha -x` hands the app
 # ["alpha", "-x"]. Both entry points: the Keel-free runner (serve_cli.c, a

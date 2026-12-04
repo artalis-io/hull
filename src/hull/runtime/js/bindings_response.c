@@ -548,7 +548,16 @@ JSValue hl_js_make_response(HlJS *js, KlHttpResponse *res)
 /* ── HTTP-feature seam: 500-error response ──────────────────────────── */
 /* Strong override for the JS runtime. Extracted from js/dispatch.c +
  * js/async.c so those core objects hold no kl_http_response_* refs. */
+static void js_error_response(struct HlJS *js, struct KlHttpResponse *res,
+                              int limit);
+
 void hl_js_http_error_response(struct HlJS *js, struct KlHttpResponse *res)
+{
+    js_error_response(js, res, js && hl_js_run_hit_limit(js));
+}
+
+static void js_error_response(struct HlJS *js, struct KlHttpResponse *res,
+                              int limit)
 {
     /* Whatever the handler set is dropped: its Set-Cookie / Location, a
      * second Content-Type (audit 10). The headers earlier middleware set
@@ -558,8 +567,7 @@ void hl_js_http_error_response(struct HlJS *js, struct KlHttpResponse *res)
      * its time and it was not enough, which is not a bug in the request. */
     static const char limit_body[] =
         "Service Unavailable: the request exceeded its time limit";
-    if (js && js->budget_tripped && js->budget_timed_out &&
-        !js->budget_txn_failed)
+    if (js && limit)
         hl_res_base_error_reset(&js->res_bases, res, 503, limit_body,
                                 sizeof limit_body - 1);
     else if (js)
@@ -580,6 +588,13 @@ void hl_js_http_resume_send(struct HlJS *js, struct KlHttpConn *conn,
     hl_js_res_answered(js, res);   /* answered: its kept headers go */
     if (res && res->body_mode == KL_HTTP_BODY_STREAM)
         kl_http_response_end_stream(res);
+    kl_http_request_send_response(req);
+}
+
+void hl_js_http_resume_error_limit(struct HlJS *js, struct KlHttpConn *conn,
+                                   struct KlHttpRequest *req, int limit)
+{
+    js_error_response(js, kl_http_conn_response(conn), limit);
     kl_http_request_send_response(req);
 }
 

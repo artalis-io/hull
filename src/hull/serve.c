@@ -32,6 +32,7 @@
  * runtime #ifdef - under RUNTIME=lua / HL_ENABLE_JS=0 the declaration would
  * disappear and the call become an implicit declaration (an error on GCC 14). */
 #include "hull/shared/cli_log.h"
+#include "hull/shared/lifecycle_stats.h"
 #include "hull/shared/build_plugin.h"
 #include "hull/shared/generation.h"
 #include "hull/shared/app_entry.h"
@@ -3421,6 +3422,9 @@ static void hl_serve_teardown_after_serve(HlServerState *s)
     /* The sealed manifest arena is unmapped at the end of
      * hl_serve_cleanup (always run after this), not here: the pool and
      * the server it frees first still alias policy in the arena. */
+
+    /* Everything per-request is gone by now (tests: HULL_TEST_LIFECYCLE=1). */
+    hl_lifecycle_report_exit();
 }
 
 /* Build a NULL-terminated env_allowlist from the manifest. The returned

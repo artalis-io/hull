@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/shared/lifecycle_stats.h"
 #include "hull/runtime/js.h"
 #include "internal.h"
 #include "db_wait.h"   /* hl_js_db_refuse_wait */
@@ -45,7 +46,7 @@ struct HlJsAsyncCont {
     HlJsPushResultFn  push_result;  /* NULL = no result (sleep) */
     KlHttpConn           *conn;         /* connection to resume (NULL = detached) */
     KlHttpRequest    *req;          /* request for kl_http_request_send_response (transition to SENDING) */
-    int               holds;        /* this op has `conn` suspended (life->held) */
+    int               holds;        /* this op took `conn` (req_owner.h OP) */
     void             *timer_ctx;    /* HlJSTimer* if running in a timer callback */
     /* Generic "handler finally completed" hook (subsystem-agnostic). Lets a
      * dispatch site defer teardown that must not run while the handler is
@@ -69,13 +70,14 @@ static void hl_js_cont_unattach(HlJsAsyncCont *jc)
         jc->life->attached--;
 }
 
-/* The op no longer has the connection suspended: Keel retired it (its
- * resume, or a cancel), or it was never armed. Idempotent. */
-static void hl_js_cont_unhold(HlJsAsyncCont *jc)
+/* The op no longer has the connection suspended: Keel retired it (its resume:
+ * hl_owner_op_resumed; a cancel: hl_owner_gone), or it was never armed
+ * (hl_owner_undo_op). Idempotent. */
+static void hl_js_cont_unhold(HlJsAsyncCont *jc, int (*how)(HlReqOwner *))
 {
     if (!jc->holds) return;
     jc->holds = 0;
-    if (jc->life) jc->life->held = 0;
+    if (jc->life) HL_OWNER_EXPECT(how(&jc->life->owner));
 }
 
 KlHttpConn *hl_js_cont_suspend_conn(HlAsyncCont *cont)
@@ -107,7 +109,7 @@ void hl_js_timer_reschedule(HlJSTimer *t);
 
 static void hl_js_run_once_release(HlJsRunOnce *o)
 {
-    if (o && --o->refs <= 0) free(o);
+    if (o && --o->refs <= 0) { HL_LC_ADD(runs, -1); free(o); }
 }
 
 /* An earlier continuation of the same handler run that has not been given
@@ -122,7 +124,8 @@ void hl_js_run_wire(HlJsRunLink *last, JSContext *ctx, JSValue promise,
     if (!once) {
         once = (HlJsRunOnce *)malloc(sizeof *once);
         if (once) {
-            once->refs = 0; once->done = 0; once->tripped = 0;
+            HL_LC_ADD(runs, 1);
+            once->refs = 0; once->done = 0; once->tripped = 0; once->timed_out = 0;
             once->txn_held = 0; once->hold = NULL;
         }
     }
@@ -190,7 +193,7 @@ HlJsRunOnce *hl_js_run_attach(HlJS *js, JSValue promise)
     if (!run) return NULL;
     /* Over budget already: the handler's promise never settles, so the
      * first continuation to resume finishes the run as failed. */
-    if (js->budget_tripped) run->tripped = 1;
+    hl_js_run_mark_tripped(js, run);
     run->refs++;
     return run;
 }
@@ -198,7 +201,7 @@ HlJsRunOnce *hl_js_run_attach(HlJS *js, JSValue promise)
 void hl_js_run_drop(HlJS *js, HlJsRunOnce *run)
 {
     if (!run) return;
-    if (js->budget_tripped) run->tripped = 1;
+    hl_js_run_mark_tripped(js, run);
     hl_js_run_once_release(run);
 }
 
@@ -206,7 +209,7 @@ void hl_js_run_drop(HlJS *js, HlJsRunOnce *run)
  * resume)? Marks the run when it is the current resume that tripped. */
 static int hl_js_run_tripped(HlJS *js, HlJsRunLink *link)
 {
-    if (js->budget_tripped && link->once) link->once->tripped = 1;
+    hl_js_run_mark_tripped(js, link->once);
     return js->budget_tripped || (link->once && link->once->tripped);
 }
 
@@ -229,20 +232,63 @@ static void hl_js_cli_main_trip(HlJS *js, const char *why)
         hl_async_backend()->stop(js->base.async_ctx);
 }
 
-int hl_js_conn_held_elsewhere(HlJS *js, KlHttpConn *conn)
+/* May this resume's frame answer its request? Only with the connection free:
+ * anything else would answer over a suspended op, or the next request. */
+const char *hl_js_run_once_reason(const HlJS *js, const HlJsRunOnce *once)
 {
-    if (!conn || !hl_net_op_holder(js->base.net_ctx, (HlReqHandle *)conn))
+    if (once && once->txn_held)
+        return "the run waited holding a database transaction";
+    if (once && once->tripped)
+        return once->timed_out ? HL_RUN_TIME_LIMIT_MSG : "instruction limit exceeded";
+    return hl_js_trip_reason(js);
+}
+
+int hl_js_frame_may_send(HlJS *js, KlHttpConn *conn, const HlReqLife *life)
+{
+    /* Keel's own view first, in every build: the record must agree with it
+     * (ResponseOwner.tla OwnerIsKeels), and if it ever did not, answering
+     * over a live suspension is the recycled-slot class (audits 6 H3, 8 H1).
+     * A strict build stops; a release build refuses to send. */
+    if (conn && hl_net_op_holder(js->base.net_ctx, (HlReqHandle *)conn)) {
+        HL_OWNER_NEVER("answering over an op Keel still has suspended");
+        log_error("[hull:c] a resumed request's connection is suspended by an "
+                  "operation its run does not own; nothing is sent from this "
+                  "resume");
         return 0;
-    log_error("[hull:c] a resumed request's connection is suspended by an "
-              "operation its run does not own; its response is left to that "
-              "operation's completion");
+    }
+    if (life && hl_owner_frame_end(life->owner, 1) == HL_FRAME_SEND) return 1;
+    HL_OWNER_NEVER("a resume may not answer");
+    log_error("[hull:c] a resumed request's connection is not its run's to "
+              "answer; nothing is sent from this resume");
+    return 0;
+}
+
+int hl_js_drop_left_read(HlReqLife *life)
+{
+    if (!life || !hl_req_life_live(life) || life->owner != HL_OWNER_OP)
+        return 0;
+    if (!life->read_holds || life->attached != 0)
+        return 0;
+    void (*drop)(void *) = life->read_drop;
+    void *rctx = life->read_ctx;
+    *life->read_holds = 0;
+    life->read_holds = NULL;
+    life->read_drop = NULL;
+    life->read_ctx = NULL;
+    HL_OWNER_EXPECT(hl_owner_read_left(&life->owner));
+    life->read_dropped = 1;
+    if (drop) drop(rctx);   /* unlinked, as FrameEnd does */
     return 1;
 }
 
 int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, HlReqLife *life)
 {
-    if (!life || !hl_req_life_live(life) || !life->held ||
-        (link->once && link->once->hold))
+    if (!life || !hl_req_life_live(life) || life->owner != HL_OWNER_OP)
+        return 0;
+    (void)link;
+    /* Only a body read the handler left parked: it need never resume (the
+     * client may send no more), so the run is not deferred to it. */
+    if (hl_js_drop_left_read(life))
         return 0;
     if (js->last_async_cont) {
         hl_js_run_wire(hl_js_cont_link((HlAsyncCont *)js->last_async_cont),
@@ -274,12 +320,15 @@ typedef struct {
     KlHttpRequest *req;
     HlAllocator  *alloc;
     int           outcome;  /* HL_JS_HOLD_*, or 0: send what res holds */
+    int           limit;    /* an error outcome is the run's time limit (503) */
+    HlDue         due;      /* in js->base.due while RELEASING, if it is free */
+    HlAsyncCtx   *actx;
 } HlJsHoldCont;
 
 static void hl_js_hold_detach(HlJsHoldCont *h)
 {
     if (h->run) h->run->hold = NULL;
-    if (h->life) h->life->held = 0;
+    hl_due_clear(&h->js->base.due, &h->due);
 }
 
 static void hl_js_hold_resume(HlAsyncCont *self, void *driver)
@@ -287,11 +336,12 @@ static void hl_js_hold_resume(HlAsyncCont *self, void *driver)
     (void)driver;
     HlJsHoldCont *h = (HlJsHoldCont *)self;
     hl_js_hold_detach(h);
+    HL_OWNER_EXPECT(hl_owner_released(&h->life->owner));
 #ifdef HL_ENABLE_HTTP_SERVER
     if (h->outcome == HL_JS_HOLD_SEND)
         hl_js_http_resume_send(h->js, h->conn, h->req);
     else if (h->outcome == HL_JS_HOLD_ERROR)
-        hl_js_http_resume_error(h->js, h->conn, h->req);
+        hl_js_http_resume_error_limit(h->js, h->conn, h->req, h->limit);
 #endif
 }
 
@@ -299,6 +349,7 @@ static void hl_js_hold_cancel(HlAsyncCont *self)
 {
     HlJsHoldCont *h = (HlJsHoldCont *)self;
     hl_js_hold_detach(h);
+    HL_OWNER_EXPECT(hl_owner_gone(&h->life->owner));
     /* The connection is gone: so is the snapshot its 500 would have kept
      * (audit 12). */
     hl_res_base_forget_conn(&h->js->res_bases, h->conn);
@@ -310,6 +361,7 @@ static void hl_js_hold_destroy(HlAsyncCont *self)
     HlJsHoldCont *h = (HlJsHoldCont *)self;
     hl_req_life_release(h->life);
     hl_js_run_once_release(h->run);
+    HL_LC_ADD(holds, -1);
     hl_alloc_free(h->alloc, h, sizeof *h);
 }
 
@@ -327,6 +379,7 @@ static int hl_js_hold_arm(HlJS *js, KlHttpConn *conn, KlHttpRequest *req,
         return -1;
     }
     memset(h, 0, sizeof *h);
+    HL_LC_ADD(holds, 1);
     h->base.resume  = hl_js_hold_resume;
     h->base.cancel  = hl_js_hold_cancel;
     h->base.destroy = hl_js_hold_destroy;
@@ -341,18 +394,48 @@ static int hl_js_hold_arm(HlJS *js, KlHttpConn *conn, KlHttpRequest *req,
         return -1;
     }
     run->hold = actx;
-    life->held = 1;
+    HL_OWNER_EXPECT(hl_owner_hold(&life->owner));
     return 0;
 }
 
-/* Complete @p run's hold op (the run is over): Keel sends the response,
- * after @p outcome is applied. Call last - Keel may go on to serve the next
- * request on the connection from inside this call. */
-static void hl_js_hold_release(HlJS *js, HlAsyncCtx *hold, int outcome)
+/* The one release: Keel sends the response, and may serve the connection's
+ * next request from inside this call. Off the slot already. */
+static void hl_js_hold_complete(HlDue *d)
+{
+    HlAsyncCtx *actx = ((HlJsHoldCont *)(void *)((char *)d - offsetof(HlJsHoldCont, due)))->actx;
+    hl_net_op_complete(actx->net_ctx, (HlSuspendOp *)&actx->op);
+}
+
+/* The fallback, for what no exit completed. */
+static void hl_js_hold_due(KlAsyncOp *op, void *user_data)
+{
+    HlJsHoldCont *h = (HlJsHoldCont *)((HlAsyncCtx *)user_data)->cont;
+    (void)op;
+    HL_OWNER_NOTE(&h->life->owner, "deadline");
+    /* No exit took it (shared/due.h lists when): the fallback, made visible. */
+    log_warn("[hull:c] a finished response was handed to Keel by its "
+             "deadline, not at the exit of its entry");
+    hl_due_clear(&h->js->base.due, &h->due);
+    hl_js_hold_complete(&h->due);
+}
+
+/* @p run is over: the loop completes its hold op, after which @p outcome is
+ * applied and Keel sends the response. The op's own deadline, so nothing is
+ * registered and it cannot fail (docs/design/gateway_server_gaps.md D1a). */
+static void hl_js_hold_release(HlAsyncCtx *hold, int outcome)
 {
     if (!hold) return;
-    ((HlJsHoldCont *)hold->cont)->outcome = outcome;
-    hl_net_op_complete(js->base.net_ctx, (HlSuspendOp *)&hold->op);
+    HlJsHoldCont *h = (HlJsHoldCont *)hold->cont;
+    if (!hl_owner_release(&h->life->owner)) return;   /* already releasing */
+    h->outcome = outcome;
+    /* Decided now, from this run's flags: by the time the loop sends, another
+     * run may have re-armed them. */
+    h->limit = outcome == HL_JS_HOLD_ERROR && hl_js_run_once_hit_limit(h->js, h->run);
+    h->actx = hold;
+    h->due.complete = hl_js_hold_complete;
+    hl_due_set(&h->js->base.due, &h->due);
+    hold->op.on_deadline = hl_js_hold_due;
+    hold->op.deadline_ms = 1;   /* past */
 }
 
 int hl_js_entry_park(HlJS *js, JSValue ret, int *state)
@@ -388,6 +471,14 @@ int hl_js_entry_park(HlJS *js, JSValue ret, int *state)
     }
     if (st != JS_PROMISE_PENDING)
         return 0;
+    /* D1a frame_end: a run that waits only on a promise Hull does not drive
+     * is over. A body read nothing reacts to is not something it waits on
+     * (O20): when that read is its only continuation, it is dropped here,
+     * and the entry ends as an undriven wait (review L1). */
+#ifdef HL_ENABLE_HTTP_SERVER   /* body reads exist only with the server */
+    if (js->last_async_cont)
+        (void)hl_js_drop_unwaited_read(js, js->active_life, NULL, 0);
+#endif
     if (!js->last_async_cont) {
         /* Waiting on a promise Hull does not drive: the entry ends now, but
          * the handler may yet resume - from whichever later entry settles
@@ -791,7 +882,8 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
      * now (the connection is PROCESSING until this returns), and an op the
      * handler starts below may suspend it in turn. */
     int was_holder = jc->holds;
-    hl_js_cont_unhold(jc);
+    hl_js_cont_unhold(jc, hl_owner_op_resumed);
+    HlReqLife *frame_life = was_holder ? jc->life : NULL;
     /* The request is over (its run completed, or the client went away): an
      * op left running past it resumes with no request - the connection may
      * already serve another client. */
@@ -975,6 +1067,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
         js->active_req  = NULL;
         js->last_async_cont = NULL;   /* an un-awaited op belongs to no run */
         (void)hl_js_entry_end_txn_check(js);   /* audit 6 M1, audit 35 */
+        if (frame_life) (void)hl_owner_frame_sends(&frame_life->owner);
         return;
     }
 
@@ -1016,7 +1109,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
          * ends a streamed body and transitions the conn to SENDING (required on
          * the poll backend). Mirrors the Lua path (runtime/lua/async.c). An
          * op that ran detached sends through the run's hold op instead. */
-        if (conn && was_holder && !hl_js_conn_held_elsewhere(js, conn))
+        if (conn && was_holder && hl_js_frame_may_send(js, conn, jc->life))
             hl_js_http_resume_send(js, conn, jc->req);
 #endif
         if (conn && !was_holder && jc->link.once) {
@@ -1059,7 +1152,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
             js->last_async_cont = NULL;
         }
         const char *shown = msg ? msg : tripped
-            ? hl_js_trip_reason(js)
+            ? hl_js_run_once_reason(js, jc->link.once)
             : aborted ? abort_why : "(unknown)";
         if (conn)
             log_error("[hull:c] async js handler error: %s", shown);
@@ -1088,8 +1181,9 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
         }
 
 #ifdef HL_ENABLE_HTTP_SERVER
-        if (conn && was_holder && !hl_js_conn_held_elsewhere(js, conn))
-            hl_js_http_resume_error(js, conn, jc->req);  /* 500 + send, behind the seam */
+        if (conn && was_holder && hl_js_frame_may_send(js, conn, jc->life))
+            hl_js_http_resume_error_limit(js, conn, jc->req,   /* 500 / 503 + send */
+                hl_js_run_once_hit_limit(js, jc->link.once));
 #endif
         if (conn && !was_holder && jc->link.once) {
             release = (HlAsyncCtx *)jc->link.once->hold;
@@ -1129,12 +1223,14 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
          * when this resume returns (an empty 200), while the handler goes on
          * to write into a connection that serves another client by then. */
         if (conn && wired && jc->life && hl_req_life_live(jc->life)) {
-            if (!jc->life->held && !was_holder) {
+            int suspended = hl_owner_suspended(jc->life->owner);
+            if (!suspended && !was_holder) {
+                HL_OWNER_NEVER("a detached resume found the connection free");
                 /* Nothing suspends it, and this resume is not inside Keel's
                  * completion of it: no way left to answer it. */
                 hl_req_life_kill(jc->life);
                 if (run) run->done = 1;
-            } else if (!jc->life->held) {
+            } else if (!suspended) {
                 /* Nothing suspends it now: this op had it, and the handler
                  * started no op that took it over. */
                 if (jc->life->attached > 0) {
@@ -1144,8 +1240,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
                         hl_req_life_kill(jc->life);
                         if (run) run->done = 1;
 #ifdef HL_ENABLE_HTTP_SERVER
-                        if (!hl_js_conn_held_elsewhere(js, conn))
-                            hl_js_http_resume_error(js, conn, jc->req);
+                        hl_js_http_resume_error(js, conn, jc->req);
 #endif
                     }
                 } else {
@@ -1203,7 +1298,8 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
     (void)hl_js_entry_end_txn_check(js);   /* audit 6 M1, audit 35 */
     /* Last: Keel sends the response, and may serve the connection's next
      * request from inside this call. */
-    hl_js_hold_release(js, release, release_outcome);
+    hl_js_hold_release(release, release_outcome);
+    if (frame_life) (void)hl_owner_frame_sends(&frame_life->owner);
 }
 
 /*
@@ -1244,7 +1340,7 @@ static void hl_js_async_cancel(HlAsyncCont *self)
     hl_res_base_forget_conn(&js->res_bases, jc->conn);
     jc->conn = NULL;
     hl_js_cont_unattach(jc);
-    hl_js_cont_unhold(jc);
+    hl_js_cont_unhold(jc, hl_owner_gone);
     /* The connection is gone: so is the request every `res` / stream object
      * of this handler points into. */
     hl_req_life_kill(jc->life);
@@ -1300,8 +1396,9 @@ static void hl_js_async_destroy(HlAsyncCont *self)
             : NULL;
     hl_js_run_unlink(&jc->link, jc->js ? jc->js->ctx : NULL);
     hl_js_cont_unattach(jc);   /* a never-armed op held nothing */
-    hl_js_cont_unhold(jc);
+    hl_js_cont_unhold(jc, hl_owner_undo_op);
     hl_req_life_release(jc->life);
+    HL_LC_ADD(js_conts, -1);
     hl_alloc_free(jc->alloc, jc, sizeof(HlJsAsyncCont));
 }
 
@@ -1330,13 +1427,30 @@ HlAsyncCont *hl_js_async_cont_create(HlJS *js,
                                               HlAllocator *alloc,
                                               JSValue (*push_result)(JSContext *, void *))
 {
+    /* No op of a request starts while one of its reads is parked: the read
+     * has the connection, and an op made beside it would run detached with
+     * no frame left to answer the request. hl_js_async_gate refuses this
+     * too, but a binding runs app code after its gate (an argument's
+     * toString, an option getter) that can park a read; every op is made
+     * here, so the rule holds whatever ran before. NULL, with the coded
+     * refusal pending: the caller frees what it made and returns it. */
+    if (js->active_conn && js->active_life && hl_req_life_live(js->active_life) &&
+        js->active_life->parked > 0) {
+        JS_ThrowTypeError(js->ctx,
+            "an async operation cannot start while req.multipart() is waiting "
+            "for more of the request body; await the multipart read first");
+        hl_js_refusal_tag(js->ctx, HL_REFUSAL_WAIT);
+        return NULL;
+    }
     HlJsAsyncCont *jc = hl_alloc_malloc(alloc, sizeof(HlJsAsyncCont));
     if (!jc) return NULL;
+    HL_LC_ADD(js_conts, 1);
 
     jc->base.resume              = hl_js_async_resume;
     jc->base.cancel              = hl_js_async_cancel;
     jc->base.destroy             = hl_js_async_destroy;
     jc->base.set_handler_promise = hl_js_async_cont_set_handler_promise_impl;
+    jc->base.due    = &js->base.due;
     jc->js          = js;
     jc->resolve     = resolve;
     jc->reject      = reject;
@@ -1368,6 +1482,7 @@ HlAsyncCont *hl_js_async_cont_create(HlJS *js,
         jc->link.once            = NULL;
         jc->link.unwired_prev    = NULL;
         jc->link.run_tag         = JS_GetJobTag(js->rt);
+        HL_OWNER_NOTE(NULL, "wait conn=0");
         return &jc->base;
     }
 
@@ -1387,7 +1502,7 @@ HlAsyncCont *hl_js_async_cont_create(HlJS *js,
      * active one. App code can run while a connection is active and its life
      * is not - an Object.prototype `then` getter that a resume's resolve
      * reads, an inherited setter - and an op made there suspended the
-     * connection uncounted in life->held / attached: the response then went
+     * connection uncounted in life->owner / attached: the response then went
      * out over that live suspension, and the op's completion drove whatever
      * the slot served next (audit 8 H1). Such an op runs detached. */
     if (!jc->life || !hl_req_life_live(jc->life)) {
@@ -1403,11 +1518,10 @@ HlAsyncCont *hl_js_async_cont_create(HlJS *js,
     if (jc->conn) {
         jc->attached = 1;
         jc->life->attached++;
-        if (!jc->life->held) {
-            jc->holds = 1;
-            jc->life->held = 1;
-        }
+        jc->holds = hl_owner_take_op(&jc->life->owner);
     }
+    HL_OWNER_NOTE(jc->life ? &jc->life->owner : NULL,
+                  jc->holds ? "wait conn=1" : "wait conn=0");
     /* Chained behind an earlier, not yet wired continuation of the same
      * run (a parallel await, of either type), and made the last one so
      * dispatch / resume can wire the handler promise. */
@@ -1469,13 +1583,15 @@ static void js_sleep_timer_fire_vmt_job(void *ud)
 }
 static void js_sleep_timer_fire(void *user)
 {
+    HlDueSlot *due = &((HlJsSleepTimer *)user)->js->base.due;
     HlVmThread *vmt = ((HlJsSleepTimer *)user)->js->base.vm_thread;
     if (vmt && !hl_vmt_on_vm_thread(vmt)) {
         js_sleep_timer_fire_vmt_args a = { user };
         (void)hl_vmt_run(vmt, js_sleep_timer_fire_vmt_job, &a, NULL, NULL);
-        return;
+    } else {
+        js_sleep_timer_fire_impl(user);
     }
-    js_sleep_timer_fire_impl(user);
+    hl_due_exit(due);   /* the baton is back */
 }
 
 static void js_sleep_timer_fire_impl(void *user)
@@ -1531,7 +1647,8 @@ static JSValue js_hull_sleep(JSContext *ctx, JSValueConst this_val,
     /* Create async ctx */
     HlAsyncCtx *actx = hl_async_ctx_create(server, js->base.net_ctx, js->base.alloc);
     if (!actx)
-        return JS_ThrowInternalError(ctx, "hull.sleep(): out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION
+                                    : JS_ThrowInternalError(ctx, "hull.sleep(): out of memory");
 
     /* Create Promise and get resolve/reject functions */
     JSValue resolving_funcs[2];
@@ -1553,7 +1670,8 @@ static JSValue js_hull_sleep(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, resolving_funcs[1]);
         JS_FreeValue(ctx, promise);
         hl_async_ctx_free(actx);
-        return JS_ThrowInternalError(ctx, "hull.sleep(): out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION
+                                    : JS_ThrowInternalError(ctx, "hull.sleep(): out of memory");
     }
     actx->cont = cont;
     actx->driver = NULL;
@@ -1854,6 +1972,35 @@ static JSValue js_hull_test_native_sleep(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+/* hull._testLifecycleStats(): the live counts of request objects
+ * (shared/lifecycle_stats.h) and this VM's request state, for tests that
+ * check every request is reclaimed. Present only under HULL_TEST_LIFECYCLE=1. */
+static JSValue js_hull_test_lifecycle_stats(JSContext *ctx, JSValueConst this_val,
+                                            int argc, JSValueConst *argv)
+{
+    (void)this_val; (void)argc; (void)argv;
+    HlJS *js = (HlJS *)JS_GetContextOpaque(ctx);
+    JSValue o = JS_NewObject(ctx);
+    if (JS_IsException(o)) return o;
+    const HlLifecycleStats *s = &hl_lifecycle;
+    struct { const char *k; long v; } f[] = {
+        { "lives", s->lives }, { "livesMade", s->lives_made }, { "livesEnded", s->lives_ended },
+        { "runs", s->runs }, { "jsConts", s->js_conts }, { "mpConts", s->mp_conts },
+        { "holds", s->holds }, { "asyncCtxs", s->async_ctxs }, { "staleActive", s->stale_active },
+        { "resBases", js ? (long)js->res_bases.count : -1 },
+        { "mpReadBytes", js ? (long)js->mp_read_bytes : -1 },
+    };
+    for (size_t i = 0; i < sizeof f / sizeof f[0]; i++)
+        JS_SetPropertyStr(ctx, o, f[i].k, JS_NewInt64(ctx, f[i].v));
+    return o;
+}
+
+static int lifecycle_hook_enabled(void)
+{
+    const char *e = getenv("HULL_TEST_LIFECYCLE");
+    return e && e[0] == '1' && e[1] == '\0';
+}
+
 /* ── Global registration ─────────────────────────────────────────── */
 
 void hl_js_add_hull_global(JSContext *ctx)
@@ -1866,6 +2013,9 @@ void hl_js_add_hull_global(JSContext *ctx)
     if (hl_vmt_test_hook_enabled())
         JS_SetPropertyStr(ctx, hull, "_testNativeSleep",
             JS_NewCFunction(ctx, js_hull_test_native_sleep, "_testNativeSleep", 1));
+    if (lifecycle_hook_enabled())
+        JS_SetPropertyStr(ctx, hull, "_testLifecycleStats",
+            JS_NewCFunction(ctx, js_hull_test_lifecycle_stats, "_testLifecycleStats", 0));
 
     JS_SetPropertyStr(ctx, global, "hull", hull);
 

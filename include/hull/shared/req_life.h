@@ -21,22 +21,36 @@
 #ifndef HL_SHARED_REQ_LIFE_H
 #define HL_SHARED_REQ_LIFE_H
 
+#include "hull/shared/lifecycle_stats.h"
+#include "hull/shared/req_owner.h"
+
 #include <stdlib.h>
 
 typedef struct HlReqLife {
     int live;   /* 1 until hl_req_life_end */
     int refs;   /* the request's own ref + one per object holding it */
-    /* What currently holds the request's connection (the JS runtime keeps
-     * these; 0 elsewhere). `attached` counts the request's async ops in
-     * flight - each until its resume is over; `held` is 1 while one of them
-     * (or the runtime's hold op) has the connection suspended in Keel, which
-     * only one op at a time can do, so the others run detached and still
-     * belong to the request; a multipart read parked for more body sets it
-     * reading. The two cannot share a connection: each overwrites the state
-     * the other relies on. */
+    /* Who has the request's connection (req_owner.h). A new life is FREE:
+     * it is made inside the frame that dispatches the request. */
+    HlReqOwner owner;
+    /* The JS runtime's counts (0 elsewhere). `attached`: the request's async
+     * ops in flight, each until its resume is over; only one has the
+     * connection (owner), the others run detached and still belong to the
+     * request. `parked`: a multipart read waiting for more body. The two
+     * cannot share a connection: each overwrites the state the other relies
+     * on. */
     int attached;
-    int held;
     int parked;
+    /* The parked read's own note that it took the connection (OP), so a run
+     * that ends can take it back (read_left); NULL when no read has it. */
+    int *read_holds;
+    /* Unregisters that read and frees it (read_left: the run ended and left
+     * it parked); with read_holds, and cleared with it. NULL elsewhere. */
+    void (*read_drop)(void *ctx);
+    void *read_ctx;
+    /* A body read the run left parked was dropped (hl_js_drop_left_read):
+     * Keel was reading the body for it, so the frame that answers must tell
+     * Keel the response is ready (kl_http_request_send_response). */
+    int read_dropped;
     /* 1 for a request test.get dispatches (HlRuntime.test_dispatching),
      * whose response lives on its caller's stack and is gone when the call
      * returns (an HTTP/2 stream's request has no connection either, so the
@@ -50,11 +64,18 @@ static inline HlReqLife *hl_req_life_new(void)
 {
     HlReqLife *l = (HlReqLife *)malloc(sizeof *l);
     if (!l) return NULL;
+    HL_LC_ADD(lives, 1);
+    HL_LC_ADD(lives_made, 1);
     l->live = 1;
     l->refs = 1;
+    l->owner = HL_OWNER_FREE;
+    HL_OWNER_NOTE(&l->owner, "new");
     l->attached = 0;
-    l->held = 0;
     l->parked = 0;
+    l->read_holds = NULL;
+    l->read_drop = NULL;
+    l->read_ctx = NULL;
+    l->read_dropped = 0;
     l->no_conn = 0;
     return l;
 }
@@ -66,14 +87,19 @@ static inline void hl_req_life_retain(HlReqLife *l)
 
 static inline void hl_req_life_release(HlReqLife *l)
 {
-    if (l && --l->refs == 0) free(l);
+    if (l && --l->refs == 0) {
+        HL_OWNER_NOTE(&l->owner, "freed");
+        HL_LC_ADD(lives, -1);
+        if (l->live) HL_LC_ADD(lives_ended, 1);   /* freed without a kill: counted here */
+        free(l);
+    }
 }
 
 /* Every holder now sees the request dead. Idempotent, keeps references:
  * any of several holders may learn first that the request is over. */
 static inline void hl_req_life_kill(HlReqLife *l)
 {
-    if (l) l->live = 0;
+    if (l && l->live) { l->live = 0; HL_LC_ADD(lives_ended, 1); }
 }
 
 /* The request's script work is over: kill, and drop the request's own

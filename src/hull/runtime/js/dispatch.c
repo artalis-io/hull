@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/shared/lifecycle_stats.h"
 #include "internal.h"
 #include "hull/shared/req_life.h"
 #include "hull/http_feature.h"  /* hl_js_http_error_response (HTTP-feature seam) */
@@ -111,6 +112,8 @@ int hl_js_dispatch(HlJS *js, int handler_id,
     hl_js_reset_request_as(js, HL_RUN_HTTP);   /* an HTTP handler's deadline */
 
     /* Set per-request async context (for hull.sleep / http.get access) */
+    /* An entry finds nothing of another request active (lifecycle oracle). */
+    if (js->active_conn || js->active_req || js->active_life) HL_LC_ADD(stale_active, 1);
     js->active_conn = kl_http_request_conn(req);
     js->active_req = req;
     js->last_async_cont = NULL;
@@ -226,8 +229,22 @@ int hl_js_dispatch(HlJS *js, int handler_id,
 
     /* Suspended: the continuations hold the life now. Otherwise the handler
      * is done with its request. Either way dispatch drops its own ref. */
-    if (result != 1)
+    if (result != 1) {
+        /* A body read the handler left parked holds the connection, and has
+         * Keel reading the body (kl_http_request_await_body): drop it, as a
+         * resume's frame end does, and tell Keel the response is ready -
+         * else the request was never answered and the read ran app code
+         * after the handler ended (combined-candidate review R1). */
+        (void)hl_js_drop_left_read(life);
+        /* Also dropped earlier in this frame (hl_js_entry_park: a read
+         * nothing reacts to, review L1). */
+        if (life->read_dropped)
+            kl_http_request_send_response(req);
+        /* This frame answers it, unless an op the handler left un-awaited
+         * has the connection: Keel then answers when that op resumes. */
+        (void)hl_owner_frame_sends(&life->owner);
         hl_req_life_kill(life);
+    }
     hl_req_life_release(life);
 
     /* result == 1: handler suspended; async resume completes it (and

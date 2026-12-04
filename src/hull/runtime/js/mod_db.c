@@ -1403,7 +1403,7 @@ static JSValue js_db_async_common(JSContext *ctx, JSValueConst this_val,
         hl_worker_db_op_free(op);
         free(op);
         hl_async_ctx_free(actx);
-        return JS_ThrowInternalError(ctx, "db.async: out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowInternalError(ctx, "db.async: out of memory");
     }
     actx->cont = cont;
     actx->driver = op;

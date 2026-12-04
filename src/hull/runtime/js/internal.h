@@ -222,13 +222,14 @@ void hl_js_request_register(JSContext *ctx);
  * (the response, a timer reschedule, a ws teardown), and whichever resumes
  * LAST must still hold the handler promise. Every JS continuation type
  * starts with HlJsContHead, so the chain links any of them. */
-typedef struct {
+typedef struct HlJsRunOnce {   /* tagged: http_weakstub.c names it */
     int refs;
     int done;
     /* The run went over its instruction budget. Its handler promise will
      * never settle (a tripped run settles nothing), so the continuation that
      * resumes next completes the run as failed instead of waiting. */
     int tripped;
+    int timed_out;   /* the trip was the run's time limit (answered 503) */
     /* The run waited (suspended on an op, or parked on a multipart read)
      * while a registry connection was inside a transaction. The transaction
      * was rolled back at that point; the run is failed at its next resume
@@ -392,21 +393,56 @@ int hl_js_log_args(JSContext *ctx, int level, const char *file,
 int hl_js_async_gate(JSContext *ctx, HlJS *js, const char *what);
 
 /* A resume whose handler has settled while an op of its run (one it did not
- * await) still has the request's connection suspended (life->held, and not
+ * await) still has the request's connection suspended (life->owner OP, not
  * by the run's hold op): wire the continuations made in this resume
  * (js->last_async_cont) into the run, so the holder completes it - the
  * response is never sent over a live suspension. 1 = deferred (treat the run
  * as still pending), 0 = not. */
 int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, struct HlReqLife *life);
+/* The run is over and the only thing holding @p life's connection is a body
+ * read it left parked (D1a: "OP, a body read the run left parked"): the read
+ * is unregistered and freed, never to resume, and the record is FREE again,
+ * so the frame answers. 1 = it dropped one. */
+int hl_js_drop_left_read(struct HlReqLife *life);
+/* The frame's handler is still pending, and the only continuation it made
+ * (js->last_async_cont, nothing unwired before it) is a body read of @p life
+ * whose promise no code reacts to (JS_PromiseIsHandled 0; QuickJS patch
+ * 0013): the run does not wait on that read (D1a O20), so it is dropped
+ * (hl_js_drop_left_read). In a pump (@p in_pump), @p run must be the run's
+ * record with no other continuation and no hold. 1 = dropped. */
+int hl_js_drop_unwaited_read(HlJS *js, struct HlReqLife *life,
+                             const HlJsRunOnce *run, int in_pump);
 
-/* Defence in depth (audit 8 H1): 1 - logged - when an op still has @p conn
- * suspended in Keel at the point a resume would send its request's response.
- * The run's own ops are deferred to before that (hl_js_run_defer_to_holder,
- * the hold op), so this one is not accounted for: sending drove the
- * connection to SENDING over its live suspension, and its completion later
- * drove a recycled slot (audit 6 H3). The caller does not send; Keel sends
- * the response as it stands when that op completes. */
-int hl_js_conn_held_elsewhere(HlJS *js, KlHttpConn *conn);
+/* The resume running now stopped at its time limit (answered 503, not 500).
+ * Read while its flags are current: the next arm resets them. */
+static inline int hl_js_run_hit_limit(const HlJS *js)
+{ return js->budget_tripped && js->budget_timed_out && !js->budget_txn_failed; }
+
+/* Record that @p once tripped, if the resume running now did. The FIRST
+ * cause is the run's: a later continuation runs under a fresh budget, and its
+ * own trip does not change how the run ended (review F2). */
+static inline void hl_js_run_mark_tripped(const HlJS *js, HlJsRunOnce *once)
+{
+    if (!once || !js->budget_tripped || once->tripped) return;
+    once->tripped = 1;
+    once->timed_out = hl_js_run_hit_limit(js);
+}
+
+/* How a run ended, from its own record once it has one (the continuation
+ * ending it may run under a fresh budget); a transaction held across a wait
+ * comes first, as on a synchronous entry. */
+static inline int hl_js_run_once_hit_limit(const HlJS *js, const HlJsRunOnce *once)
+{
+    if (once && once->txn_held) return 0;
+    if (once && once->tripped) return once->timed_out;
+    return hl_js_run_hit_limit(js);
+}
+const char *hl_js_run_once_reason(const HlJS *js, const HlJsRunOnce *once);
+
+/* May this resume's frame answer its request (req_owner.h FrameEnd)? */
+struct HlReqLife;
+int hl_js_frame_may_send(HlJS *js, struct KlHttpConn *conn,
+                         const struct HlReqLife *life);
 
 /* A run is about to wait (its handler returned / re-yielded pending with a
  * continuation, or a multipart read re-parks). The creation-time check

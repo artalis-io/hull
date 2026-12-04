@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/shared/lifecycle_stats.h"
 #include "hull/shared/req_life.h"
 #include "internal.h"
 #include "hull/http_feature.h"  /* hl_lua_http_error_response (HTTP-feature seam) */
@@ -87,6 +88,8 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
     /* Reset scratch arena for this request */
     sh_arena_reset(lua->scratch);
 
+    /* An entry finds nothing of another request active (lifecycle oracle). */
+    if (lua->active_conn || lua->active_req || lua->active_life) HL_LC_ADD(stale_active, 1);
     /* Set per-request async context (for hull.sleep / http.get access) */
     lua->active_conn = kl_http_request_conn(req);
     lua->active_req = req;
@@ -131,6 +134,7 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
      * life ends when the handler finally completes, or is cancelled. */
     lua->active_on_complete     = hl_lua_req_life_end_cb;
     lua->active_on_complete_ctx = life;
+    lua->active_life            = life;
 
     /* Resume coroutine: handler(req, res) */
     int nres = 0;
@@ -141,8 +145,11 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
 
     lua->active_on_complete     = NULL;
     lua->active_on_complete_ctx = NULL;
-    if (status != LUA_YIELD)
+    lua->active_life            = NULL;
+    if (status != LUA_YIELD) {
+        HL_OWNER_EXPECT(hl_owner_send(&life->owner));   /* this frame answers it */
         hl_req_life_end(life);
+    }
 
     if (status == LUA_OK) {
         /* Synchronous completion - same as lua_pcall path */

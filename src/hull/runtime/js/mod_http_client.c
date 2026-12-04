@@ -743,7 +743,7 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val,
         JS_FreeCString(ctx, url);
         js_http_body_free(ctx, &jbody);
         js_free_http_headers(ctx, headers, num_headers);
-        return JS_ThrowInternalError(ctx, "http.fetch: out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowInternalError(ctx, "http.fetch: out of memory");
     }
 
     /* Start async HTTP */
@@ -1308,7 +1308,7 @@ static JSValue hs_park(JSContext *ctx, HlJsHttpStream *o, int kind,
         JS_FreeValue(ctx, rf[1]);
         JS_FreeValue(ctx, promise);
         hl_async_ctx_free(actx);
-        return JS_ThrowOutOfMemory(ctx);
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowOutOfMemory(ctx);
     }
     actx->cont = cont;
     actx->driver = o;

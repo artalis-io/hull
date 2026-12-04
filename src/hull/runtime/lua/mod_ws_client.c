@@ -325,6 +325,7 @@ static void ws_client_call(HlLuaWsClientUD *ud, HlWscCall *c, const char *what)
     KlHttpConn    *saved_conn = lua->active_conn;
     KlHttpRequest *saved_req  = lua->active_req;
     void          *saved_tmr  = lua->active_timer;
+    struct HlReqLife *saved_oc_life = lua->active_life;
     void         (*saved_oc)(struct HlLua *, void *) = lua->active_on_complete;
     void          *saved_oc_ctx = lua->active_on_complete_ctx;
     lua->active_co              = NULL;
@@ -333,6 +334,7 @@ static void ws_client_call(HlLuaWsClientUD *ud, HlWscCall *c, const char *what)
     lua->active_req             = NULL;
     lua->active_timer           = NULL;
     lua->active_on_complete     = NULL;
+    lua->active_life            = NULL;
     lua->active_on_complete_ctx = NULL;
     /* An entry like a ws-server callback: it neither joins nor leaves a
      * stale transaction (audit 6 M1). */
@@ -348,6 +350,7 @@ static void ws_client_call(HlLuaWsClientUD *ud, HlWscCall *c, const char *what)
     lua->active_req             = saved_req;
     lua->active_timer           = saved_tmr;
     lua->active_on_complete     = saved_oc;
+    lua->active_life            = saved_oc_life;
     lua->active_on_complete_ctx = saved_oc_ctx;
     if (prc != LUA_OK) {
         char ebuf[512];

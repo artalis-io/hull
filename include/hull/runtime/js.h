@@ -102,7 +102,8 @@ typedef struct HlJS {
      * dispatcher's meter (shared/dispatch_meter.h, runtime.c). */
     uint64_t        meter_charged;
     /* The binding meter's mode and CPU reference (hl_meter_settle), and
-     * the metered binding calls in progress. */
+     * the binding calls in progress (every one, metered or not: the due
+     * slot's exit reads it, shared/due.h). */
     HlMeterState    meter;
     int             meter_depth;
     /* The run's wall-clock deadline (cap/run_watchdog.h), armed with the

@@ -529,7 +529,8 @@ static JSValue js_gpu_async_compile_common(JSContext *ctx, HlJS *js,
         JS_FreeValue(ctx, promise);
         hl_worker_gpu_op_free_all(op);
         hl_async_ctx_free(actx);
-        return JS_ThrowInternalError(ctx, "%s: out of memory", what);
+        return JS_HasException(ctx) ? JS_EXCEPTION
+                                    : JS_ThrowInternalError(ctx, "%s: out of memory", what);
     }
     actx->cont = cont;
     actx->driver = op;
@@ -1926,7 +1927,7 @@ static JSValue js_gpu_async_dispatch(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, resolving_funcs[1]);
         JS_FreeValue(ctx, promise);
         hl_worker_gpu_op_free(op); free(op); hl_async_ctx_free(actx);
-        return JS_ThrowInternalError(ctx, "gpu.async.dispatch: out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowInternalError(ctx, "gpu.async.dispatch: out of memory");
     }
     actx->cont = cont;
     actx->driver = op;
@@ -2678,7 +2679,7 @@ opts_done:
         JS_FreeValue(ctx, resolving_funcs[1]);
         JS_FreeValue(ctx, promise);
         hl_worker_gpu_op_free(op); free(op); hl_async_ctx_free(actx);
-        return JS_ThrowInternalError(ctx, "gpu.async.pipeline: out of memory");
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowInternalError(ctx, "gpu.async.pipeline: out of memory");
     }
     actx->cont = cont;
     actx->driver = op;

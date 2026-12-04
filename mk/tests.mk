@@ -1802,6 +1802,41 @@ VM_THREAD_ALL_SUITES := e2e-examples e2e-http e2e-js-runs e2e-timers \
 	e2e-http-stream
 e2e-vm-thread-all: $(BUILDDIR)/hull
 	HULL_VM_THREAD=1 $(MAKE) --no-print-directory $(VM_THREAD_ALL_SUITES)
+# A run is answered with its own outcome: 503 for its time limit, whichever
+# continuation finishes it and whatever ran meanwhile (review F2).
+.PHONY: e2e-hold-outcome
+e2e-hold-outcome: $(BUILDDIR)/hull
+	sh tests/e2e_hold_outcome.sh
+# A finished response is completed at the exit of its entry, not left to its
+# deadline: before a blocking next entry, a --vm-thread ceiling exit, and a
+# SIGTERM with drain 0 (D1a "Release", F1). Needs HULL_TEST_NATIVE_SLEEP.
+.PHONY: e2e-entry-exit
+e2e-entry-exit: $(BUILDDIR)/hull
+	sh tests/e2e_entry_exit.sh
+# Every request is reclaimed: live request objects return to what the asking
+# request holds (hull._testLifecycleStats, HULL_TEST_LIFECYCLE=1).
+.PHONY: e2e-lifecycle
+e2e-lifecycle: $(BUILDDIR)/hull
+	sh tests/e2e_lifecycle.sh
+# The ownership record in a release build: a refused op, an undriven run.
+.PHONY: e2e-owner-release
+e2e-owner-release: $(BUILDDIR)/hull
+	sh tests/e2e_owner_release.sh
+# What follows each ownership event: more waits, the next request on the
+# connection, the lifecycle after hang-ups; no release guard may fire.
+.PHONY: e2e-owner-followon
+e2e-owner-followon: $(BUILDDIR)/hull
+	sh tests/e2e_owner_followon.sh
+# Outcomes at the record's edges: a read left parked when the body ends in
+# the answer's parse, a run's first trip cause, teardown under the hold.
+.PHONY: e2e-owner-events
+e2e-owner-events: $(BUILDDIR)/hull
+	sh tests/e2e_owner_events.sh
+# Who had each response's connection, transition by transition; needs a
+# strict build (make EXTRA_CFLAGS=-DHL_OWNER_STRICT), else it skips.
+.PHONY: e2e-owner-trace
+e2e-owner-trace: $(BUILDDIR)/hull
+	RT="$(if $(filter lua js,$(RUNTIME)),$(RUNTIME),lua js)" sh tests/e2e_owner_trace.sh
 # Request concurrency caps (audit convergence §6.4): a client's 9th request in
 # flight gets 429 while other clients are served, a route limit answers 503,
 # a spoofed X-Forwarded-For does not pick the key, --max-requests-per-ip.

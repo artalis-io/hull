@@ -11023,7 +11023,7 @@ UTEST(js_task, runs_after_its_entry_and_detached)
     EXPECT_TRUE(seen && strcmp(seen, "entry,job,task,slept") == 0);
     free(seen);
     EXPECT_EQ(life->attached, 0);   /* the sleep never belonged to it */
-    EXPECT_EQ(life->held, 0);
+    EXPECT_EQ((int)life->owner, HL_OWNER_FREE);
     js.active_conn = NULL;
     js.active_life = NULL;
     hl_req_life_end(life);

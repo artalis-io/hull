@@ -8,6 +8,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/shared/lifecycle_stats.h"
+#include "hull/shared/due.h"
+#include "hull/shared/req_owner.h"
+#include "hull/cap/vm_thread.h"
+#include "log.h"
 #include "hull/shared/async.h"
 #include "hull/utils/alloc.h"
 #include "hull/net_backend.h"
@@ -44,6 +49,52 @@ void hl_async_teardown_run(HlAsyncTeardown **list, HlAsyncBackendCtx *loop)
     }
 }
 
+/* ── A finished response (shared/due.h) ──────────────────────────────── */
+
+int hl_due_set(HlDueSlot *s, HlDue *d)
+{
+    if (!s) return 0;
+    if (s->due) {
+        HL_OWNER_NEVER("a second holder became due in one entry");
+        log_warn("[hull:c] a finished response waits for its deadline: "
+                 "another is already due in this entry");
+        return 0;
+    }
+    s->due = d;
+    return 1;
+}
+
+void hl_due_clear(HlDueSlot *s, const HlDue *d)
+{
+    if (s && s->due == d) s->due = NULL;
+}
+
+void hl_due_exit(HlDueSlot *s)
+{
+    if (!s || !s->due) return;
+    if (s->vmt && *s->vmt && hl_vmt_on_vm_thread(*s->vmt)) return;
+    if (s->bindings && *s->bindings > 0) {
+        /* Reached only if an op resumes synchronously inside a binding call
+         * (Keel could not arm its 0 ms timer): its deadline completes it. */
+        HL_OWNER_NOTE(NULL, "exit-under-binding");
+        log_warn("[hull:c] a finished response waits for its deadline: its "
+                 "run ended inside a binding call");
+        return;
+    }
+    if (s->completing) {
+        HL_OWNER_NOTE(NULL, "exit-nested");
+        log_warn("[hull:c] a finished response waits for its deadline: its "
+                 "run ended inside another response's completion");
+        return;
+    }
+    HlDue *d = s->due;
+    s->due = NULL;
+    HL_OWNER_NOTE(NULL, "exit");
+    s->completing = 1;
+    d->complete(d);   /* may free the holder, and the slot's runtime stays */
+    s->completing = 0;
+}
+
 /* ── KlAsyncOp callbacks ──────────────────────────────────────────── */
 
 /*
@@ -58,6 +109,7 @@ static void hl_async_ctx_release(HlAsyncCtx *ctx)
     if (ctx->inflight && *ctx->inflight > 0)
         (*ctx->inflight)--;
     ctx->inflight = NULL;
+    HL_LC_ADD(async_ctxs, -1);
     hl_alloc_free(ctx->alloc, ctx, sizeof(HlAsyncCtx));
 }
 
@@ -102,6 +154,7 @@ HlAsyncCtx *hl_async_ctx_create(KlHttpServer *s, HlNetBackendCtx *net_ctx,
 
     HlAsyncCtx *ctx = hl_alloc_malloc(alloc, sizeof(HlAsyncCtx));
     if (!ctx) return NULL;
+    HL_LC_ADD(async_ctxs, 1);
 
     memset(ctx, 0, sizeof(*ctx));
     ctx->server = s;
@@ -176,12 +229,16 @@ void hl_async_ctx_resume_detached(HlAsyncCtx *ctx)
     if (!ctx || !ctx->cont) return;
     hl_async_teardown_unlink(&ctx->track);
 
+    HlDueSlot *due = ctx->cont->due;
     ctx->cont->resume(ctx->cont, ctx->driver);
 
     if (ctx->free_driver && ctx->driver)
         ctx->free_driver(ctx->driver);
     ctx->cont->destroy(ctx->cont);
     hl_async_ctx_release(ctx);
+    /* The entry is over: hand finished responses to Keel (on the VM thread
+     * this does nothing, and the loop-side caller does). Last: ctx is gone. */
+    hl_due_exit(due);
 }
 
 void hl_async_ctx_cancel(HlAsyncCtx *ctx)

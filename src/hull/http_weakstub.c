@@ -181,4 +181,18 @@ __attribute__((weak)) void hl_js_ws_conns_release(HlJS *js)
 {
     (void)js;
 }
+
+/* hl_js_entry_park (async.o) asks whether a body read nobody waits on can be
+ * dropped (runtime/js/mod_request.c, in the web-bindings archive). Without
+ * that archive there is no multipart body reader, so there is never such a
+ * read: 0, nothing dropped. */
+struct HlReqLife;
+struct HlJsRunOnce;
+__attribute__((weak)) int hl_js_drop_unwaited_read(HlJS *js, struct HlReqLife *life,
+                                                   const struct HlJsRunOnce *run,
+                                                   int in_pump)
+{
+    (void)js; (void)life; (void)run; (void)in_pump;
+    return 0;
+}
 #endif /* HL_ENABLE_JS */

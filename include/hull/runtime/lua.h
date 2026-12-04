@@ -205,6 +205,9 @@ typedef struct HlLua {
      * not while it is still suspended. Subsystem-agnostic. */
     void      (*active_on_complete)(struct HlLua *lua, void *ctx);
     void       *active_on_complete_ctx;
+    /* The life of the request whose handler is running (dispatch.c, its
+     * resumes); NULL in any other code: a task, a timer, a callback. */
+    struct HlReqLife *active_life;
 
     /* UDF lifecycle: 1 while Lua state is valid, 0 before lua_close.
      * UDF destroy callbacks check this before calling luaL_unref. */

@@ -551,7 +551,7 @@ static JSValue js_tui_poll(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, resolving_funcs[1]);
         JS_FreeValue(ctx, promise);
         hl_async_ctx_free(async); free(op);
-        return JS_ThrowOutOfMemory(ctx);
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_ThrowOutOfMemory(ctx);
     }
     async->cont        = cont;
     async->driver      = op;
