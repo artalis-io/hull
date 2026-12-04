@@ -44,6 +44,34 @@ void hl_async_teardown_run(HlAsyncTeardown **list, HlAsyncBackendCtx *loop)
     }
 }
 
+int hl_async_teardown_run_owned(HlAsyncTeardown **list, HlAsyncBackendCtx *loop,
+                                const void *owner)
+{
+    if (!list || !owner) return 0;
+    int n = 0;
+    /* Restart from the head after each stop: a stop may unlink (or free)
+     * any other entry. Bounded by the entries linked: each stop unlinks
+     * the one it was given. */
+    for (;;) {
+        HlAsyncTeardown *t = *list;
+        while (t && t->owner != owner) t = t->next;
+        if (!t) return n;
+        hl_async_teardown_unlink(t);
+        t->owner = NULL;
+        if (t->stop) t->stop(t, loop);
+        n++;
+    }
+}
+
+int hl_async_teardown_disown(HlAsyncTeardown **list, const void *owner)
+{
+    if (!list || !owner) return 0;
+    int n = 0;
+    for (HlAsyncTeardown *t = *list; t; t = t->next)
+        if (t->owner == owner) { t->owner = NULL; n++; }
+    return n;
+}
+
 /* ── KlAsyncOp callbacks ──────────────────────────────────────────── */
 
 /*

@@ -61,7 +61,7 @@ $(eval $(call define-feature-archive,http,$(FEATURE_HTTP_OBJS)))
 # runtime archive into libhull_feature-http-<rt>.a, composed only when an app
 # needs HTTP; the pure runtime references a few of their symbols and the base
 # http_weakstub.o satisfies that link when the web archive is not composed.
-FEATURE_HTTP_RT_NAMES := mod_ws_server mod_ws_client mod_http_server mod_sse res_stream \
+FEATURE_HTTP_RT_NAMES := mod_ws_server mod_ws_client mod_http_server mod_sse res_stream req_signal \
     mod_test routes dispatch sse ws timers mod_request bindings bindings_response \
     http_register mod_http_client mod_smtp
 FEATURE_HTTP_LUA_OBJS := $(addprefix $(BUILDDIR)/lua_rt_,$(addsuffix .o,$(FEATURE_HTTP_RT_NAMES)))

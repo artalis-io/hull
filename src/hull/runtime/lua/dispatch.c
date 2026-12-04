@@ -10,6 +10,7 @@
 
 #include "hull/shared/req_life.h"
 #include "res_stream.h"
+#include "req_signal.h"
 #include "internal.h"
 #include "hull/http_feature.h"  /* hl_lua_http_error_response (HTTP-feature seam) */
 
@@ -59,6 +60,7 @@ typedef struct {
     KlHttpRequest  *req;
     KlHttpResponse *res;
     HlReqLife      *life;
+    int             handler;   /* req:state() & co: a handler's request only */
 } HlReqArgs;
 
 /* Under the protected entry (hl_lua_entry_prepare): req, res. */
@@ -66,6 +68,7 @@ static int push_req_res(lua_State *L, void *ud)
 {
     HlReqArgs *a = (HlReqArgs *)ud;
     hl_lua_make_request(L, a->req, a->life);
+    if (a->handler) hl_lua_req_signal_install(L, a->life);
     hl_lua_make_response_life(L, a->res, a->life);
     return 2;
 }
@@ -101,9 +104,10 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
         return -1;
     }
     life->no_conn = lua->base.test_dispatching > 0;   /* test.get (audit 45) */
+    hl_lua_req_life_arm(lua, life);   /* §3 */
 
     /* The coroutine with handler(req, res) on it, built protected. */
-    HlReqArgs args = { req, res, life };
+    HlReqArgs args = { req, res, life, 1 };
     int thread_ref = LUA_NOREF, nargs = 0;
     lua_State *co = hl_lua_entry_prepare(lua, "__hull_routes", handler_id,
                                          push_req_res, &args,
@@ -149,8 +153,11 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
      * frame; Keel sends or closes when the frame returns. */
     if (status != LUA_YIELD)
         (void)hl_lua_res_stream_finish(life, status == LUA_OK);
-    if (status != LUA_YIELD)
+    if (status != LUA_YIELD) {
+        (void)hl_req_life_commit(life, status == LUA_OK ? HL_REQ_COMPLETED
+                                                        : HL_REQ_FAILED, NULL);
         hl_req_life_end(life);
+    }
 
     if (status == LUA_OK) {
         /* Synchronous completion - same as lua_pcall path */

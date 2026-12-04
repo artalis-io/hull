@@ -154,6 +154,7 @@ typedef struct HlJS {
     uint32_t        response_class_id;
     int             response_class_registered;
     int             res_stream_class_registered;   /* res.stream() objects (runtime/js/res_stream.c) */
+    int             req_signal_class_registered;   /* req.signal (runtime/js/req_signal.c) */
 
     /* Manifest-extraction leniency (issue #114): a transient runtime that only
      * reads app.manifest() sets this so an unresolvable `hull:*` import (a

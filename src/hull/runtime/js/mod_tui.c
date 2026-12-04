@@ -571,7 +571,7 @@ static JSValue js_tui_poll(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowInternalError(ctx, "tui.poll: could not arm a timer");
     }
     async->on_shutdown = js_tui_poll_shutdown;
-    hl_async_ctx_track(async, &js->base.async_live);
+    hl_js_async_track(js, async);
     return promise;
 }
 

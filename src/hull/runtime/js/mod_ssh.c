@@ -423,7 +423,7 @@ static JSValue ssh_park(JSContext *ctx, HlJsSshStream *o, const char *what,
     o->loop = js->base.async_ctx;
     if (actx->detached) {
         actx->on_shutdown = ssh_on_shutdown;
-        hl_async_ctx_track(actx, &js->base.async_live);
+        hl_js_async_track(js, actx);
     }
     return promise;
 }

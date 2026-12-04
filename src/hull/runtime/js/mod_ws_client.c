@@ -858,7 +858,7 @@ static JSValue js_ws_connect(JSContext *ctx, JSValueConst this_val,
 
     ud->client = client;
     ud->teardown.stop = js_ws_client_teardown_stop;
-    hl_async_teardown_link(&js->base.async_live, &ud->teardown);
+    hl_js_teardown_link_unowned(js, &ud->teardown);
 
     /* Connect + handshake deadline (audit 25): the manifest's http timeout,
      * else 30 s, as http.fetch. Without one the connect is not started. */

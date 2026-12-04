@@ -385,7 +385,7 @@ static int ssh_park(HlLua *lua, HlLuaSshStream *o)
     o->loop = lua->base.async_ctx;
     if (ctx->detached) {
         ctx->on_shutdown = ssh_on_shutdown;
-        hl_async_ctx_track(ctx, &lua->base.async_live);
+        hl_lua_async_track(lua, ctx);
     }
     return 0;
 }

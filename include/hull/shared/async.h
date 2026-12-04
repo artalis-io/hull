@@ -46,6 +46,11 @@ struct HlAsyncTeardown {
     /* Stop the owner now. @p loop is the runtime's async context (NULL when
      * it has none). Called once, already unlinked; may free the owner. */
     void (*stop)(HlAsyncTeardown *self, HlAsyncBackendCtx *loop);
+    /* The request that owns it (an HlReqLife, NULL = none): one made while
+     * a request's live life was the active one. An abort of that request
+     * stops it too (hl_async_teardown_run_owned; docs/design/
+     * gateway_server_gaps.md §3.1, INV-19). Set before linking. */
+    const void *owner;
 };
 
 void hl_async_teardown_link(HlAsyncTeardown **list, HlAsyncTeardown *t);
@@ -53,6 +58,13 @@ void hl_async_teardown_unlink(HlAsyncTeardown *t);   /* no-op when unlinked */
 
 /* Stop every linked entry until the list is empty (a stop may unlink others). */
 void hl_async_teardown_run(HlAsyncTeardown **list, HlAsyncBackendCtx *loop);
+/* Stop every linked entry @p owner owns, as a teardown would (a stop may
+ * unlink others). Returns how many were stopped. */
+int hl_async_teardown_run_owned(HlAsyncTeardown **list, HlAsyncBackendCtx *loop,
+                                const void *owner);
+/* Clear @p owner from every linked entry (the request ended without an
+ * abort: what it made runs on, owned by nobody). Returns how many. */
+int hl_async_teardown_disown(HlAsyncTeardown **list, const void *owner);
 
 /* ── HlAsyncCont - runtime continuation vtable ────────────────────── */
 

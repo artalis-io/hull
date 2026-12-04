@@ -1212,6 +1212,7 @@ ifeq ($(HL_ENABLE_HTTP_SERVER),0)
       $(SRCDIR)/hull/runtime/js/mod_http_server.c \
       $(SRCDIR)/hull/runtime/js/mod_sse.c \
       $(SRCDIR)/hull/runtime/js/res_stream.c \
+      $(SRCDIR)/hull/runtime/js/req_signal.c \
       $(SRCDIR)/hull/runtime/js/mod_test.c \
       $(SRCDIR)/hull/runtime/js/routes.c \
       $(SRCDIR)/hull/runtime/js/dispatch.c \
@@ -1258,6 +1259,7 @@ ifeq ($(HL_ENABLE_HTTP_SERVER),0)
       $(SRCDIR)/hull/runtime/lua/mod_http_server.c \
       $(SRCDIR)/hull/runtime/lua/mod_sse.c \
       $(SRCDIR)/hull/runtime/lua/res_stream.c \
+      $(SRCDIR)/hull/runtime/lua/req_signal.c \
       $(SRCDIR)/hull/runtime/lua/mod_test.c \
       $(SRCDIR)/hull/runtime/lua/routes.c \
       $(SRCDIR)/hull/runtime/lua/dispatch.c \

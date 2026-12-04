@@ -10,6 +10,7 @@
  */
 
 #include "internal.h"
+#include "req_signal.h"
 #include "res_stream.h"
 #include "hull/shared/req_life.h"
 #include "hull/http_feature.h"  /* hl_js_http_error_response (HTTP-feature seam) */
@@ -155,10 +156,16 @@ int hl_js_dispatch(HlJS *js, int handler_id,
      * made while the connection is active and its life is not suspended the
      * connection unaccounted for (audit 8 H1). */
     life->no_conn = js->base.test_dispatching > 0;   /* test.get */
+    hl_js_req_life_arm(js, life);   /* §3: its terminal, retirement, onabort */
     js->active_life = life;
 
     /* Build JS request and response objects */
     JSValue js_req = hl_js_make_request(js->ctx, req, life);
+    if (!JS_IsException(js_req) &&
+        hl_js_req_signal_install(js, js_req, life) != 0) {   /* req.signal, req.state */
+        JS_FreeValue(js->ctx, js_req);
+        js_req = JS_EXCEPTION;
+    }
     JSValue js_res = hl_js_make_response_life(js, req, res, life);
     /* js_req.ctx holds its own reference now: nothing reads req->ctx after
      * the handler is called, however the handler ends. */
@@ -232,6 +239,13 @@ int hl_js_dispatch(HlJS *js, int handler_id,
      * frame; Keel sends or closes when the frame returns. */
     if (result != 1)
         (void)hl_js_res_stream_finish(life, result == 0 && !undriven);
+    /* §3: the run is over - completed, or failed. A handler left waiting on
+     * a promise Hull does not drive ended now: its code after that await is
+     * the run's, and must not run once req.state says it is over. */
+    if (result != 1) {
+        (void)hl_req_life_commit(life, result == 0 && !undriven
+                                       ? HL_REQ_COMPLETED : HL_REQ_FAILED, NULL);
+    }
 
     /* Suspended: the continuations hold the life now. Otherwise the handler
      * is done with its request. Either way dispatch drops its own ref. */

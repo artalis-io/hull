@@ -21,9 +21,30 @@
 #ifndef HL_SHARED_REQ_LIFE_H
 #define HL_SHARED_REQ_LIFE_H
 
+#include <stdint.h>
 #include <stdlib.h>
 
-typedef struct HlReqLife {
+/* A request's terminal (docs/design/gateway_server_gaps.md §3): the end of
+ * its EXECUTION, not of its response. Exactly one commit, read as
+ * req.state. */
+enum {
+    HL_REQ_ACTIVE    = 0,
+    HL_REQ_COMPLETED = 1,   /* the run ended normally */
+    HL_REQ_ABORTED   = 2,   /* the client hung up before the response was committed */
+    HL_REQ_FAILED    = 3,   /* the run failed (error, budget, held transaction, teardown) */
+};
+
+/* The abort notification's stage (D2): armed until commit; then scheduled
+ * (an entry is queued) or done (it ran, or nobody watched). */
+enum {
+    HL_REQ_NOTIFY_ARMED     = 0,
+    HL_REQ_NOTIFY_SCHEDULED = 1,
+    HL_REQ_NOTIFY_DONE      = 2,
+};
+
+typedef struct HlReqLife HlReqLife;
+
+struct HlReqLife {
     int live;   /* 1 until hl_req_life_end */
     int refs;   /* the request's own ref + one per object holding it */
     /* What currently holds the request's connection (the JS runtime keeps
@@ -59,7 +80,29 @@ typedef struct HlReqLife {
      * run app code or call into Keel's response. */
     void (*on_kill)(void *ud);
     void *on_kill_ud;
-} HlReqLife;
+    /* §3: the terminal (HL_REQ_*), set once by hl_req_life_commit; its
+     * reason ("client_gone" for an abort, else NULL), a static string. */
+    int terminal;
+    const char *reason;
+    /* D2: the abort notification's stage (HL_REQ_NOTIFY_*), and whether
+     * anyone watches (a stored onabort / on_abort, or a promise read): an
+     * entry is scheduled at an abort only then. */
+    int notify;
+    int watched;
+    /* The runtime's commit hook, called once, inside the commit, with the
+     * terminal just set (no app code may run in it: it can be inside Keel's
+     * on_cancel). It retires what the request owns and, on an abort,
+     * schedules the notification. NULL = none (embedders, tests). */
+    void (*on_commit)(HlReqLife *l, void *ud);
+    void *on_commit_ud;
+    /* The JS run tag of the request's run (0 = none): failed at an abort so
+     * none of its code runs again. */
+    uint64_t run_tag;
+    /* The runtime's signal record (JS) / its on_abort callback's registry
+     * slot (Lua, 0 = none): req.signal's storage, cleared by the runtime. */
+    void *rt_sig;
+    int rt_ref;
+};
 
 /* A new live record, holding the request's reference. NULL on OOM. */
 static inline HlReqLife *hl_req_life_new(void)
@@ -76,6 +119,15 @@ static inline HlReqLife *hl_req_life_new(void)
     l->stream = NULL;
     l->on_kill = NULL;
     l->on_kill_ud = NULL;
+    l->terminal = HL_REQ_ACTIVE;
+    l->reason = NULL;
+    l->notify = HL_REQ_NOTIFY_ARMED;
+    l->watched = 0;
+    l->on_commit = NULL;
+    l->on_commit_ud = NULL;
+    l->run_tag = 0;
+    l->rt_sig = NULL;
+    l->rt_ref = 0;
     return l;
 }
 
@@ -89,11 +141,41 @@ static inline void hl_req_life_release(HlReqLife *l)
     if (l && --l->refs == 0) free(l);
 }
 
+/* §3: commit the request's terminal, once - whichever commits first wins,
+ * the others are no-ops. Then the runtime's hook. 1 = committed now. */
+static inline int hl_req_life_commit(HlReqLife *l, int terminal, const char *reason)
+{
+    if (!l || l->terminal != HL_REQ_ACTIVE || terminal == HL_REQ_ACTIVE) return 0;
+    l->terminal = terminal;
+    l->reason = terminal == HL_REQ_ABORTED ? reason : NULL;
+    void (*fn)(HlReqLife *, void *) = l->on_commit;
+    l->on_commit = NULL;
+    if (fn) fn(l, l->on_commit_ud);
+    return 1;
+}
+
+/* req.state's string for @p l (NULL counts as completed: an object made
+ * outside a request). */
+static inline const char *hl_req_life_state(const HlReqLife *l)
+{
+    switch (l ? l->terminal : HL_REQ_COMPLETED) {
+    case HL_REQ_ACTIVE:    return "active";
+    case HL_REQ_ABORTED:   return "aborted";
+    case HL_REQ_FAILED:    return "failed";
+    default:               return "completed";
+    }
+}
+
 /* Every holder now sees the request dead. Idempotent, keeps references:
- * any of several holders may learn first that the request is over. */
+ * any of several holders may learn first that the request is over. A life
+ * killed with no terminal committed is FAILED: whatever ended it (a path
+ * that did not commit) ended its execution, and it must never read active
+ * for ever. */
 static inline void hl_req_life_kill(HlReqLife *l)
 {
-    if (!l || !l->live) return;
+    if (!l) return;
+    if (l->terminal == HL_REQ_ACTIVE) (void)hl_req_life_commit(l, HL_REQ_FAILED, NULL);
+    if (!l->live) return;
     l->live = 0;
     void (*fn)(void *) = l->on_kill;
     l->on_kill = NULL;

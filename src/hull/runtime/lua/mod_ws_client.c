@@ -749,7 +749,7 @@ static int lua_ws_connect(lua_State *L)
 
     ud->client = client;
     ud->teardown.stop = lua_ws_client_teardown_stop;
-    hl_async_teardown_link(&lua->base.async_live, &ud->teardown);
+    hl_lua_teardown_link_unowned(lua, &ud->teardown);
 
     /* Connect + handshake deadline (audit 25): the manifest's http timeout,
      * else 30 s, as http.fetch. Without one the connect is not started. */

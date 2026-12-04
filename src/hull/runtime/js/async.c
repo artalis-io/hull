@@ -309,6 +309,8 @@ static void hl_js_hold_cancel(HlAsyncCont *self)
     /* The connection is gone: so is the snapshot its 500 would have kept
      * (audit 12). */
     hl_res_base_forget_conn(&h->js->res_bases, h->conn);
+    /* §3: the client hung up before the response was committed. */
+    hl_js_req_commit_hangup(h->js, h->life);
     hl_req_life_kill(h->life);   /* the connection is gone */
 }
 
@@ -762,6 +764,17 @@ static void hl_js_async_resume(HlAsyncCont *self, void *driver)
     hl_js_async_resume_impl(self, driver);
 }
 
+static void hl_js_async_cancel(HlAsyncCont *self);
+
+/* A request's run is ended here, while it still waits: no code of it may
+ * run again once req.state says it is over (§3) - its tag is failed, then
+ * the life is killed (failed, unless already committed). */
+static void js_req_end_run_now(HlJS *js, HlReqLife *life)
+{
+    (void)js;
+    hl_req_life_kill(life);
+}
+
 static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
 {
     HlJsAsyncCont *jc = (HlJsAsyncCont *)self;
@@ -770,6 +783,15 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
     JSContext *ctx = js->ctx;
 
     if (!ctx) return;
+
+    /* §3: the request this op belongs to was aborted - its run is over and
+     * none of its code runs again. The op's result is dropped, exactly as a
+     * cancel drops it (a pool job or a detached op that finished after the
+     * commit). */
+    if (jc->life && jc->life->terminal == HL_REQ_ABORTED) {
+        hl_js_async_cancel(self);
+        return;
+    }
 
     /* An op of an app.main that is no longer the one running (test.runMain
      * gave up on it and has started main again since: each invocation is a
@@ -1020,7 +1042,8 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
 #endif
         /* Handler that awaited has now completed - its request objects (res,
          * an SSE stream) are done, and run any deferred-teardown hook (e.g.
-         * ws on_close conn teardown). */
+         * ws on_close conn teardown). §3: its terminal. */
+        (void)hl_req_life_commit(jc->life, HL_REQ_COMPLETED, NULL);
         hl_req_life_kill(jc->life);
         if (jc->on_complete) {
             jc->on_complete(js, jc->on_complete_ctx);
@@ -1174,7 +1197,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
             } else if (!jc->life->held && !was_holder) {
                 /* Nothing suspends it, and this resume is not inside Keel's
                  * completion of it: no way left to answer it. */
-                hl_req_life_kill(jc->life);
+                js_req_end_run_now(js, jc->life);
                 if (run) run->done = 1;
             } else if (!jc->life->held) {
                 /* Nothing suspends it now: this op had it, and the handler
@@ -1183,7 +1206,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
                     if (hl_js_hold_arm(js, conn, jc->req, jc->life, run) != 0) {
                         log_error("[hull:c] async js handler: cannot keep the "
                                   "request waiting; it is answered 500");
-                        hl_req_life_kill(jc->life);
+                        js_req_end_run_now(js, jc->life);
                         if (run) run->done = 1;
 #ifdef HL_ENABLE_HTTP_SERVER
                         if (!hl_js_conn_held_elsewhere(js, conn))
@@ -1193,14 +1216,14 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
                 } else {
                     log_warn("[hull:c] handler awaits a promise Hull does not "
                              "drive; the request ends now and its res is closed");
-                    hl_req_life_kill(jc->life);
+                    js_req_end_run_now(js, jc->life);
                     if (run) run->done = 1;
                 }
             } else if (run && run->hold && jc->life->attached == 0) {
                 /* Only the hold keeps it: no op of the run is left. */
                 log_warn("[hull:c] handler awaits a promise Hull does not "
                          "drive; the request ends now and its res is closed");
-                hl_req_life_kill(jc->life);
+                js_req_end_run_now(js, jc->life);
                 run->done = 1;
                 release = (HlAsyncCtx *)run->hold;
             }
@@ -1212,7 +1235,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
                 log_warn("[hull:c] handler awaits a promise Hull does not "
                          "drive; its stream is cut short and the request ends");
                 (void)hl_js_res_stream_finish(jc->life, 0);
-                hl_req_life_kill(jc->life);
+                js_req_end_run_now(js, jc->life);
                 if (run) run->done = 1;
             }
 #endif
@@ -1297,10 +1320,14 @@ static void hl_js_async_cancel(HlAsyncCont *self)
     /* ...and the snapshot its 500 would have kept (audit 12). */
     hl_res_base_forget_conn(&js->res_bases, jc->conn);
     jc->conn = NULL;
+    int was_attached_holder = jc->holds;
     hl_js_cont_unattach(jc);
     hl_js_cont_unhold(jc);
     /* The connection is gone: so is the request every `res` / stream object
-     * of this handler points into. */
+     * of this handler points into. Held by this op, the hangup is the
+     * request's abort (§3); a detached op cancelled (teardown, an abort's
+     * retirement) leaves the commit to whoever caused it. */
+    if (was_attached_holder) hl_js_req_commit_hangup(js, jc->life);
     hl_req_life_kill(jc->life);
 
     /* The handler will never complete, so this is its end too, as in Lua's
@@ -1987,4 +2014,46 @@ void hl_js_add_hull_global(JSContext *ctx)
     JS_FreeValue(ctx, r);
 
     JS_FreeValue(ctx, global);
+}
+
+/* ── §3: a hangup's commit ───────────────────────────────────────────── */
+
+void hl_js_req_commit_hangup(HlJS *js, HlReqLife *life)
+{
+    if (!js || !life) return;
+    /* After the response was committed (an early stream close) a hangup is
+     * not an abort; a teardown is the run failing, not the client leaving. */
+    if (life->responded || js->base.shutting_down) return;
+    (void)hl_req_life_commit(life, HL_REQ_ABORTED, "client_gone");
+}
+
+/* ── INV-19: request-owned teardown entries ─────────────────────────── */
+
+/* The request a new op / object belongs to: the active one, while its
+ * execution is live (docs/design/gateway_server_gaps.md §3). */
+static const void *js_track_owner(const HlJS *js)
+{
+    const HlReqLife *l = js->active_life;
+    return (l && l->live && l->terminal == HL_REQ_ACTIVE) ? l : NULL;
+}
+
+void hl_js_async_track(HlJS *js, HlAsyncCtx *actx)
+{
+    if (!js || !actx) return;
+    actx->track.owner = js_track_owner(js);
+    hl_async_ctx_track(actx, &js->base.async_live);
+}
+
+void hl_js_teardown_link(HlJS *js, HlAsyncTeardown *node)
+{
+    if (!js || !node) return;
+    node->owner = js_track_owner(js);
+    hl_async_teardown_link(&js->base.async_live, node);
+}
+
+void hl_js_teardown_link_unowned(HlJS *js, HlAsyncTeardown *node)
+{
+    if (!js || !node) return;
+    node->owner = NULL;
+    hl_async_teardown_link(&js->base.async_live, node);
 }

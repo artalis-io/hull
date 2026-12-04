@@ -142,7 +142,10 @@ static void holder_cancel(HlAsyncCont *self)
     int was_open = r->core.state == HL_RS_OPEN;
     hl_res_stream_retire(&r->core);
     int linked = rec_detach_life(r);
-    if (was_open) hl_req_life_kill(r->life);
+    if (was_open) {
+        hl_js_req_commit_hangup(r->js, r->life);   /* §3: the client hung up */
+        hl_req_life_kill(r->life);
+    }
     if (linked) rec_release(r);   /* the life's reference (the holder keeps its own) */
     if (timer_ref) rec_release(r);   /* the release timer's */
 }
@@ -408,7 +411,7 @@ static JSValue rec_write(JSContext *ctx, HlJsResStream *r, char *buf, size_t len
     actx->on_shutdown = write_on_shutdown;
     r->refs++;
     r->wctx = actx;
-    hl_async_ctx_track(actx, &js->base.async_live);
+    hl_js_async_track(js, actx);
     return promise;
 }
 

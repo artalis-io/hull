@@ -643,7 +643,7 @@ static int lua_http_fetch(lua_State *L)
     lua->base.http_inflight++;
     /* No request holds a detached fetch: teardown cancels it (audit 14). */
     if (ctx->detached)
-        hl_async_ctx_track(ctx, &lua->base.async_live);
+        hl_lua_async_track(lua, ctx);
 
     /* Yield the coroutine - on resume, the driver result
      * will be pushed onto the stack by lua_push_async_http_response */
@@ -912,7 +912,7 @@ static int lhs_park(HlLua *lua, HlLuaHttpStream *o)
     o->loop = lua->base.async_ctx;
     if (ctx->detached) {
         ctx->on_shutdown = lhs_on_shutdown;
-        hl_async_ctx_track(ctx, &lua->base.async_live);
+        hl_lua_async_track(lua, ctx);
     }
     return 0;
 }
@@ -1180,7 +1180,7 @@ static int lua_http_stream(lua_State *L)
     o->inflight = &lua->base.http_inflight;
     lua->base.http_inflight++;
     o->track.stop = lhs_teardown;
-    hl_async_teardown_link(&lua->base.async_live, &o->track);
+    hl_lua_teardown_link(lua, &o->track);
     return lhs_head_step(L, o, ud_idx);
 }
 

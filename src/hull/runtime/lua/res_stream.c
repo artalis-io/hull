@@ -127,7 +127,10 @@ static void holder_cancel(HlAsyncCont *self)
     int was_open = r->core.state == HL_RS_OPEN;
     hl_res_stream_retire(&r->core);
     int linked = rec_detach_life(r);
-    if (was_open) hl_req_life_kill(r->life);
+    if (was_open) {
+        hl_lua_req_commit_hangup(r->lua, r->life);   /* §3 */
+        hl_req_life_kill(r->life);
+    }
     if (linked) rec_release(r);   /* the life's reference (the holder keeps its own) */
     if (timer_ref) rec_release(r);   /* the release timer's */
 }
@@ -346,7 +349,7 @@ static int rec_write(lua_State *L, HlLuaResStream *r, char *buf, size_t len,
     actx->on_shutdown = write_on_shutdown;
     r->refs++;
     r->wctx = actx;
-    hl_async_ctx_track(actx, &lua->base.async_live);
+    hl_lua_async_track(lua, actx);
     return lua_yieldk(L, 0, (lua_KContext)0, write_k);
 }
 

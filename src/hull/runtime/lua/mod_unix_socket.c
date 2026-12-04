@@ -206,7 +206,7 @@ static int lua_unix_exchange(lua_State *L)
     } else {
         /* No request holds it: a teardown cancels it, and the exchange's
          * free closes the socket. */
-        hl_async_ctx_track(ctx, &lua->base.async_live);
+        hl_lua_async_track(lua, ctx);
     }
     return lua_yieldk(L, 0, (lua_KContext)x, lua_unix_k);
 }

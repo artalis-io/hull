@@ -565,6 +565,7 @@ static int hl_lua_async_push_k(lua_State *L)
 }
 
 /* --vm-thread (cap/vm_thread.h): an async resume runs on the VM thread. */
+static void hl_lua_async_cancel(HlAsyncCont *self);
 static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver);
 typedef struct {
     HlAsyncCont *self;
@@ -600,6 +601,12 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         return;
     }
     if (!co) return;
+    /* §3: its request was aborted (a pool job finished after the commit):
+     * the result is dropped, none of the request's code runs. */
+    if (lc->life && lc->life->terminal == HL_REQ_ABORTED) {
+        hl_lua_async_cancel(self);
+        return;
+    }
     /* Defence in depth (audit 39): only a coroutine suspended on this wait
      * is resumed. One that is not suspended (running, dead, closed) or no
      * longer carries the parked mark is not this continuation's to run:
@@ -737,6 +744,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
          * the completion hook, which ends the request's life. */
         if (lc->life) (void)hl_lua_res_stream_finish(lc->life, 1);
 #endif
+        (void)hl_req_life_commit(lc->life, HL_REQ_COMPLETED, NULL);   /* §3 */
         /* Handler that yielded has now completed - run any deferred-teardown
          * hook (e.g. ws on_close conn teardown). */
         if (lc->on_complete) {
@@ -823,6 +831,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
          * body cut short (its head went out, so no 500 can). */
         if (lc->life) (void)hl_lua_res_stream_finish(lc->life, 0);
 #endif
+        (void)hl_req_life_commit(lc->life, HL_REQ_FAILED, NULL);   /* §3 */
         /* Run any deferred-teardown hook (handler errored after yielding). */
         if (lc->on_complete) {
             lc->on_complete(lua, lc->on_complete_ctx);
@@ -861,6 +870,7 @@ static void hl_lua_async_cancel(HlAsyncCont *self)
     HlLuaAsyncCont *lc = (HlLuaAsyncCont *)self;
     HlLua *lua = lc->lua;
     lc->settled = 1;
+    int was_attached = lc->conn != NULL;
 
     if (lc->is_main) {
         /* app.main's coroutine is owned by vt_lua_run_main, which releases
@@ -891,6 +901,8 @@ static void hl_lua_async_cancel(HlAsyncCont *self)
      * (audit 12). */
     hl_res_base_forget_conn(&lua->res_bases, lc->conn);
     lc->conn = NULL;
+    /* §3: it held the connection, so the client hung up. */
+    if (was_attached) hl_lua_req_commit_hangup(lua, lc->life);
     /* The handler will never complete, so this is its end too: run the
      * completion hook (end the request's life, tear down a ws conn) rather
      * than leaving objects that point into a closed connection usable. */
@@ -1138,7 +1150,7 @@ static int lua_hull_sleep(lua_State *L)
          * coroutine (audit 14). */
         ctx->detached_timer = (int64_t)tid;
         ctx->on_shutdown = lua_sleep_shutdown;
-        hl_async_ctx_track(ctx, &lua->base.async_live);
+        hl_lua_async_track(lua, ctx);
     }
 
     return lua_yieldk(L, 0, 0, NULL);
@@ -1806,7 +1818,7 @@ static int lua_hull_park(lua_State *L)
         /* Detached (app.main, a timer, a task): nothing is armed; only the
          * wake resumes it - or teardown cancels it (audit 14). */
         ctx->detached = 1;
-        hl_async_ctx_track(ctx, &lua->base.async_live);
+        hl_lua_async_track(lua, ctx);
     }
     s->ctx = ctx;
     s->refs++;                        /* the ctx's, until slot_ctx_gone */
@@ -1920,4 +1932,41 @@ int luaopen_hull_hull(lua_State *L)
     lua_setfield(L, -2, "__index");
     lua_setmetatable(L, -2);
     return 1;
+}
+
+/* §3: a hangup is an abort, unless the response was committed or the
+ * runtime is shutting down (see the JS twin). */
+void hl_lua_req_commit_hangup(HlLua *lua, HlReqLife *life)
+{
+    if (!lua || !life || life->responded || lua->base.shutting_down) return;
+    (void)hl_req_life_commit(life, HL_REQ_ABORTED, "client_gone");
+}
+
+/* ── INV-19: request-owned teardown entries (see the JS twin) ───────── */
+
+static const void *lua_track_owner(const HlLua *lua)
+{
+    const HlReqLife *l = lua->active_life;
+    return (l && l->live && l->terminal == HL_REQ_ACTIVE) ? l : NULL;
+}
+
+void hl_lua_async_track(HlLua *lua, HlAsyncCtx *actx)
+{
+    if (!lua || !actx) return;
+    actx->track.owner = lua_track_owner(lua);
+    hl_async_ctx_track(actx, &lua->base.async_live);
+}
+
+void hl_lua_teardown_link(HlLua *lua, HlAsyncTeardown *node)
+{
+    if (!lua || !node) return;
+    node->owner = lua_track_owner(lua);
+    hl_async_teardown_link(&lua->base.async_live, node);
+}
+
+void hl_lua_teardown_link_unowned(HlLua *lua, HlAsyncTeardown *node)
+{
+    if (!lua || !node) return;
+    node->owner = NULL;
+    hl_async_teardown_link(&lua->base.async_live, node);
 }

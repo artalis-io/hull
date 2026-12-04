@@ -835,8 +835,12 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         return;
     }
 
-    if (state == JS_PROMISE_FULFILLED || state == JS_PROMISE_REJECTED)
+    if (state == JS_PROMISE_FULFILLED || state == JS_PROMISE_REJECTED) {
+        /* §3: the run's terminal. */
+        (void)hl_req_life_commit(jc->life, state == JS_PROMISE_FULFILLED
+                                 ? HL_REQ_COMPLETED : HL_REQ_FAILED, NULL);
         hl_req_life_kill(jc->life);   /* the handler is done with its request */
+    }
 
     if (state == JS_PROMISE_FULFILLED) {
         JS_FreeValue(ctx, jc->link.handler_promise);
@@ -927,6 +931,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
             jc->life->parked == 0 && jc->life->attached == 0) {
             log_warn("[hull:c] multipart handler awaits a promise Hull does "
                      "not drive; the request ends now with a 500");
+            /* §3: none of the run's code runs once it is over. */
             hl_req_life_kill(jc->life);
             if (run) run->done = 1;
             if (!hl_js_conn_held_elsewhere(js, conn))
@@ -981,6 +986,7 @@ static void mp_js_cont_cancel(HlAsyncCont *self)
     hl_res_base_forget_conn(&jc->js->res_bases, jc->conn);
     jc->conn = NULL;
     mp_cont_set_parked(jc, 0);
+    hl_js_req_commit_hangup(jc->js, jc->life);   /* §3: the client hung up */
     hl_req_life_kill(jc->life);   /* the connection, and its request, are gone */
 }
 
