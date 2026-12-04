@@ -123,8 +123,8 @@ void hl_js_run_wire(HlJsRunLink *last, JSContext *ctx, JSValue promise,
 {
     if (!once) {
         once = (HlJsRunOnce *)malloc(sizeof *once);
-        if (once) HL_LC_ADD(runs, 1);
         if (once) {
+            HL_LC_ADD(runs, 1);
             once->refs = 0; once->done = 0; once->tripped = 0; once->timed_out = 0;
             once->txn_held = 0; once->hold = NULL;
         }
