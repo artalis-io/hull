@@ -79,6 +79,26 @@ release-artifact layout).
 
 ### Fixed
 
+- **A request's body read or answer can no longer act behind an operation that has its connection
+  suspended.** Keel's `kl_http_request_await_body` / `kl_http_request_send_response` move a
+  connection into reading its body or sending; the vendored Keel wrote that state unchecked, so a
+  call made while an op held the connection took it out from under the op (Keel 4.0 refuses it).
+  Hull now makes that check itself before calling Keel (`hull/shared/keel_request.h`), and handles
+  a refusal so nothing is stranded:
+  - a JS `req.multipart()` read (iterator, `part.read()`, `chunks()`) or a Lua `req:multipart()`
+    read made while an op has the connection suspended fails at once with an error naming it,
+    instead of parking on a body that is not read until that op completes. JS already refused a
+    read while any of the request's ops was in flight; this checks the connection itself, before
+    and after the park;
+  - a finished run's answer refused that way completes the run's own hold op with that answer
+    rather than leaving it armed; an op the run does not own still answers the request itself.
+  This is defence in depth, not a fix for a reproduced defect: on the current code the existing
+  `attached > 0` check already refuses the reachable multipart case (the e2e scenario shows the
+  new, more specific message), and the branch that completes the run's own hold op on a refused
+  answer is not reachable end to end today; the unit test covers it.
+  `tests/e2e_multipart.sh` (a JS read while the connection is suspended) and
+  `js_keel_writers.refused_while_the_connection_is_suspended`.
+
 - **No sandbox WARN about an internal database that was never made (Linux).** An app whose
   modules reach no internal table gets no `.hull/internal.db` (by design), but the kernel
   sandbox still tried to unveil it and, on Linux, where Landlock cannot grant a file that does

@@ -33,6 +33,7 @@
 #include "hull/shared/async.h"
 #include "hull/cap/body.h"
 #include "hull/shared/req_life.h"
+#include "hull/shared/keel_request.h"   /* hl_keel_await_body: refused while suspended */
 
 #include <keel/http_body_reader.h>
 #include <keel/http_body_reader_multipart.h>
@@ -250,6 +251,10 @@ static void mp_park_resume(void *ctx, HlMultipartResumeReason reason)
     if (cont->destroy) cont->destroy(cont);
 }
 
+#define MP_SUSPENDED_REFUSAL \
+    "req:multipart(): cannot wait for more of the request body while an " \
+    "async operation has the request's connection suspended"
+
 /* Park + yield on NEED_DATA. Returns lua_yieldk's "return" so callers
  * just `return mp_iter_park(L, it, kfunc, kctx)`. On allocation failure,
  * raises a Lua error (does not return). */
@@ -280,6 +285,12 @@ static int mp_park_and_yield(lua_State *L, HlMpIter *it,
             : "req:multipart(): reading the request body failed");
     }
 
+    /* An op has the connection suspended: Keel's await_body refuses it, and
+     * no body byte is read until that op completes, so the coroutine would
+     * wait for good. */
+    if (hl_keel_conn_suspended(it->lua->base.net_ctx, conn))
+        return luaL_error(L, "%s", MP_SUSPENDED_REFUSAL);
+
     HlAsyncCont *cont = hl_lua_async_cont_create(it->lua, it->alloc, NULL);
     if (!cont)
         return luaL_error(L, "req:multipart(): out of memory");
@@ -293,11 +304,14 @@ static int mp_park_and_yield(lua_State *L, HlMpIter *it,
         return luaL_error(L, "req:multipart(): body reader is not multipart");
     }
 
-    /* Keel 3.x streaming-async: park and keep reading the request body; Keel
-     * re-enters via the body reader's on_data. Replaces the pre-3.0 internal
-     * conn->state = KL_HTTP_CONN_READING_BODY; kl_http_request_await_body is the
-     * public "park, keep reading" call added in 3.0.0-rc.2. */
-    kl_http_request_await_body(it->lua->active_req);
+    /* Keel streaming-async: keep reading the request body; Keel re-enters via
+     * the body reader's on_data. Refused: unpark and fail the read, so the
+     * coroutine never yields on a body that will not come. */
+    if (hl_keel_await_body(it->lua->base.net_ctx, conn, it->lua->active_req) != 0) {
+        (void)hl_cap_multipart_park(it->wrapper, NULL, NULL);
+        cont->destroy(cont);
+        return luaL_error(L, "%s", MP_SUSPENDED_REFUSAL);
+    }
 
     return lua_yieldk(L, 0, kctx, kfunc);
 }

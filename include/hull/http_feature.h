@@ -46,15 +46,22 @@ void hl_js_http_error_response(struct HlJS *js, struct KlHttpResponse *res);
  * SENDING - the v3 successor to the old conn->state = KL_CONN_SENDING write);
  * _resume_error writes a 500 then sends. The SENDING transition is required on
  * the poll backend, where kl_async_complete alone does not drive a resumed
- * handler's send. */
-void hl_lua_http_resume_send(struct HlLua *lua, struct KlHttpConn *conn,
-                             struct KlHttpRequest *req);
-void hl_js_http_resume_send(struct HlJS *js, struct KlHttpConn *conn,
+ * handler's send.
+ *
+ * Each returns 0 when the response was handed to Keel, or -1 when it was
+ * refused with nothing touched: an op still has the connection suspended
+ * (Keel's writers refuse that, hull/shared/keel_request.h), so that op's
+ * completion answers the request. A caller logs the refusal and, when the
+ * holder is the run's own hold op, completes that op with the outcome rather
+ * than leave it armed. The weak no-op returns 0 (no request to answer). */
+int hl_lua_http_resume_send(struct HlLua *lua, struct KlHttpConn *conn,
                             struct KlHttpRequest *req);
-void hl_lua_http_resume_error(struct HlLua *lua, struct KlHttpConn *conn,
-                              struct KlHttpRequest *req);
-void hl_js_http_resume_error(struct HlJS *js, struct KlHttpConn *conn,
+int hl_js_http_resume_send(struct HlJS *js, struct KlHttpConn *conn,
+                           struct KlHttpRequest *req);
+int hl_lua_http_resume_error(struct HlLua *lua, struct KlHttpConn *conn,
                              struct KlHttpRequest *req);
+int hl_js_http_resume_error(struct HlJS *js, struct KlHttpConn *conn,
+                            struct KlHttpRequest *req);
 
 /* Free the WebSocket registry (runtime teardown). Extracted from the runtime
  * teardown paths so lua/js runtime.o hold no hl_ws_* refs; weak no-op when no
