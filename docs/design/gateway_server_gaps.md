@@ -392,14 +392,23 @@ entry. An earlier version of this section said the window was one tick at loop s
 
 *Why the exit is safe.* A resume already runs arbitrary app code, so whatever called the entry
 tolerates anything a handler can do. Completing adds one thing: Keel drives
-that connection. *It cannot dispatch the next request there in Commit A.* Over TLS, Keel writes one
-segment per call and the status line is a segment of its own, so a buffered response never finishes
-inside the completion; plaintext never redrives; on a completion loop the send is posted. (An earlier
-version said it can.) It can in Commit B, where a stream's bytes may all be out already, so the rules
-and the model allow for it. So the exit
+that connection - and that can include dispatching the connection's next request inside the
+completion. *For a buffered response it cannot:* over TLS Keel writes one segment per call and the
+status line is a segment of its own, so a buffered response never finishes inside the completion;
+plaintext never redrives (a pipelined request ends keep-alive); on a completion loop the send is
+posted. *For an SSE run completed through its hold it can, in Commit A:* the stream's bytes were
+written inline before the run ended, so the completion finishes the response, keeps the connection
+alive, and over TLS `kl_http_conn_redrive_tls` dispatches a request already held in the TLS engine
+(Keel's code; a probe of that path did not show it). That is not new with this design - the deadline
+sweep's completion redrove the same way - and it is safe: the nested dispatch is an ordinary entry,
+on the loop thread (the exit never runs on the VM thread, so it takes the usual hand-off), and it
+cannot make a holder due except through a synchronous resume, which only a failure to arm a 0 ms
+timer produces. (Earlier versions said no dispatch could happen there in Commit A; that holds for
+buffered responses only.) Commit B's streams make it the common case, so the rules and the model
+allow for it. So the exit
 - runs only at the outermost level, on the loop thread, with no VM code and no op cleanup on the stack. Checked in every build: not on the VM thread, and not while a Hull binding call is in progress (the runtime's binding depth; C reached from QuickJS otherwise - a finalizer, the module loader, the interrupt handler - is not counted, and reaches no detached resume). "No op cleanup on the stack" holds by placement: the exit is the last statement of `hl_async_ctx_resume_detached`, after the ctx and continuation were freed. An exit skipped under a binding call (reachable only if Keel cannot arm the 0 ms timer of a synchronous resume) is logged and leaves the holder to its deadline;
 - touches nothing of the entry that exited after the first completion;
-- is not re-entered: an entry nested in a completion leaves its holder to the deadline (logged). In Commit A no holder can become due inside a completion - Keel does not dispatch from one over plaintext, TLS or a completion loop, and HTTP/2 has no held connection - so the guard is defensive; see "Commit B prerequisites" for when it is not;
+- is not re-entered: an entry nested in a completion leaves its holder to the deadline (logged). In Commit A no holder can become due inside a completion - Keel dispatches from one only for an SSE holder over TLS (above), and that entry can make a holder due only through a synchronous resume (a timer-arm failure); HTTP/2 has no held connection - so the guard is defensive; see "Commit B prerequisites" for when it is not;
 - completes at most one holder, so a chain of redispatches cannot hold the loop;
 - empties the slot before completing, and a hang-up empties it too, so neither path can use a freed holder.
 
