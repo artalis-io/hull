@@ -10,6 +10,8 @@
 #include "refusal.h"
 #include "hull/runtime/lua.h"
 #include "internal.h"
+#include "hull/shared/req_life.h"
+#include "res_stream.h"   /* res:stream(): ends with the handler */
 #include "protected.h"
 #include "hull/http_feature.h"  /* hl_lua_http_error_response (HTTP-feature seam) */
 #include "hull/shared/async.h"
@@ -54,6 +56,7 @@ typedef struct HlLuaAsyncCont {
      * core to any subsystem. Called once on LUA_OK / error completion. */
     void             (*on_complete)(HlLua *lua, void *ctx);
     void              *on_complete_ctx;
+    struct HlReqLife  *life;          /* the request's life (ref held), NULL outside one */
     int                settled;       /* resumed or cancelled */
     int                is_main;       /* co is app.main's: its ref is vt_lua_run_main's */
     int                run_kind;      /* HlRunKind of the run that parked */
@@ -616,6 +619,11 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
     lua->active_co = co;
     lua->active_conn = conn;
     lua->active_req = lc->req;
+    lua->active_life = lc->life;
+    /* An open res:stream() holds the connection, or the response is
+     * committed (§3): the coroutine's later ops run detached. */
+    if (lc->life && (lc->life->stream || lc->life->responded))
+        lua->active_conn = NULL;
     lua->active_thread_ref = lc->thread_ref;
     /* Re-arm the deferred-teardown hook so a further yield inside the handler
      * carries it onto the next continuation. */
@@ -721,7 +729,14 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         lua->active_co = NULL;
         lua->active_conn = NULL;
         lua->active_req = NULL;
+        lua->active_life = NULL;
 
+#ifdef HL_ENABLE_HTTP_SERVER
+        /* An open res:stream() ends with the handler, cleanly (its holder,
+         * if it held the connection, completes and drives the send). Before
+         * the completion hook, which ends the request's life. */
+        if (lc->life) (void)hl_lua_res_stream_finish(lc->life, 1);
+#endif
         /* Handler that yielded has now completed - run any deferred-teardown
          * hook (e.g. ws on_close conn teardown). */
         if (lc->on_complete) {
@@ -769,6 +784,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         lua->active_co = NULL;
         lua->active_conn = NULL;
         lua->active_req = NULL;
+        lua->active_life = NULL;
     } else {
         /* Error */
         char ebuf[512];
@@ -777,7 +793,10 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
               "waiting on it"
             : hl_lua_error_text(lua, co, -1, ebuf, sizeof(ebuf));
         int was_main = (lua->cli_main_co == co);
-        if (conn)
+        /* A request's handler: its op may run detached (no conn) while a
+         * res:stream() holds the connection, so the life tells. */
+        int is_request = conn != NULL || lc->life != NULL;
+        if (is_request)
             log_error("[hull:c] async lua handler error: %s",
                       msg ? msg : "(unknown)");
         else if (!was_main)   /* main: vt_lua_run_main reports it */
@@ -785,7 +804,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
 
         /* A hull.async task that died uncaught: finish it, so its waiters
          * wake (audit 9 M3). A no-op for anything without a hook. */
-        if (!was_main && !conn)
+        if (!was_main && !is_request)
             hl_lua_task_failed_now(lua, lc->thread_ref, msg);
 
         /* As on success: the main coroutine's ref is vt_lua_run_main's. */
@@ -797,7 +816,13 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         lua->active_co = NULL;
         lua->active_conn = NULL;
         lua->active_req = NULL;
+        lua->active_life = NULL;
 
+#ifdef HL_ENABLE_HTTP_SERVER
+        /* An open res:stream() fails with the handler: the client sees the
+         * body cut short (its head went out, so no 500 can). */
+        if (lc->life) (void)hl_lua_res_stream_finish(lc->life, 0);
+#endif
         /* Run any deferred-teardown hook (handler errored after yielding). */
         if (lc->on_complete) {
             lc->on_complete(lua, lc->on_complete_ctx);
@@ -901,6 +926,8 @@ static void hl_lua_async_destroy(HlAsyncCont *self)
      * refused coroutine.resume / close for good. */
     if (!lc->settled && (!lc->is_main || lc->lua->cli_main_co == lc->co))
         hl_lua_set_parked(lc->co, 0);
+    hl_req_life_release(lc->life);
+    lc->life = NULL;
     hl_alloc_free(lc->alloc, lc, sizeof(HlLuaAsyncCont));
 }
 
@@ -932,6 +959,8 @@ HlAsyncCont *hl_lua_async_cont_create(HlLua *lua, HlAllocator *alloc,
     lc->timer_ctx  = lua->active_timer;  /* inherit timer ctx if in timer callback */
     lc->on_complete     = lua->active_on_complete;     /* deferred-teardown hook */
     lc->on_complete_ctx = lua->active_on_complete_ctx;
+    lc->life            = lua->active_life;
+    hl_req_life_retain(lc->life);
     lc->settled         = 0;
     lc->is_main         = (lc->co != NULL && lc->co == lua->cli_main_co);
     hl_lua_set_parked(lc->co, 1);
@@ -1183,6 +1212,7 @@ static void task_hook_run(HlLua *lua, const char *msg)
     int            saved_ref  = lua->active_thread_ref;
     KlHttpConn    *saved_conn = lua->active_conn;
     KlHttpRequest *saved_req  = lua->active_req;
+    struct HlReqLife *saved_life = lua->active_life;
     void          *saved_tmr  = lua->active_timer;
     void         (*saved_oc)(struct HlLua *, void *) = lua->active_on_complete;
     void          *saved_oc_ctx = lua->active_on_complete_ctx;
@@ -1198,6 +1228,7 @@ static void task_hook_run(HlLua *lua, const char *msg)
     lua->active_thread_ref      = LUA_NOREF;
     lua->active_conn            = NULL;
     lua->active_req             = NULL;
+    lua->active_life            = NULL;
     lua->active_timer           = NULL;
     lua->active_on_complete     = NULL;
     lua->active_on_complete_ctx = NULL;
@@ -1219,6 +1250,7 @@ static void task_hook_run(HlLua *lua, const char *msg)
     lua->active_thread_ref      = saved_ref;
     lua->active_conn            = saved_conn;
     lua->active_req             = saved_req;
+    lua->active_life            = saved_life;
     lua->active_timer           = saved_tmr;
     lua->active_on_complete     = saved_oc;
     lua->active_on_complete_ctx = saved_oc_ctx;
@@ -1367,6 +1399,7 @@ int lua_hull_spawn(lua_State *L)
     int             saved_thread_ref = lua->active_thread_ref;
     KlHttpConn     *saved_conn       = lua->active_conn;
     KlHttpRequest  *saved_req        = lua->active_req;
+    struct HlReqLife *saved_life     = lua->active_life;
     void           *saved_timer      = lua->active_timer;
     void          (*saved_oc)(struct HlLua *, void *) = lua->active_on_complete;
     void           *saved_oc_ctx     = lua->active_on_complete_ctx;
@@ -1375,6 +1408,7 @@ int lua_hull_spawn(lua_State *L)
     lua->active_thread_ref      = co_ref;
     lua->active_conn            = NULL;  /* bg is always detached */
     lua->active_req             = NULL;
+    lua->active_life            = NULL;  /* and belongs to no request */
     lua->active_timer           = NULL;
     lua->active_on_complete     = NULL;
     lua->active_on_complete_ctx = NULL;
@@ -1389,6 +1423,7 @@ int lua_hull_spawn(lua_State *L)
     lua->active_thread_ref      = saved_thread_ref;
     lua->active_conn            = saved_conn;
     lua->active_req             = saved_req;
+    lua->active_life            = saved_life;
     lua->active_timer           = saved_timer;
     lua->active_on_complete     = saved_oc;
     lua->active_on_complete_ctx = saved_oc_ctx;

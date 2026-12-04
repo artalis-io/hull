@@ -104,6 +104,43 @@ declare namespace Hull {
         bytes(body: string | Bytes): void;
         /** Redirect to `url` (status 302 unless given). */
         redirect(url: string, status?: number): void;
+        /**
+         * Stream the body: the head (status + headers, and any set with `header()`) goes out now,
+         * and the stream's writes follow as the run goes on. Once called, the other body calls and
+         * a second `stream()` throw. Throws `unsupported` on a connection that cannot stream.
+         */
+        stream(opts?: ResponseStreamOptions): ResponseStream;
+    }
+
+    /** Options of `res.stream()`. */
+    interface ResponseStreamOptions {
+        /** 200-599, not 204 / 304 (default 200). */
+        status?: number;
+        /** Header name -> value (string values), added as `res.header()` adds them. */
+        headers?: Record<string, string>;
+    }
+
+    /**
+     * A streamed response body (`res.stream()`). Writes are bounded: one may be in progress at a
+     * time (a second throws coded `busy`), each resolves once the client has room for it, and its
+     * bytes are copied when it is called. A write on a closed stream - closed, ended with the run,
+     * failed, or the client went away - rejects coded `closed`. The stream ends when the handler's
+     * run does (cleanly, or cut short if it failed), or earlier with `close()`.
+     */
+    interface ResponseStream {
+        /** Write raw bytes, unframed. */
+        write(data: string | Bytes): Promise<void>;
+        /** Write an SSE event (`name` / `id` null or undefined omit the field; `data` is split on CR, LF and CRLF). */
+        event(name: string | null | undefined, data: string, id?: string | null): Promise<void>;
+        /** Write an SSE comment (a keep-alive), one `: ` line per line of `text`. */
+        comment(text: string): Promise<void>;
+        /**
+         * End the stream cleanly and commit the response; the handler may go on running after it.
+         * `true` when this call ended it. Throws coded `busy` while a write is in progress.
+         */
+        close(): boolean;
+        /** Whether the stream is no longer open. */
+        readonly closed: boolean;
     }
 
     /** A route handler; a returned Promise is awaited before the response is sent. */

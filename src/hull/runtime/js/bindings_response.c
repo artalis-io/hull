@@ -12,6 +12,7 @@
 
 #include "log.h"
 #include "hull/runtime/js.h"      /* HlJS, KlHttpResponse, hl_js_make_response */
+#include "res_stream.h"
 #include "hull/shared/req_life.h"
 #include <stdlib.h>
 #include "hull/utils/compress.h"  /* hl_maybe_compress */
@@ -100,6 +101,13 @@ static KlHttpResponse *get_response_box(JSContext *ctx, JSValueConst this_val,
     }
     if (!hl_req_life_live(box->life)) {
         JS_ThrowTypeError(ctx, "res: the request this response belongs to has finished");
+        return NULL;
+    }
+    /* A streamed response owns the body from res.stream() on, and a closed
+     * stream committed it: nothing more goes through res. */
+    if (box->life && (box->life->stream || box->life->responded)) {
+        JS_ThrowTypeError(ctx, "res: the response is streamed (write through "
+                          "the stream object)");
         return NULL;
     }
     if (req_out) *req_out = box->req;
@@ -191,6 +199,46 @@ static JSValue js_res_status(JSContext *ctx, JSValueConst this_val,
 }
 
 /* res.header(name, value) */
+/* Add an app header (res.header, and res.stream's headers option): the
+ * name a token, the value with no NUL, under the header cap, an app
+ * Content-Type replacing Hull's default. 0, or -1 with an exception
+ * pending. */
+static int res_add_app_header(JSContext *ctx, KlHttpResponse *res,
+                              const char *what,
+                              const char *name, size_t name_len,
+                              const char *value, size_t value_len)
+{
+    /* Keel takes C strings (strlen): a NUL in the name cut it short after
+     * the Content-Type check below had looked at all of it (audit 12). A
+     * name must be a token; a value may not hold a NUL. */
+    if (!hl_res_header_name_valid(name, name_len)) {
+        JS_ThrowTypeError(ctx, "%s: the name is not a valid header name (a token: "
+                          "letters, digits and !#$%%&'*+-.^_`|~)", what);
+        return -1;
+    }
+    if (!hl_res_header_value_valid(value, value_len)) {
+        JS_ThrowTypeError(ctx, "%s: the value contains a NUL", what);
+        return -1;
+    }
+    /* After the conversions (app code): the cap is checked against the
+     * buffer as it is now. */
+    if (res_header_room(ctx, res, what, name_len, value_len))
+        return -1;
+    /* The app's Content-Type replaces one an earlier body call added
+     * (audit 10): one header, the app's. */
+    if (hl_res_is_content_type(name, name_len))
+        hl_res_drop_default_content_type(res);
+
+    /* Rejected for a CR or LF (the header-injection guard). Not named in the
+     * log: the name may be the part carrying the CR/LF. An app Content-Type
+     * spelled like Hull's default goes out as "content-type" (audit 11). */
+    if (kl_http_response_header(res, hl_res_app_header_name(name, name_len, value),
+                                value) != 0)
+        log_warn("[hull] %s: a header was dropped - its name or value "
+                 "contains CR or LF", what);
+    return 0;
+}
+
 static JSValue js_res_header(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv)
 {
@@ -207,43 +255,92 @@ static JSValue js_res_header(JSContext *ctx, JSValueConst this_val,
         if (name) JS_FreeCString(ctx, name);
         return JS_EXCEPTION;
     }
-    /* Keel takes C strings (strlen): a NUL in the name cut it short after
-     * the Content-Type check below had looked at all of it (audit 12). A
-     * name must be a token; a value may not hold a NUL. */
-    if (!hl_res_header_name_valid(name, name_len) ||
-        !hl_res_header_value_valid(value, value_len)) {
-        int bad_name = !hl_res_header_name_valid(name, name_len);
-        JS_FreeCString(ctx, value);
-        JS_FreeCString(ctx, name);
-        return JS_ThrowTypeError(ctx, bad_name
-            ? "res.header: the name is not a valid header name (a token: "
-              "letters, digits and !#$%%&'*+-.^_`|~)"
-            : "res.header: the value contains a NUL");
-    }
-    /* After the conversions (app code): the cap is checked against the
-     * buffer as it is now. */
-    if (res_header_room(ctx, res, "res.header", name_len, value_len)) {
-        JS_FreeCString(ctx, value);
-        JS_FreeCString(ctx, name);
-        return JS_EXCEPTION;
-    }
-    /* The app's Content-Type replaces one an earlier body call added
-     * (audit 10): one header, the app's. */
-    if (hl_res_is_content_type(name, name_len))
-        hl_res_drop_default_content_type(res);
-
-    /* Rejected for a CR or LF (the header-injection guard). Not named in the
-     * log: the name may be the part carrying the CR/LF. An app Content-Type
-     * spelled like Hull's default goes out as "content-type" (audit 11). */
-    if (kl_http_response_header(res, hl_res_app_header_name(name, name_len, value),
-                                value) != 0)
-        log_warn("[hull] res.header: a header was dropped - its name or value "
-                 "contains CR or LF");
-
+    int rc = res_add_app_header(ctx, res, "res.header", name, name_len,
+                                value, value_len);
     JS_FreeCString(ctx, value);
     JS_FreeCString(ctx, name);
-
+    if (rc != 0) return JS_EXCEPTION;
     return JS_DupValue(ctx, this_val); /* chainable */
+}
+
+/* res.stream({ status, headers }): begin a streamed response (runtime/js/
+ * res_stream.c). status 200-599, not 204 / 304; headers an object of string
+ * values, own enumerable properties only, added as res.header adds them. */
+static JSValue js_res_stream(JSContext *ctx, JSValueConst this_val,
+                             int argc, JSValueConst *argv)
+{
+    HlJsResBox *box = NULL;
+    KlHttpResponse *res = get_response_box(ctx, this_val, NULL, &box);
+    if (!res) return JS_EXCEPTION;
+    int status = 200;
+    JSValueConst opts = argc >= 1 ? argv[0] : JS_UNDEFINED;
+    if (!JS_IsUndefined(opts) && !JS_IsNull(opts) && !JS_IsObject(opts))
+        return JS_ThrowTypeError(ctx, "res.stream: options must be an object");
+    if (JS_IsObject(opts)) {
+        JSValue sv = JS_GetPropertyStr(ctx, opts, "status");
+        if (JS_IsException(sv)) return JS_EXCEPTION;
+        if (!JS_IsUndefined(sv)) {
+            double d = 0;
+            if (!JS_IsNumber(sv) || JS_ToFloat64(ctx, &d, sv) != 0 ||
+                d != (double)(int)d || d < 200 || d > 599 || d == 204 || d == 304) {
+                JS_FreeValue(ctx, sv);
+                return JS_ThrowRangeError(ctx, "res.stream: status must be an "
+                                          "integer 200-599 other than 204 and 304");
+            }
+            status = (int)d;
+        }
+        JS_FreeValue(ctx, sv);
+        JSValue hv = JS_GetPropertyStr(ctx, opts, "headers");
+        if (JS_IsException(hv)) return JS_EXCEPTION;
+        if (!JS_IsUndefined(hv) && !JS_IsNull(hv)) {
+            if (!JS_IsObject(hv)) {
+                JS_FreeValue(ctx, hv);
+                return JS_ThrowTypeError(ctx, "res.stream: headers must be an object");
+            }
+            JSPropertyEnum *props = NULL;
+            uint32_t count = 0;
+            if (JS_GetOwnPropertyNames(ctx, &props, &count, hv,
+                                       JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+                JS_FreeValue(ctx, hv);
+                return JS_EXCEPTION;
+            }
+            int failed = 0;
+            for (uint32_t i = 0; i < count && !failed; i++) {
+                JSValue v = JS_GetProperty(ctx, hv, props[i].atom);
+                if (JS_IsException(v)) { failed = 1; break; }
+                if (!JS_IsString(v)) {
+                    JS_FreeValue(ctx, v);
+                    JS_ThrowTypeError(ctx, "res.stream: header values must be strings");
+                    failed = 1;
+                    break;
+                }
+                size_t nl = 0, vl = 0;
+                const char *n = JS_AtomToCString(ctx, props[i].atom);
+                const char *val = n ? JS_ToCStringLen(ctx, &vl, v) : NULL;
+                JS_FreeValue(ctx, v);
+                if (!n || !val) {
+                    if (n) JS_FreeCString(ctx, n);
+                    failed = 1;
+                    break;
+                }
+                nl = strlen(n);
+                /* The response is re-read: a getter above is app code. */
+                KlHttpResponse *r2 = get_response_box(ctx, this_val, NULL, NULL);
+                if (!r2 || res_add_app_header(ctx, r2, "res.stream", n, nl, val, vl) != 0)
+                    failed = 1;
+                JS_FreeCString(ctx, val);
+                JS_FreeCString(ctx, n);
+            }
+            JS_FreePropertyEnum(ctx, props, count);
+            JS_FreeValue(ctx, hv);
+            if (failed) return JS_EXCEPTION;
+        }
+    }
+    /* Re-read after the option getters (app code). */
+    res = get_response_box(ctx, this_val, NULL, &box);
+    if (!res) return JS_EXCEPTION;
+    HlJS *js = (HlJS *)JS_GetContextOpaque(ctx);
+    return hl_js_res_stream_open(ctx, js, res, box->req, box->life, status);
 }
 
 /* res.json(data, code?) */
@@ -510,6 +607,8 @@ static int hl_js_ensure_response_class(HlJS *js)
                       JS_NewCFunction(js->ctx, js_res_bytes, "bytes", 1), JS_PROP_C_W_E);
     JS_DefinePropertyValueStr(js->ctx, proto, "redirect",
                       JS_NewCFunction(js->ctx, js_res_redirect, "redirect", 2), JS_PROP_C_W_E);
+    JS_DefinePropertyValueStr(js->ctx, proto, "stream",
+                      JS_NewCFunction(js->ctx, js_res_stream, "stream", 1), JS_PROP_C_W_E);
 
     hl_js_set_class_proto_frozen(js->ctx, class_id, proto);
     js->response_class_registered = 1;
@@ -550,6 +649,17 @@ JSValue hl_js_make_response(HlJS *js, KlHttpResponse *res)
  * js/async.c so those core objects hold no kl_http_response_* refs. */
 void hl_js_http_error_response(struct HlJS *js, struct KlHttpResponse *res)
 {
+    /* A streamed response (res.stream()) whose head went out cannot become a
+     * 500: it fails instead, and Keel closes the connection with no clean
+     * end, so the client sees the body cut short (gateway_server_gaps D1). */
+    if (res && res->body_mode == KL_HTTP_BODY_STREAM && res->headers_sent) {
+        /* Ended cleanly already (close(), §3): the response is complete and
+         * stays so - an error after it fails nothing (review 5). */
+        if (res->stream_ended) return;
+        res->stream_error = 1;
+        if (js) hl_res_base_forget(&js->res_bases, res);
+        return;
+    }
     /* Whatever the handler set is dropped: its Set-Cookie / Location, a
      * second Content-Type (audit 10). The headers earlier middleware set
      * stay (audit 11). */
@@ -586,6 +696,10 @@ void hl_js_http_resume_send(struct HlJS *js, struct KlHttpConn *conn,
 void hl_js_http_resume_error(struct HlJS *js, struct KlHttpConn *conn,
                              struct KlHttpRequest *req)
 {
-    hl_js_http_error_response(js, kl_http_conn_response(conn));
+    KlHttpResponse *res = kl_http_conn_response(conn);
+    hl_js_http_error_response(js, res);
+    /* A failed stream is left to Keel's post-resume default, which closes
+     * the connection (no terminating chunk). */
+    if (res && res->stream_error) return;
     kl_http_request_send_response(req);
 }

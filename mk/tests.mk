@@ -40,7 +40,7 @@ ifeq ($(HL_ENABLE_HTTP_CLIENT),0)
   TEST_SRCS := $(foreach f,$(TEST_SRCS),$(if $(findstring /test_smtp,$(f)),,$(f)))
 endif
 ifeq ($(HL_ENABLE_HTTP_SERVER),0)
-  TEST_SRCS := $(filter-out %/test_body.c %/test_static.c %/test_ws.c,$(TEST_SRCS))
+  TEST_SRCS := $(filter-out %/test_body.c %/test_static.c %/test_ws.c %/test_sse_format.c %/test_res_stream.c,$(TEST_SRCS))
 endif
 ifeq ($(HL_LINK_TLS),0)
   TEST_SRCS := $(filter-out %/test_tls_client.c %/test_tls_mbedtls_multi_ctx.c \
@@ -1707,6 +1707,15 @@ e2e-host-port: $(BUILDDIR)/hull
 e2e-http-unix: $(BUILDDIR)/hull
 	sh tests/e2e_http_unix.sh
 
+# res.stream(): a streamed response on any route (docs/design/
+# gateway_server_gaps.md D1) - framing, clean end, truncation on failure,
+# backpressure against a slow reader, a large write split, a client hang-up
+# during a parked write, an early close with the handler running on, the hold
+# handed over, a non-Hull wait, refusals, hull test capture. Both runtimes.
+.PHONY: e2e-stream-response
+e2e-stream-response: $(BUILDDIR)/hull
+	HULL=$(BUILDDIR)/hull sh tests/e2e_stream_response.sh
+
 # hull/net/unix-socket: one exchange over a declared Unix-domain socket (wildcard,
 # @state/, app-relative), the denied / too_large / timeout / connect_failed
 # outcomes and the load-time refusals. Both runtimes, sandboxed.
@@ -1789,7 +1798,7 @@ e2e-vm-thread: $(BUILDDIR)/hull
 # thread (HULL_VM_THREAD=1 is --vm-thread for the whole environment).
 VM_THREAD_ALL_SUITES := e2e-examples e2e-http e2e-js-runs e2e-timers \
 	e2e-teardown e2e-cli e2e-multipart e2e-refusal-codes e2e-http-timeout \
-	e2e-http-stream
+	e2e-http-stream e2e-stream-response
 e2e-vm-thread-all: $(BUILDDIR)/hull
 	HULL_VM_THREAD=1 $(MAKE) --no-print-directory $(VM_THREAD_ALL_SUITES)
 # Request concurrency caps (audit convergence §6.4): a client's 9th request in

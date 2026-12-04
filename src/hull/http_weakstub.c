@@ -122,6 +122,11 @@ __attribute__((weak)) void hl_lua_ws_conns_release(HlLua *lua)
 {
     (void)lua;
 }
+/* res:stream() (runtime/lua/res_stream.c): the resume path ends the stream
+ * with the handler. Without the web bindings there is no stream. */
+struct HlReqLife;
+__attribute__((weak)) int hl_lua_res_stream_finish(struct HlReqLife *life, int ok)
+{ (void)life; (void)ok; return 0; }
 #endif /* HL_ENABLE_LUA */
 
 #ifdef HL_ENABLE_JS
@@ -181,4 +186,16 @@ __attribute__((weak)) void hl_js_ws_conns_release(HlJS *js)
 {
     (void)js;
 }
+
+/* res.stream() (runtime/js/res_stream.c): the resume path asks whether the
+ * request has a stream that holds its connection, hands the hold over, and
+ * ends the stream with the run. Without the web bindings there is no
+ * stream. */
+struct HlReqLife;
+__attribute__((weak)) int hl_js_res_stream_holds(const struct HlReqLife *life)
+{ (void)life; return 0; }
+__attribute__((weak)) int hl_js_res_stream_take_hold(struct HlReqLife *life)
+{ (void)life; return 0; }
+__attribute__((weak)) int hl_js_res_stream_finish(struct HlReqLife *life, int ok)
+{ (void)life; (void)ok; return 0; }
 #endif /* HL_ENABLE_JS */
