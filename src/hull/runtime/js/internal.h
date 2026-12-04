@@ -23,6 +23,21 @@
 #include "quickjs.h"
 #include "hull/shared/async.h"   /* HlAsyncCont (the run links below) */
 
+/* INV-19 (docs/design/gateway_server_gaps.md §3.1): link a detached op / a
+ * loop-bound object into the runtime's teardown list, owned by the active
+ * request when one is live - its abort then stops it. Every runtime track
+ * goes through one of these, never hl_async_ctx_track /
+ * hl_async_teardown_link directly. _unowned: an object that outlives its
+ * request by design (a ws client). */
+void hl_js_async_track(HlJS *js, HlAsyncCtx *actx);
+void hl_js_teardown_link(HlJS *js, HlAsyncTeardown *node);
+void hl_js_teardown_link_unowned(HlJS *js, HlAsyncTeardown *node);
+/* §3: the client hung up while this request's holder had the connection:
+ * commit its abort (not after an early-committed response, not at
+ * teardown). The caller then kills the life. */
+struct HlReqLife;
+void hl_js_req_commit_hangup(HlJS *js, struct HlReqLife *life);
+
 #include <stdio.h>
 #include <string.h>
 

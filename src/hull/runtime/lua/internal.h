@@ -21,6 +21,15 @@
 #include "hull/cap/types.h"   /* HlKV for worker dispatch op */
 #include "hull/shared/offheap.h"   /* HlOffheapHold */
 #include "hull/limits/core.h" /* HL_WORKER_ERR_SIZE */
+
+/* INV-19: the Lua twins of hl_js_async_track & co (runtime/js/internal.h). */
+struct HlAsyncCtx;
+struct HlAsyncTeardown;
+void hl_lua_async_track(HlLua *lua, struct HlAsyncCtx *actx);
+void hl_lua_teardown_link(HlLua *lua, struct HlAsyncTeardown *node);
+void hl_lua_teardown_link_unowned(HlLua *lua, struct HlAsyncTeardown *node);
+struct HlReqLife;
+void hl_lua_req_commit_hangup(HlLua *lua, struct HlReqLife *life);
 #include "lua.h"
 #include <sh_arena.h>
 

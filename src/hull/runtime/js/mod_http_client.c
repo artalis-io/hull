@@ -774,7 +774,7 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val,
     js->base.http_inflight++;
     /* No request holds a detached fetch: teardown cancels it (audit 14). */
     if (async_ctx->detached)
-        hl_async_ctx_track(async_ctx, &js->base.async_live);
+        hl_js_async_track(js, async_ctx);
 
     return promise;
 }
@@ -1344,7 +1344,7 @@ static JSValue hs_park(JSContext *ctx, HlJsHttpStream *o, int kind,
     actx->free_driver = hs_ctx_done;
     if (actx->detached) {
         actx->on_shutdown = hs_on_shutdown;
-        hl_async_ctx_track(actx, &js->base.async_live);
+        hl_js_async_track(js, actx);
     }
     return promise;
 }
@@ -1611,7 +1611,7 @@ static JSValue js_http_stream(JSContext *ctx, JSValueConst this_val,
     o->inflight = &js->base.http_inflight;
     js->base.http_inflight++;
     o->track.stop = hs_teardown;
-    hl_async_teardown_link(&js->base.async_live, &o->track);
+    hl_js_teardown_link(js, &o->track);
     JS_FreeCString(ctx, method);
     JS_FreeCString(ctx, url);
     js_http_body_free(ctx, &jbody);
