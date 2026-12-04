@@ -19,6 +19,9 @@
 #                         plaintext) arrived whole first
 #   SIGTERM, drain 0      sent while B blocks: A (small, plaintext) arrived
 #                         whole; the server exits 0 and reclaims everything
+#   db.async-ended run    a run whose last op is a db.async query (no
+#                         hull.sleep timer, whose path exits a second time)
+#                         is completed at the detached resume's own exit
 # In every leg no response was left to its deadline (no fallback WARN).
 #
 # Usage: sh tests/e2e_entry_exit.sh
@@ -39,7 +42,8 @@ if command -v openssl >/dev/null 2>&1; then
 fi
 cat > "$W/app.js" <<'EOF'
 import { app } from "hull:app";
-app.manifest({ modules: ["hull/http-server@1"] });
+import { db } from "hull:db";
+app.manifest({ modules: ["hull/http-server@1", "hull/db@1"] });
 const sl = (n) => hull.sleep(n);
 app.get("/hold", async (q, r) => {
     const n = Number(q.query.n || 2);
@@ -50,6 +54,15 @@ app.get("/hold", async (q, r) => {
 // B blocks in a detached resume too (a loop timer, as A's run ends in), so
 // the two fire in one timer pass in deadline order, A's first. (A sleep that
 // holds the connection is a Keel op deadline, swept in another phase.)
+// A run ending in a db.async resume under the hold (not hull.sleep, whose
+// timer path has a second, loop-side exit): completed at the exit of the
+// detached resume itself, never by the deadline.
+const SLOW = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<2000000) SELECT max(x) FROM c";
+app.get("/holddb", async (q, r) => {
+    const a = sl(5), b = db.default().async.query(SLOW);
+    await a; await b;
+    r.text("D");
+});
 app.get("/blockafter", async (q, r) => {
     const x = sl(5), y = sl(45);
     await x; await y;
@@ -70,7 +83,7 @@ def skip(name): print("  SKIP: " + name)
 
 def start(tag, extra, tls=False):
     s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-    args = [hull, w + "/app.js", "-p", str(port)] + extra
+    args = [hull, w + "/app.js", "-p", str(port), "-d", w + "/x-" + tag + ".db"] + extra
     if tls: args += ["--tls-cert", w + "/cert.pem", "--tls-key", w + "/key.pem"]
     P = subprocess.Popen(args, env=dict(os.environ, HULL_TEST_NATIVE_SLEEP="1", HULL_TEST_LIFECYCLE="1"),
                          stdout=open(w + "/log-" + tag, "w"), stderr=subprocess.STDOUT)
@@ -144,6 +157,11 @@ try:
         check("plain %d: A arrived whole before B ended" % i,
               A.done is not None and B.done is not None and A.done < B.done - 1.0 and A.body() == b"AA",
               (A.done, B.done, A.body()[:10]))
+    # Runs ending in a db.async resume: answered; stop() below fails the leg
+    # if any was completed by its deadline instead of at the exit.
+    for i in range(3):
+        D = Reader(port, False, "/holddb", time.monotonic()); D.run()
+        check("holddb %d: a run ended by a db.async resume is answered" % i, D.done is not None and D.body() == b"D", D.data[:60])
 finally:
     stop(P, "plain")
 
