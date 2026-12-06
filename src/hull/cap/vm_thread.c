@@ -158,9 +158,11 @@ static void *vm_thread_main(void *arg)
          * the runtime's own (QuickJS's stack top). */
         set_txn_gen(gen);
         if (t->cfg.thread_switch) t->cfg.thread_switch(t->cfg.switch_ud);
+        if (t->cfg.exec_enter) t->cfg.exec_enter(t->cfg.exec_ud);
         hl_event_loop_baton_enter();
         fn(ud);
         hl_event_loop_baton_leave();
+        if (t->cfg.exec_leave) t->cfg.exec_leave(t->cfg.exec_ud);
         gen = hl_db_txn_gen();
 
         pthread_mutex_lock(&t->mu);

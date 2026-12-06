@@ -124,6 +124,12 @@ typedef struct HlAsyncCont {
 
 typedef struct HlAsyncCtx {
     KlAsyncOp    op;            /* embedded - container_of to get ctx */
+    /* The pending suspension's identity (Keel 4: kl_async_suspend issues
+     * it; kl_async_complete / kl_async_cancel take it). Written by the net
+     * backend (net/keel.c) at each suspend; a token of a suspension that
+     * already ended is refused by Keel and changes nothing. Every
+     * HlSuspendOp the backend is given is &ctx->op of an HlAsyncCtx. */
+    KlAsyncToken op_tok;
     KlHttpServer    *server;        /* TODO: retire once all consumers route via net_ctx */
     HlNetBackendCtx *net_ctx;   /* borrowed from rt->net_ctx */
 

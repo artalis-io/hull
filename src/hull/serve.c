@@ -3034,6 +3034,21 @@ static int hl_serve_wire_routes(HlServerState *s)
 
 /* --vm-thread (cap/vm_thread.h): the runtime's thread_switch hook, in the
  * shape the VM thread calls it. */
+/* The VM thread runs a frame's Hull code while the loop thread waits in it:
+ * Keel's execution context is handed over and back with the baton (Keel 4:
+ * a kl_async_* call from a thread that does not hold it is a contract
+ * violation, asserted in KEEL_DEBUG builds). One VM thread, one hand-off at
+ * a time: the previous owner is kept here between enter and leave. */
+static KlHttpServerExecOwner serve_vmt_exec_prev;
+static void serve_vmt_exec_enter(void *ud)
+{
+    serve_vmt_exec_prev = kl_http_server_exec_transfer_in((KlHttpServer *)ud);
+}
+static void serve_vmt_exec_leave(void *ud)
+{
+    kl_http_server_exec_transfer_out((KlHttpServer *)ud, serve_vmt_exec_prev);
+}
+
 static void serve_vmt_thread_switch(void *ud)
 {
     HlRuntime *rt = (HlRuntime *)ud;
@@ -3079,6 +3094,9 @@ static int hl_serve_start_vm_thread(HlServerState *s)
     vc.drain_ms = s->cfg.drain_timeout > 0 ? (uint32_t)s->cfg.drain_timeout : 0;
     vc.thread_switch = serve_vmt_thread_switch;
     vc.switch_ud = rt;
+    vc.exec_enter = serve_vmt_exec_enter;
+    vc.exec_leave = serve_vmt_exec_leave;
+    vc.exec_ud = &s->server;
     if (hl_vmt_create(&s->vm_thread, &vc) != 0) {
         log_error("[hull:vm-thread] could not start the VM thread");
         return -1;
