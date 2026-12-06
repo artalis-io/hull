@@ -191,6 +191,11 @@ typedef struct HlLua {
     /* Per-request async state (set during dispatch, cleared after) */
     KlHttpServer   *server;             /* set once during wire_routes_server */
     KlHttpConn     *active_conn;        /* current connection (per dispatch) */
+    /* The connection a Keel frame is driving now: its handler, its holder op's
+     * on_resume, its body reader's callback. Unlike active_conn, a run nested in
+     * the frame (a task's inline stretch, a failure hook) leaves it set; a
+     * detached resume never sets it. net_life.h's in-frame test. */
+    const void         *frame_conn;
     KlHttpRequest  *active_req;         /* current request (for compression check) */
     int         active_thread_ref;  /* registry ref to coroutine (LUA_NOREF = none) */
     lua_State  *active_co;          /* coroutine state (NULL = none) */

@@ -92,6 +92,7 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
     if (lua->active_conn || lua->active_req || lua->active_life) HL_LC_ADD(stale_active, 1);
     /* Set per-request async context (for hull.sleep / http.get access) */
     lua->active_conn = kl_http_request_conn(req);
+    lua->frame_conn = lua->active_conn;
     lua->active_req = req;
 
     /* The request's life: `res` holds it, and it ends when this handler is
@@ -99,6 +100,7 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
     HlReqLife *life = hl_req_life_new();
     if (!life) {
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
         return -1;
     }
@@ -118,6 +120,7 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
     if (!co) {
         hl_req_life_end(life);
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
         return -1;
     }
@@ -158,6 +161,7 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
         lua->active_thread_ref = LUA_NOREF;
         lua->active_co = NULL;
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
 
         /* Pop any return values */
@@ -177,6 +181,7 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
         lua->active_co = NULL;
         lua->active_thread_ref = LUA_NOREF;
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
         return 1; /* signal: handler suspended */
     }
@@ -189,6 +194,7 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
     lua->active_thread_ref = LUA_NOREF;
     lua->active_co = NULL;
     lua->active_conn = NULL;
+    lua->frame_conn = NULL;
     lua->active_req = NULL;
     return -1;
 }
@@ -356,19 +362,23 @@ int hl_lua_dispatch_middleware(HlLua *lua, int handler_id,
         return -1;
     }
     /* The middleware's own request, for as long as it runs (it cannot
-     * yield): res:json / html / text decide compression from active_req, and
-     * multipart ownership is checked against active_conn. Both were left
-     * describing whatever request ran last. */
+     * yield): its res reads active_req's Accept-Encoding when it is made,
+     * and multipart ownership is checked against active_conn. Both were
+     * left describing whatever request ran last. */
     KlHttpRequest *saved_req  = lua->active_req;
     KlHttpConn    *saved_conn = lua->active_conn;
+    const void    *saved_frame = lua->frame_conn;
     lua->active_req  = req;
     lua->active_conn = kl_http_request_conn(req);
+    lua->frame_conn = lua->active_conn;
+    hl_req_life_bind(life, lua->active_conn);   /* net_life.h */
     lua_pushcfunction(L, mw_run_k);
     lua_pushlightuserdata(L, &m);
     int mw_rc = lua_pcall(L, 1, 0, 0);
     hl_db_registry_guard_stale_txns(lua->base.db_registry);  /* audit 6 M1: any open txn is stale now */
     lua->active_req  = saved_req;
     lua->active_conn = saved_conn;
+    lua->frame_conn = saved_frame;
     hl_req_life_end(life);
     if (mw_rc != LUA_OK) {
         char ebuf[512];

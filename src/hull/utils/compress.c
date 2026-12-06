@@ -72,13 +72,6 @@ int hl_req_accepts_gzip(KlHttpRequest *req)
     return req ? accepts_gzip(req) : 0;
 }
 
-int hl_maybe_compress(KlHttpRequest *req, KlHttpResponse *res,
-                      KlCompressConfig *cfg,
-                      const char *data, size_t len)
-{
-    return hl_maybe_compress_ae(hl_req_accepts_gzip(req), res, cfg, data, len);
-}
-
 int hl_maybe_compress_ae(int gzip_ok, KlHttpResponse *res,
                          KlCompressConfig *cfg,
                          const char *data, size_t len)

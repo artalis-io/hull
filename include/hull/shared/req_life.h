@@ -71,6 +71,7 @@ typedef struct HlReqLife {
      * records each suspension's token here (hl_req_life_note_suspend); it is
      * a key and is never dereferenced. Linked while live. */
     const void *conn;
+    int bound;      /* hl_req_life_bind ran: every request life is bound when made */
     HlSuspTok tok;
     int has_tok;
     struct HlReqLife *reg_next, *reg_prev;
@@ -94,7 +95,9 @@ static inline void hl_req_life_unlink_(HlReqLife *l)
  * life. NULL: no connection (an in-process test request). */
 static inline void hl_req_life_bind(HlReqLife *l, const void *conn)
 {
-    if (!l || !conn || l->conn) return;
+    if (!l) return;
+    l->bound = 1;
+    if (!conn || l->conn) return;
     l->conn = conn;
     l->reg_prev = NULL;
     l->reg_next = hl_req_lives_;
@@ -137,6 +140,7 @@ static inline HlReqLife *hl_req_life_new(void)
     l->read_dropped = 0;
     l->no_conn = 0;
     l->conn = NULL;
+    l->bound = 0;
     memset(&l->tok, 0, sizeof l->tok);
     l->has_tok = 0;
     l->reg_next = l->reg_prev = NULL;

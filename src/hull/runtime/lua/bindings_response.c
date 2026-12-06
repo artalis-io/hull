@@ -77,7 +77,7 @@ static HlLuaResUD *check_response_ud(lua_State *L, int idx)
      * or through its pending suspension's token, fetched again for every
      * call. A request waiting for its body has neither. */
     HlLua *hlua = get_hl_lua_from_L(L);
-    if (!hlua || !hl_life_response(hlua->base.net_ctx, ud->life, hlua->active_conn, ud->res))
+    if (!hlua || !hl_life_response(hlua->base.net_ctx, ud->life, hlua->frame_conn, ud->res))
         luaL_error(L, "res: this response can be written only from its request's "
                       "own code or while that request waits on an operation, not "
                       "while it waits for its body");
@@ -164,6 +164,7 @@ static int lua_res_header(lua_State *L)
     size_t name_len, value_len;
     const char *name = luaL_checklstring(L, 2, &name_len);
     const char *value = luaL_checklstring(L, 3, &value_len);
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
     /* Keel takes C strings (strlen): a NUL in the name cut it short after
      * the Content-Type check below had looked at all of it (audit 12). A
      * name must be a token; a value may not hold a NUL. */
@@ -219,6 +220,7 @@ static int lua_res_json(lua_State *L)
         lua_pop(L, 2);
         return luaL_error(L, "res:json - json.encode did not return a string");
     }
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
     res_default_content_type(L, ud, "res:json", "application/json");
     res_charge_body(L, json_len);
     hl_res_body_reencode(res);
@@ -240,6 +242,7 @@ static int lua_res_html(lua_State *L)
     HlLua *hlua = get_hl_lua_from_L(L);
     size_t len;
     const char *html = luaL_checklstring(L, 2, &len);
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
     res_default_content_type(L, ud, "res:html",
                              "text/html; charset=utf-8");
     /* Skip the default CSP if middleware already wrote one - two CSP
@@ -267,6 +270,7 @@ static int lua_res_text(lua_State *L)
     HlLua *hlua = get_hl_lua_from_L(L);
     size_t len;
     const char *text = luaL_checklstring(L, 2, &len);
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
     res_default_content_type(L, ud, "res:text",
                              "text/plain; charset=utf-8");
     res_charge_body(L, len);
@@ -297,6 +301,7 @@ static int lua_res_bytes(lua_State *L)
     KlHttpResponse *res = ud->res;
     size_t len;
     const char *bytes = luaL_checklstring(L, 2, &len);
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
     /* The copy (audit 9 M2), at res:json / html / text's rate - a unit per
      * 8 bytes, as JS res.bytes; it was a unit per 64 (audit 27). */
     res_charge_body(L, len);
@@ -318,6 +323,7 @@ static int lua_res_redirect(lua_State *L)
     int code = 302;
     if (lua_gettop(L) >= 3)
         code = (int)luaL_checkinteger(L, 3);
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
 
     kl_http_response_status(res, code);
     res_set_header(L, res, "res:redirect", "Location", url);

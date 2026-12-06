@@ -37,7 +37,7 @@ static int stream_dead(lua_State *L, const HlSseStreamUD *ud)
     if (!ud->life) return 0;   /* not tracked: an in-process test stream */
     HlLua *hlua = get_hl_lua_from_L(L);
     return !hlua || !hl_life_response(hlua->base.net_ctx, ud->life,
-                                      hlua->active_conn, ud->sse.res);
+                                      hlua->frame_conn, ud->sse.res);
 }
 
 /* The finalizer. Releasing the life also closes the stream: a NULL life

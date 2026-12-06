@@ -898,6 +898,9 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
      * request (a re-yield's new cont captures js->active_req). Mirrors the
      * Lua path. */
     js->active_conn = conn;
+    /* A Keel frame only when this op had the connection: a detached resume
+     * (a pool done_fn, a timer) runs outside every frame (net_life.h). */
+    js->frame_conn  = was_holder ? conn : NULL;
     js->active_req  = jc->req;
     /* A continuation made before this resume (an un-awaited op a finished
      * synchronous handler left behind) is not part of this run: chained to
@@ -1064,6 +1067,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
         jc->timer_ctx = NULL;
         jc->on_complete = NULL;
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req  = NULL;
         js->last_async_cont = NULL;   /* an un-awaited op belongs to no run */
         (void)hl_js_entry_end_txn_check(js);   /* audit 6 M1, audit 35 */
@@ -1091,6 +1095,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
 
         js->async_pending = 0;
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req  = NULL;
 
         /* Handler that awaited has now completed - its request objects (res,
@@ -1142,6 +1147,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
              * entry's request active (audit 9 M1). The request is over: its
              * res is closed to them. */
             js->active_conn = NULL;
+            js->frame_conn = NULL;
             js->active_req  = NULL;
             hl_req_life_kill(jc->life);
             JSValue result = JS_PromiseResult(ctx, jc->link.handler_promise);
@@ -1171,6 +1177,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
 
         js->async_pending = 0;
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req  = NULL;
 
         /* Run any deferred-teardown hook (handler rejected after awaiting). */
@@ -1287,6 +1294,7 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
         /* Waiting again: the next run (another request, middleware) must
          * not find this request as the active one. */
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req  = NULL;
     }
     /* An un-awaited op made by a handler that settled belongs to no run. */
@@ -1334,6 +1342,7 @@ static void hl_js_async_cancel(HlAsyncCont *self)
      * may still name it as the active one. */
     if (js->active_conn == jc->conn) {
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req  = NULL;
     }
     /* ...and the snapshot its 500 would have kept (audit 12). */

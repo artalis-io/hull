@@ -741,6 +741,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
     /* Restore per-request context: a re-park, or a nested op, reads both
      * (left as it was, active_req named another request - or none). */
     js->active_conn = conn;
+    js->frame_conn = js->active_conn;
     js->active_req  = jc->req;
     js->last_async_cont = NULL;   /* see hl_js_async_resume */
     /* The life with them, before the resolve below can run app code (a
@@ -777,6 +778,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
          * must not find this request active - it suspended this connection,
          * or completed it, from its own ops. */
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req  = NULL;
         js->active_life = NULL;
         /* Waiting again: not while holding a transaction (audit 6 M2). */
@@ -855,6 +857,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         jc->link.handler_promise = JS_UNDEFINED;
         jc->conn = NULL;
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req  = NULL;
         /* This resume's code ran too: it ends like every other way out of
          * the entry (audit 35 hardening, audit 36). */
@@ -873,6 +876,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         jc->conn = NULL;
         js->async_pending = 0;
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req = NULL;
         if (conn && hl_js_frame_may_send(js, conn, jc->life)) {
             /* This resume runs from the multipart body reader's on_data (not
@@ -892,6 +896,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
              * after - left queued they ran in the next entry's drain, with
              * that entry's request active (audit 9 M1). */
             js->active_conn = NULL;
+            js->frame_conn = NULL;
             js->active_req  = NULL;
             JSValue err = JS_PromiseResult(ctx, jc->link.handler_promise);
             msg = JS_ToCString(ctx, err);
@@ -914,6 +919,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         jc->conn = NULL;
         js->async_pending = 0;
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req = NULL;
         if (conn && hl_js_frame_may_send(js, conn, jc->life)) {
             /* The handler's own headers go (audit 10); the ones earlier
@@ -993,6 +999,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
      * the next entry found this request active, and an op it made suspended
      * this connection; a continuation it made chained into this run. */
     js->active_conn = NULL;
+    js->frame_conn = NULL;
     js->active_req  = NULL;
     js->last_async_cont = NULL;
     /* Roll back a transaction left open (audit 6 M1) - after the re-wait's
@@ -1045,6 +1052,7 @@ static void mp_js_cont_cancel(HlAsyncCont *self)
     if (!JS_IsUndefined(jc->link.handler_promise)) { JS_FreeValue(ctx, jc->link.handler_promise); jc->link.handler_promise = JS_UNDEFINED; }
     if (jc->js->active_conn == jc->conn) {
         jc->js->active_conn = NULL;
+        jc->js->frame_conn = NULL;
         jc->js->active_req  = NULL;
     }
     /* ...and the snapshot its 500 would have kept (audit 12). */

@@ -11,7 +11,9 @@
 #   2. while its request waits for its body (a parked multipart read) there
 #      is no suspension, so the write is refused - and the request still
 #      completes normally once the body arrives;
-#   3. once the request is over, the write is refused.
+#   3. once the request is over, the write is refused;
+#   4. code nested inside the request's own frame (a task's first, inline
+#      stretch) is inside the frame: its write is accepted.
 # Both runtimes.
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
@@ -75,6 +77,10 @@ app.post("/upload", function(req, res)
     end
     res:text("upload done " .. n)
 end, { multipart = { max_part_size = 1048576 } })
+app.get("/task", function(req, res)
+    local t = hull.async(function() res:text("from the task"); return 1 end)
+    t:wait()
+end)
 app.get("/poke", function(req, res)
     local ok, err = pcall(function() kept:header("X-Poked", "yes") end)
     res:text(ok and "poked" or ("refused: " .. tostring(err)))
@@ -97,6 +103,9 @@ app.post("/upload", async (req, res) => {
     for await (const part of req.multipart()) { await part.read(); n++; }
     res.text("upload done " + n);
 }, { multipart: { maxPartSize: 1048576 } });
+app.get("/task", async (req, res) => {
+    await (async () => { res.text("from the task"); })();
+});
 app.get("/poke", (req, res) => {
     try { kept.header("X-Poked", "yes"); res.text("poked"); }
     catch (e) { res.text("refused: " + e.message); }
@@ -167,6 +176,10 @@ PY
     check_contains "$rt: the refusal names the body wait" "$OUT" "waits for its body"
     check_contains "$rt: the request still completes once its body arrives" "$OUT" "upload done 2"
     check_absent "$rt: the refused write left nothing on the response" "$OUT" "X-Poked"
+
+    # 4. Nested inside the request's own frame.
+    TASK=$(curl -s --max-time 5 "http://127.0.0.1:$PORT/task")
+    check_contains "$rt: a task inside the handler's frame writes res" "$TASK" "from the task"
 
     # 3. Over: refused.
     POKE=$(curl -s --max-time 5 "http://127.0.0.1:$PORT/poke")

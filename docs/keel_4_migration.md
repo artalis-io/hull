@@ -56,11 +56,13 @@ or advance its response.
 
 App code can keep a `res` or an SSE stream past the call that made it (a closure a timer runs, a
 fan-out list, another request's handler). Hull's script objects therefore keep the pointer they were
-made with only to compare, and every method resolves it first (`hl_life_response`,
+made with only to compare, and every method resolves it first, and again after its argument
+conversions (app code) before it writes (`hl_life_response`,
 `include/hull/net_life.h`):
 
-- inside a frame of the request (the runtime's active connection is the request's own), the pointer is
-  used as it is;
+- inside a Keel frame of the request - its handler, the on_resume of the op that has its connection,
+  its body reader's callback - or a run nested in one (a task's first, inline stretch), the pointer is
+  used as it is (the runtime's `frame_conn`; a detached op's resume is not a frame);
 - outside one, through the token of the request's pending suspension, which the net backend records on
   the request each time it suspends (`hl_req_life_note_suspend`): the method proceeds only when
   `kl_async_conn(token)` still names the connection and its response is the object's own;

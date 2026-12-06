@@ -115,6 +115,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
     /* An entry finds nothing of another request active (lifecycle oracle). */
     if (js->active_conn || js->active_req || js->active_life) HL_LC_ADD(stale_active, 1);
     js->active_conn = kl_http_request_conn(req);
+    js->frame_conn = js->active_conn;
     js->active_req = req;
     js->last_async_cont = NULL;
 
@@ -125,6 +126,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
         JS_FreeValue(js->ctx, routes);
         JS_FreeValue(js->ctx, store);
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req = NULL;
         return -1;
     }
@@ -137,6 +139,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
         JS_FreeValue(js->ctx, handler);
         JS_FreeValue(js->ctx, store);
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req = NULL;
         return -1;
     }
@@ -149,6 +152,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
         JS_FreeValue(js->ctx, handler);
         JS_FreeValue(js->ctx, store);
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req = NULL;
         return -1;
     }
@@ -251,6 +255,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
     /* result == 1: handler suspended; async resume completes it (and
      * restores this request as the active one when it does). */
     js->active_conn = NULL;
+    js->frame_conn = NULL;
     js->active_req  = NULL;
 
     /* Jobs a synchronous handler queued (an async handler's ran above) run
@@ -398,6 +403,8 @@ int hl_js_dispatch_middleware(HlJS *js, int handler_id,
      * Accept-Encoding, and an async op suspended (or later completed) a
      * different connection. */
     js->active_conn = kl_http_request_conn(req);
+    js->frame_conn = js->active_conn;
+    hl_req_life_bind(life, js->active_conn);   /* net_life.h */
     js->active_req  = req;
     js->last_async_cont = NULL;
 
@@ -489,6 +496,7 @@ int hl_js_dispatch_middleware(HlJS *js, int handler_id,
      * reach is not this middleware's to suspend (and in_middleware still
      * refuses an async op). */
     js->active_conn = NULL;
+    js->frame_conn = NULL;
     js->active_req  = NULL;
     hl_js_run_jobs(js);
     js->in_middleware = 0;

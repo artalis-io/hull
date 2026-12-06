@@ -36,7 +36,7 @@ static int stream_dead(JSContext *ctx, const HlJSSseStreamUD *ud)
      * fetched again for every call. */
     if (!ud->life) return 0;   /* not tracked: an in-process test stream */
     HlJS *js = (HlJS *)JS_GetContextOpaque(ctx);
-    return !js || !hl_life_response(js->base.net_ctx, ud->life, js->active_conn,
+    return !js || !hl_life_response(js->base.net_ctx, ud->life, js->frame_conn,
                                     ud->sse.res);
 }
 

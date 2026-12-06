@@ -106,7 +106,7 @@ static KlHttpResponse *get_response_box(JSContext *ctx, JSValueConst this_val,
     /* Keel's authority contract (net_life.h): inside a frame of the request,
      * or through its pending suspension's token - fetched again for every
      * call. A request waiting for its body has neither. */
-    KlHttpResponse *res = hl_life_response(js->base.net_ctx, box->life, js->active_conn, box->res);
+    KlHttpResponse *res = hl_life_response(js->base.net_ctx, box->life, js->frame_conn, box->res);
     if (!res) {
         JS_ThrowTypeError(ctx, "res: this response can be written only from its "
                                "request's own code or while that request waits "
@@ -122,6 +122,17 @@ static KlHttpResponse *get_response(JSContext *ctx, JSValueConst this_val)
 {
     return get_response_box(ctx, this_val, NULL, NULL);
 }
+
+/* Resolve the response again after the method's argument conversions, which
+ * run app code (toString, valueOf, toJSON, getters), and before its first
+ * write: Keel's contract has the pointer fetched again after anything that
+ * could end the request's suspension (net_life.h). On failure @p cleanup
+ * runs and the method returns the pending exception. */
+#define RES_AGAIN(cleanup)                                    \
+    do {                                                      \
+        res = get_response(ctx, this_val);                    \
+        if (!res) { cleanup; return JS_EXCEPTION; }           \
+    } while (0)
 
 /* Room for one more "Name: value\r\n" in the response's headers, charged
  * (audit 9 M1, the twin of Lua's res_header_room). Keel's header buffer is
@@ -196,6 +207,7 @@ static JSValue js_res_status(JSContext *ctx, JSValueConst this_val,
     int32_t code;
     if (JS_ToInt32(ctx, &code, argv[0]))
         return JS_EXCEPTION;
+    RES_AGAIN((void)0);
 
     kl_http_response_status(res, code);
     return JS_DupValue(ctx, this_val); /* chainable */
@@ -233,6 +245,7 @@ static JSValue js_res_header(JSContext *ctx, JSValueConst this_val,
     }
     /* After the conversions (app code): the cap is checked against the
      * buffer as it is now. */
+    RES_AGAIN((JS_FreeCString(ctx, value), JS_FreeCString(ctx, name)));
     if (res_header_room(ctx, res, "res.header", name_len, value_len)) {
         JS_FreeCString(ctx, value);
         JS_FreeCString(ctx, name);
@@ -275,6 +288,7 @@ static JSValue js_res_json(JSContext *ctx, JSValueConst this_val,
         int32_t code;
         if (JS_ToInt32(ctx, &code, argv[1]))
             return JS_EXCEPTION;
+        RES_AGAIN((void)0);
         kl_http_response_status(res, code);
     }
 
@@ -300,6 +314,7 @@ static JSValue js_res_json(JSContext *ctx, JSValueConst this_val,
         return JS_EXCEPTION;
 
     HlJS *js_rt = (HlJS *)JS_GetContextOpaque(ctx);
+    RES_AGAIN(JS_FreeCString(ctx, json_str));
     if (res_charge_body(ctx, json_len) ||
         res_default_content_type(ctx, res, "res.json", "application/json")) {
         JS_FreeCString(ctx, json_str);
@@ -337,6 +352,7 @@ static JSValue js_res_html(JSContext *ctx, JSValueConst this_val,
     if (!html)
         return JS_EXCEPTION;   /* a throwing toString: it was left pending */
     HlJS *js_rt = (HlJS *)JS_GetContextOpaque(ctx);
+    RES_AGAIN(JS_FreeCString(ctx, html));
     if (res_charge_body(ctx, html_len) ||
         res_default_content_type(ctx, res, "res.html",
                                  "text/html; charset=utf-8")) {
@@ -380,6 +396,7 @@ static JSValue js_res_text(JSContext *ctx, JSValueConst this_val,
     if (!text)
         return JS_EXCEPTION;
     HlJS *js_rt = (HlJS *)JS_GetContextOpaque(ctx);
+    RES_AGAIN(JS_FreeCString(ctx, text));
     if (res_charge_body(ctx, text_len) ||
         res_default_content_type(ctx, res, "res.text",
                                  "text/plain; charset=utf-8")) {
@@ -425,6 +442,7 @@ static JSValue js_res_bytes(JSContext *ctx, JSValueConst this_val,
      * limit by default: refused past the VM heap limit, as fs.read and
      * blob.get refuse a read (audit 21). Lua's res:bytes takes a Lua string,
      * on the heap already. */
+    RES_AGAIN(if (needs_free && str) JS_FreeCString(ctx, str));
     HlJS *bjs = (HlJS *)JS_GetContextOpaque(ctx);
     if (bjs && bjs->max_heap_bytes &&
         (uint64_t)view.len > (uint64_t)bjs->max_heap_bytes) {
@@ -472,6 +490,7 @@ static JSValue js_res_redirect(JSContext *ctx, JSValueConst this_val,
     const char *url = JS_ToCString(ctx, argv[0]);
     if (!url)
         return JS_EXCEPTION;
+    RES_AGAIN(JS_FreeCString(ctx, url));
     if (res_set_header(ctx, res, "res.redirect", "Location", url)) {
         JS_FreeCString(ctx, url);
         return JS_EXCEPTION;
