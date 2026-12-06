@@ -77,6 +77,20 @@ release-artifact layout).
   `test_sandbox_grant`, `fuzz_unix_match`, and `tests/e2e_unix_exchange.sh`
   (`make e2e-unix-exchange`).
 
+### Changed
+
+- **Built on Keel's 4.0 development line.** Hull's vendored Keel moves from 3.6.0 to Keel main.
+  Two behaviours change with it, both Keel's:
+  - A request answered before its whole body was read (a multipart handler answering 4xx
+    mid-upload, say) now closes its connection after the answer, through Keel's bounded drain,
+    instead of keeping it alive.
+  - When an SSE handler fails after its stream began, the error response no longer replaces the
+    stream's committed body (which corrupted what the client had already received); the
+    connection ends after what was sent.
+  Under `--vm-thread` the VM thread now carries Keel's execution context across each hand-off
+  (`kl_http_server_exec_transfer_in` / `_out`), and a debug build (`make DEBUG=1`) builds Keel
+  with its execution-context checks on.
+
 ### Fixed
 
 - **No sandbox WARN about an internal database that was never made (Linux).** An app whose

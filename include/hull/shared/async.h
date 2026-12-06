@@ -16,6 +16,7 @@
 #define HL_ASYNC_H
 
 #include <keel/async.h>
+#include <stdint.h>
 #include "hull/shared/offheap.h"
 #include "hull/cap/http_redirect_guard.h"
 
@@ -122,6 +123,9 @@ typedef struct HlAsyncCont {
 
 /* ── HlAsyncCtx - runtime-agnostic async glue ─────────────────────── */
 
+/* Marks a live HlAsyncCtx for the net backend (net/keel.c op_token). */
+#define HL_ASYNC_CTX_MAGIC 0x48414354u   /* "HACT" */
+
 typedef struct HlAsyncCtx {
     KlAsyncOp    op;            /* embedded - container_of to get ctx */
     /* The pending suspension's identity (Keel 4: kl_async_suspend issues
@@ -130,6 +134,7 @@ typedef struct HlAsyncCtx {
      * already ended is refused by Keel and changes nothing. Every
      * HlSuspendOp the backend is given is &ctx->op of an HlAsyncCtx. */
     KlAsyncToken op_tok;
+    uint32_t     op_magic;      /* HL_ASYNC_CTX_MAGIC, set by hl_async_ctx_create */
     KlHttpServer    *server;        /* TODO: retire once all consumers route via net_ctx */
     HlNetBackendCtx *net_ctx;   /* borrowed from rt->net_ctx */
 

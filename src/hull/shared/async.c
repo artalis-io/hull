@@ -110,6 +110,7 @@ static void hl_async_ctx_release(HlAsyncCtx *ctx)
         (*ctx->inflight)--;
     ctx->inflight = NULL;
     HL_LC_ADD(async_ctxs, -1);
+    ctx->op_magic = 0;   /* a stale op pointer is refused, not written through */
     hl_alloc_free(ctx->alloc, ctx, sizeof(HlAsyncCtx));
 }
 
@@ -157,6 +158,7 @@ HlAsyncCtx *hl_async_ctx_create(KlHttpServer *s, HlNetBackendCtx *net_ctx,
     HL_LC_ADD(async_ctxs, 1);
 
     memset(ctx, 0, sizeof(*ctx));
+    ctx->op_magic = HL_ASYNC_CTX_MAGIC;
     ctx->server = s;
     ctx->net_ctx = net_ctx;
     ctx->alloc = alloc;

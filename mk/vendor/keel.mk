@@ -43,11 +43,14 @@ ifneq ($(KEEL_LIB),)
 # built with Hull's sanitizer flags (deliberately - vendored TUs stay
 # uninstrumented). What changes is only the case that was broken: a
 # `make HL_OPT=-O0` now reaches Keel too.
+# A DEBUG build builds Keel with KEEL_DEBUG: its execution-context checks
+# (async.h "Three authorities") assert every kl_async_* caller, the
+# --vm-thread hand-off included.
 $(KEEL_LIB): $(MBEDTLS_OBJS)
 	$(MAKE) -C $(KEEL_DIR) CC=$(CC) AR=$(AR) \
 		KEEL_TLS=mbedtls MBEDTLS_DIR=$(abspath $(MBEDTLS_DIR)) MBEDTLS_CONFIG_FILE=hull_config.h \
 		KEEL_COMPRESS=miniz MINIZ_DIR=$(CURDIR)/$(MINIZ_DIR) \
 		KEEL_OPT="$(HL_OPT)" \
-		KEEL_EXTRA_CFLAGS="$(HL_LTO_CFLAG) $(if $(HL_CFI_CFLAG),$(HL_CFI_CFLAG) $(HL_CFI_MODE) -fsplit-lto-unit)" \
+		KEEL_EXTRA_CFLAGS="$(if $(DEBUG),-DKEEL_DEBUG )$(HL_LTO_CFLAG) $(if $(HL_CFI_CFLAG),$(HL_CFI_CFLAG) $(HL_CFI_MODE) -fsplit-lto-unit)" \
 		KEEL_EXTRA_LDFLAGS="$(HL_LTO_CFLAG) $(if $(HL_CFI_CFLAG),$(HL_CFI_CFLAG) -fsplit-lto-unit)"
 endif

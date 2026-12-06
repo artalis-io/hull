@@ -3032,8 +3032,6 @@ static int hl_serve_wire_routes(HlServerState *s)
     return 0;
 }
 
-/* --vm-thread (cap/vm_thread.h): the runtime's thread_switch hook, in the
- * shape the VM thread calls it. */
 /* The VM thread runs a frame's Hull code while the loop thread waits in it:
  * Keel's execution context is handed over and back with the baton (Keel 4:
  * a kl_async_* call from a thread that does not hold it is a contract
@@ -3049,6 +3047,8 @@ static void serve_vmt_exec_leave(void *ud)
     kl_http_server_exec_transfer_out((KlHttpServer *)ud, serve_vmt_exec_prev);
 }
 
+/* --vm-thread (cap/vm_thread.h): the runtime's thread_switch hook, in the
+ * shape the VM thread calls it. */
 static void serve_vmt_thread_switch(void *ud)
 {
     HlRuntime *rt = (HlRuntime *)ud;

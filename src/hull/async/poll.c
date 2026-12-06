@@ -1175,9 +1175,9 @@ void hl_net_op_cancel(HlNetBackendCtx *ctx, HlSuspendOp *op)
 }
 
 __attribute__((weak))
-HlSuspendOp *hl_net_op_holder(HlNetBackendCtx *ctx, HlReqHandle *req)
+int hl_net_op_held(HlNetBackendCtx *ctx, HlReqHandle *req)
 {
     (void)ctx; (void)req;
-    return NULL;     /* nothing is ever suspended */
+    return 0;        /* nothing is ever suspended */
 }
 #endif

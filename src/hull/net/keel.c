@@ -32,10 +32,13 @@
 #include <string.h>
 
 /* Every HlSuspendOp Hull hands this backend is the `op` of an HlAsyncCtx
- * (shared/async.h), and its pending suspension's token lives beside it. */
+ * (shared/async.h), and its pending suspension's token lives beside it. The
+ * ctx carries a magic set at creation: an op that is not an HlAsyncCtx's has
+ * no token storage, and is refused (NULL) rather than written past. */
 static KlAsyncToken *op_token(HlSuspendOp *op)
 {
-    return &((HlAsyncCtx *)((char *)op - offsetof(HlAsyncCtx, op)))->op_tok;
+    HlAsyncCtx *ctx = (HlAsyncCtx *)((char *)op - offsetof(HlAsyncCtx, op));
+    return ctx->op_magic == HL_ASYNC_CTX_MAGIC ? &ctx->op_tok : NULL;
 }
 
 /* ── Opaque wrapper layout ─────────────────────────────────────────── */
@@ -56,7 +59,9 @@ static int keel_op_suspend(HlNetBackendCtx *ctx, HlReqHandle *req, HlSuspendOp *
     if (!ctx || !req || !op) return -1;
     struct kl_wrap *w = (struct kl_wrap *)ctx;
     if (!w->server) return -1;
-    return kl_async_suspend(w->server, (KlHttpConn *)req, (KlAsyncOp *)op, op_token(op));
+    KlAsyncToken *tok = op_token(op);
+    if (!tok) return -1;
+    return kl_async_suspend(w->server, (KlHttpConn *)req, (KlAsyncOp *)op, tok);
 }
 
 static void keel_op_complete(HlNetBackendCtx *ctx, HlSuspendOp *op)
@@ -64,8 +69,9 @@ static void keel_op_complete(HlNetBackendCtx *ctx, HlSuspendOp *op)
     if (!ctx || !op) return;
     struct kl_wrap *w = (struct kl_wrap *)ctx;
     if (!w->server) return;
+    KlAsyncToken *tok = op_token(op);
     /* -1: that suspension already ended (stale token); nothing changed. */
-    (void)kl_async_complete(w->server, *op_token(op));
+    if (tok) (void)kl_async_complete(w->server, *tok);
 }
 
 static void keel_op_cancel(HlNetBackendCtx *ctx, HlSuspendOp *op)
@@ -75,20 +81,18 @@ static void keel_op_cancel(HlNetBackendCtx *ctx, HlSuspendOp *op)
     if (!w->server) return;
     /* Idempotent per Keel's exactly-one-terminal contract: safe even if the op
      * already retired via kl_async_complete or a prior cancel. */
-    (void)kl_async_cancel(w->server, *op_token(op));
+    KlAsyncToken *tok = op_token(op);
+    if (tok) (void)kl_async_cancel(w->server, *tok);
 }
 
-/* The server's active-ops list holds exactly the ops that have a connection
- * suspended now (an op is unlinked when it is retired, before its resume). */
-static HlSuspendOp *keel_op_holder(HlNetBackendCtx *ctx, HlReqHandle *req)
+/* Whether an op has the connection suspended now: Keel's public query (the
+ * active-ops list it replaces walking is Keel's internal state). */
+static int keel_op_held(HlNetBackendCtx *ctx, HlReqHandle *req)
 {
-    if (!ctx || !req) return NULL;
+    if (!ctx || !req) return 0;
     struct kl_wrap *w = (struct kl_wrap *)ctx;
-    if (!w->server) return NULL;
-    for (KlAsyncOp *op = w->server->async_ops; op; op = op->next)
-        if (op->conn == (KlHttpConn *)req)
-            return (HlSuspendOp *)op;
-    return NULL;
+    if (!w->server) return 0;
+    return kl_async_suspended(w->server, (const KlHttpConn *)req);
 }
 
 /* ── Vtable + getter ───────────────────────────────────────────────── */
@@ -106,7 +110,7 @@ static const HlNetBackend keel_backend = {
     .op_suspend  = keel_op_suspend,
     .op_complete = keel_op_complete,
     .op_cancel   = keel_op_cancel,
-    .op_holder   = keel_op_holder,
+    .op_held     = keel_op_held,
 };
 
 const HlNetBackend *hl_net_backend(void)
@@ -131,9 +135,9 @@ void hl_net_op_cancel(HlNetBackendCtx *ctx, HlSuspendOp *op)
     keel_op_cancel(ctx, op);
 }
 
-HlSuspendOp *hl_net_op_holder(HlNetBackendCtx *ctx, HlReqHandle *req)
+int hl_net_op_held(HlNetBackendCtx *ctx, HlReqHandle *req)
 {
-    return keel_op_holder(ctx, req);
+    return keel_op_held(ctx, req);
 }
 
 /* ── Wrap / unwrap ─────────────────────────────────────────────────── */

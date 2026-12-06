@@ -1037,7 +1037,7 @@ under another tag is detached and part of no run (app.main's own excepted), and 
 is refused there - it was the active request's op and held that client's response (audit 30). A
 nested run (`hull:_task`, `test.get`) puts the outer tag back. As defence
 in depth a resume never sends while Keel still has the connection suspended by an op
-(`hl_js_conn_held_elsewhere`, over `hl_net_op_holder`).
+(`hl_js_conn_held_elsewhere`, over `hl_net_op_held`).
 **A new JS entry must end through `hl_js_entry_end_txn_check`** (`runtime/js/async.c`, which
 lists every entry kind), never a bare `hl_db_registry_guard_stale_txns` (that one stays at entry
 START only). An entry that ends - a synchronous handler, a settled async handler, a middleware, a

@@ -249,7 +249,7 @@ int hl_js_frame_may_send(HlJS *js, KlHttpConn *conn, const HlReqLife *life)
      * (ResponseOwner.tla OwnerIsKeels), and if it ever did not, answering
      * over a live suspension is the recycled-slot class (audits 6 H3, 8 H1).
      * A strict build stops; a release build refuses to send. */
-    if (conn && hl_net_op_holder(js->base.net_ctx, (HlReqHandle *)conn)) {
+    if (conn && hl_net_op_held(js->base.net_ctx, (HlReqHandle *)conn)) {
         HL_OWNER_NEVER("answering over an op Keel still has suspended");
         log_error("[hull:c] a resumed request's connection is suspended by an "
                   "operation its run does not own; nothing is sent from this "
