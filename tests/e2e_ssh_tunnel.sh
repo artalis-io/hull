@@ -690,8 +690,8 @@ write_app() {
     if [ "$RT" = "js" ]; then write_app_js "$@"; else write_app_lua "$@"; fi
 }
 
-# Every case talks to a loopback peer, so a run that has not finished in 20s
-# is not slow, it is stuck. Bounded here rather than left to the caller's
+# Every case talks to a loopback peer, so a run that has not finished within
+# the cap below is not slow, it is stuck. Bounded here rather than left to the caller's
 # budget: a suite that HANGS spends a CI job's whole allowance and reports
 # nothing, where one that fails prints which assertion never arrived.
 #
@@ -705,13 +705,28 @@ write_app() {
 # out separately meant a second copy of the timeout guard above - which is
 # what was missed, so macOS (no GNU coreutils, hence no `timeout`) failed
 # three TLS assertions with "timeout: command not found" while Linux passed.
+#
+# The cap is a hang guard, not a performance bound: on a Windows runner it is
+# 60 s. There the live session's app (several MB through the tunnel, pipe
+# reads polled at the host's ~15.6 ms timer quantum) needs ~13.5 s on a fast
+# runner and crossed 20 s on runners ~1.5x slower, on every revision tried -
+# a functional test must not be a hardware benchmark. Each app's wall time is
+# printed (a "timing:" line, asserting nothing) so a slowdown stays visible.
+case "$(uname -s 2>/dev/null)" in
+    MINGW*|MSYS*|CYGWIN*) APP_CAP_S=60 ;;
+    *)                    APP_CAP_S=20 ;;
+esac
+now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 run_app() {
     r_dir="$1"; shift
+    _t0=$(now_ms)
     if command -v timeout >/dev/null 2>&1; then
-        (cd "$r_dir" && timeout 20 "$HULL" --no-sandbox "$@" "app.$EXT" 2>&1) || true
+        (cd "$r_dir" && timeout "$APP_CAP_S" "$HULL" --no-sandbox "$@" "app.$EXT" 2>&1) || true
     else
         (cd "$r_dir" && "$HULL" --no-sandbox "$@" "app.$EXT" 2>&1) || true
     fi
+    # To stderr: the caller captures stdout as the app's output.
+    echo "  timing: $(basename "$r_dir") $(( $(now_ms) - _t0 )) ms (cap ${APP_CAP_S} s)" >&2
 }
 
 echo "e2e_ssh_tunnel: hull/ssh through a WebSocket relay ($RT)"
