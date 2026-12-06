@@ -103,6 +103,7 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
         return -1;
     }
     life->no_conn = lua->base.test_dispatching > 0;   /* test.get (audit 45) */
+    if (!life->no_conn) hl_req_life_bind(life, lua->active_conn);   /* net_life.h */
 
     /* The coroutine with handler(req, res) on it, built protected. */
     HlReqArgs args = { req, res, life };

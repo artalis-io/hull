@@ -24,7 +24,14 @@
 #include "hull/shared/lifecycle_stats.h"
 #include "hull/shared/req_owner.h"
 
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+
+/* A copy of the pending suspension's identity (Keel's KlAsyncToken, which
+ * net/keel.c checks is this size). A value, not a pointer: a stale one is
+ * harmless - Keel answers it with nothing. */
+typedef struct { uint64_t w[3]; } HlSuspTok;
 
 typedef struct HlReqLife {
     int live;   /* 1 until hl_req_life_end */
@@ -57,7 +64,59 @@ typedef struct HlReqLife {
      * connection does not tell). Its handler may not wait: a continuation would resume after
      * that and write through the freed response (audit 45). */
     int no_conn;
+    /* Keel 4.0 ("Three authorities", keel/async.h): outside a frame of the
+     * request, its storage - the response included - may be used only
+     * through the connection its pending suspension's token names, fetched
+     * again on every use. `conn` keys the request for the net backend, which
+     * records each suspension's token here (hl_req_life_note_suspend); it is
+     * a key and is never dereferenced. Linked while live. */
+    const void *conn;
+    HlSuspTok tok;
+    int has_tok;
+    struct HlReqLife *reg_next, *reg_prev;
 } HlReqLife;
+
+/* The live lives that name a connection (single-threaded: the loop thread,
+ * or the VM thread holding the baton). One list for the process. */
+__attribute__((weak)) HlReqLife *hl_req_lives_;
+
+static inline void hl_req_life_unlink_(HlReqLife *l)
+{
+    if (!l->conn) return;
+    if (l->reg_prev) l->reg_prev->reg_next = l->reg_next;
+    else if (hl_req_lives_ == l) hl_req_lives_ = l->reg_next;
+    if (l->reg_next) l->reg_next->reg_prev = l->reg_prev;
+    l->reg_next = l->reg_prev = NULL;
+    l->conn = NULL;
+}
+
+/* The request's connection (a key only), set in the frame that made the
+ * life. NULL: no connection (an in-process test request). */
+static inline void hl_req_life_bind(HlReqLife *l, const void *conn)
+{
+    if (!l || !conn || l->conn) return;
+    l->conn = conn;
+    l->reg_prev = NULL;
+    l->reg_next = hl_req_lives_;
+    if (hl_req_lives_) hl_req_lives_->reg_prev = l;
+    hl_req_lives_ = l;
+}
+
+/* The net backend suspended @p conn and Keel issued @p tok: record it on the
+ * live request that connection is serving. Only one can be: a suspension is
+ * made in a frame of the request (its owner FREE) or by the op that took the
+ * connection (OP). */
+static inline void hl_req_life_note_suspend(const void *conn, const HlSuspTok *tok)
+{
+    for (HlReqLife *l = hl_req_lives_; l; l = l->reg_next) {
+        if (l->conn == conn && l->live &&
+            (l->owner == HL_OWNER_FREE || l->owner == HL_OWNER_OP)) {
+            l->tok = *tok;
+            l->has_tok = 1;
+            return;
+        }
+    }
+}
 
 /* A new live record, holding the request's reference. NULL on OOM. */
 static inline HlReqLife *hl_req_life_new(void)
@@ -77,6 +136,10 @@ static inline HlReqLife *hl_req_life_new(void)
     l->read_ctx = NULL;
     l->read_dropped = 0;
     l->no_conn = 0;
+    l->conn = NULL;
+    memset(&l->tok, 0, sizeof l->tok);
+    l->has_tok = 0;
+    l->reg_next = l->reg_prev = NULL;
     return l;
 }
 
@@ -91,6 +154,7 @@ static inline void hl_req_life_release(HlReqLife *l)
         HL_OWNER_NOTE(&l->owner, "freed");
         HL_LC_ADD(lives, -1);
         if (l->live) HL_LC_ADD(lives_ended, 1);   /* freed without a kill: counted here */
+        hl_req_life_unlink_(l);
         free(l);
     }
 }
@@ -99,7 +163,7 @@ static inline void hl_req_life_release(HlReqLife *l)
  * any of several holders may learn first that the request is over. */
 static inline void hl_req_life_kill(HlReqLife *l)
 {
-    if (l && l->live) { l->live = 0; HL_LC_ADD(lives_ended, 1); }
+    if (l && l->live) { l->live = 0; HL_LC_ADD(lives_ended, 1); hl_req_life_unlink_(l); }
 }
 
 /* The request's script work is over: kill, and drop the request's own

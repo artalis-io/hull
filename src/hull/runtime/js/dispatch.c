@@ -157,6 +157,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
      * made while the connection is active and its life is not suspended the
      * connection unaccounted for (audit 8 H1). */
     life->no_conn = js->base.test_dispatching > 0;   /* test.get */
+    if (!life->no_conn) hl_req_life_bind(life, js->active_conn);   /* net_life.h */
     js->active_life = life;
 
     /* Build JS request and response objects */

@@ -87,6 +87,11 @@ release-artifact layout).
   - When an SSE handler fails after its stream began, the error response no longer replaces the
     stream's committed body (which corrupted what the client had already received); the
     connection ends after what was sent.
+  - A kept `res` or SSE stream written from outside its request (a timer, another request's
+    handler) is reached through the request's pending suspension, as Keel's authority contract
+    requires. While the request waits on an operation this works as before; while it waits for its
+    body the write is now refused with an error, since Keel gives no way to reach it then. In Lua such
+    a write is now compressed for its own client's `Accept-Encoding`, as in JS.
   Under `--vm-thread` the VM thread now carries Keel's execution context across each hand-off
   (`kl_http_server_exec_transfer_in` / `_out`), and a debug build (`make DEBUG=1`) builds Keel
   with its execution-context checks on.

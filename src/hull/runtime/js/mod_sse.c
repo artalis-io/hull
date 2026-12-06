@@ -13,6 +13,7 @@
 #include "hull/shared/work_charge.h"   /* hl_work_sse_units */
 #include "internal.h"   /* hl_js_budget_charge */
 #include "hull/shared/req_life.h"
+#include "hull/net_life.h"
 
 #include <keel/http_sse.h>
 
@@ -27,9 +28,16 @@ JSClassID js_sse_stream_class_id;
 /* Closed by the script, or its request is over: a stream kept past its
  * request (fan-out lists are the usual case) holds a write path into a
  * connection that may have gone away, so it fails closed. */
-static int stream_dead(const HlJSSseStreamUD *ud)
+static int stream_dead(JSContext *ctx, const HlJSSseStreamUD *ud)
 {
-    return !ud || ud->closed || !hl_req_life_live(ud->life);
+    if (!ud || ud->closed || !hl_req_life_live(ud->life)) return 1;
+    /* Keel's authority contract (net_life.h): its response is reached inside
+     * a frame of the request or through the pending suspension's token,
+     * fetched again for every call. */
+    if (!ud->life) return 0;   /* not tracked: an in-process test stream */
+    HlJS *js = (HlJS *)JS_GetContextOpaque(ctx);
+    return !js || !hl_life_response(js->base.net_ctx, ud->life, js->active_conn,
+                                    ud->sse.res);
 }
 
 /* ── Methods ───────────────────────────────────────────────────────── */
@@ -39,7 +47,7 @@ static JSValue js_sse_event(JSContext *ctx, JSValueConst this_val,
 {
     HlJSSseStreamUD *ud = (HlJSSseStreamUD *)JS_GetOpaque2(ctx, this_val,
                                                               js_sse_stream_class_id);
-    if (stream_dead(ud))
+    if (stream_dead(ctx, ud))
         return JS_ThrowTypeError(ctx, "SSE stream is closed");
 
     if (argc < 2)
@@ -83,7 +91,7 @@ static JSValue js_sse_event(JSContext *ctx, JSValueConst this_val,
 
     /* Again: a toString above is app code, and may have closed the stream
      * - kl_http_sse_end has run, and the write went out after the end. */
-    int rc = stream_dead(ud) ? -2
+    int rc = stream_dead(ctx, ud) ? -2
            : kl_http_sse_event(&ud->sse, event_name, data, data_len, id);
 
     if (event_name) JS_FreeCString(ctx, event_name);
@@ -103,7 +111,7 @@ static JSValue js_sse_comment(JSContext *ctx, JSValueConst this_val,
     (void)argc;
     HlJSSseStreamUD *ud = (HlJSSseStreamUD *)JS_GetOpaque2(ctx, this_val,
                                                               js_sse_stream_class_id);
-    if (stream_dead(ud))
+    if (stream_dead(ctx, ud))
         return JS_ThrowTypeError(ctx, "SSE stream is closed");
 
     size_t len;
@@ -116,7 +124,7 @@ static JSValue js_sse_comment(JSContext *ctx, JSValueConst this_val,
     }
     /* Re-checked right before the write, as stream.event does: the
      * toString above may have closed the stream (audit 24). */
-    if (stream_dead(ud)) {
+    if (stream_dead(ctx, ud)) {
         JS_FreeCString(ctx, text);
         return JS_ThrowTypeError(ctx, "SSE stream is closed");
     }
@@ -134,7 +142,7 @@ static JSValue js_sse_close(JSContext *ctx, JSValueConst this_val,
     (void)argc; (void)argv;
     HlJSSseStreamUD *ud = (HlJSSseStreamUD *)JS_GetOpaque2(ctx, this_val,
                                                               js_sse_stream_class_id);
-    if (stream_dead(ud))
+    if (stream_dead(ctx, ud))
         return JS_UNDEFINED;
 
     kl_http_sse_end(&ud->sse);

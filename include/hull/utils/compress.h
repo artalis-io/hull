@@ -37,4 +37,14 @@ int hl_maybe_compress(KlHttpRequest *req, KlHttpResponse *res,
                        KlCompressConfig *cfg,
                        const char *data, size_t len);
 
+/* Whether @p req's Accept-Encoding takes gzip (0 for NULL). Read in the
+ * request's frame: a response object written later keeps the answer, never
+ * the request (keel/async.h, "Three authorities"). */
+int hl_req_accepts_gzip(KlHttpRequest *req);
+
+/* hl_maybe_compress, with the Accept-Encoding answer already taken. */
+int hl_maybe_compress_ae(int gzip_ok, KlHttpResponse *res,
+                         KlCompressConfig *cfg,
+                         const char *data, size_t len);
+
 #endif /* HL_COMPRESS_H */

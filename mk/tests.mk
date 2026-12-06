@@ -1755,6 +1755,12 @@ e2e-exec-stream: $(BUILDDIR)/hull
 e2e-http-stream: $(BUILDDIR)/hull
 	sh tests/e2e_http_stream.sh
 
+# Who may write a kept response from outside its request (Keel's authority
+# contract, include/hull/net_life.h). Both runtimes.
+.PHONY: e2e-res-authority
+e2e-res-authority: $(BUILDDIR)/hull
+	sh tests/e2e_res_authority.sh
+
 e2e-timers: $(BUILDDIR)/hull
 	sh tests/e2e_timers.sh
 
@@ -1799,7 +1805,7 @@ e2e-vm-thread: $(BUILDDIR)/hull
 # thread (HULL_VM_THREAD=1 is --vm-thread for the whole environment).
 VM_THREAD_ALL_SUITES := e2e-examples e2e-http e2e-js-runs e2e-timers \
 	e2e-teardown e2e-cli e2e-multipart e2e-refusal-codes e2e-http-timeout \
-	e2e-http-stream
+	e2e-http-stream e2e-res-authority
 e2e-vm-thread-all: $(BUILDDIR)/hull
 	HULL_VM_THREAD=1 $(MAKE) --no-print-directory $(VM_THREAD_ALL_SUITES)
 # A run is answered with its own outcome: 503 for its time limit, whichever

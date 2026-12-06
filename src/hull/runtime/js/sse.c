@@ -107,6 +107,7 @@ static void hl_js_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
      * Active before any app code can run (audit 8 H1, see dispatch.c). */
     HlReqLife *life = hl_req_life_new();
     if (life) life->no_conn = js->base.test_dispatching > 0;   /* test.get */
+    if (life && !life->no_conn) hl_req_life_bind(life, js->active_conn);   /* net_life.h */
     js->active_life = life;
 
     /* Build request object */

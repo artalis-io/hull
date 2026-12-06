@@ -34,6 +34,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "hull/shared/req_life.h"   /* HlSuspTok */
+
 /* Forward declarations - backend-opaque types. */
 typedef struct HlAllocator       HlAllocator;
 typedef struct HlAsyncBackend    HlAsyncBackend;
@@ -232,6 +234,11 @@ typedef struct HlNetBackend {
      * op it does not account for still holds the connection (sending would
      * drive the connection over that live suspension). */
     int (*op_held)(HlNetBackendCtx *ctx, HlReqHandle *req);
+
+    /* The connection a still-pending suspension's token names, or NULL once
+     * that suspension ended. Fetched on every use outside a frame, never
+     * kept (Keel: kl_async_conn). */
+    HlReqHandle *(*tok_conn)(HlNetBackendCtx *ctx, const HlSuspTok *tok);
 } HlNetBackend;
 
 /* ── Convenience wrappers ─────────────────────────────────────────────
@@ -243,6 +250,7 @@ int  hl_net_op_suspend(HlNetBackendCtx *ctx, HlReqHandle *req, HlSuspendOp *op);
 void hl_net_op_complete(HlNetBackendCtx *ctx, HlSuspendOp *op);
 void hl_net_op_cancel(HlNetBackendCtx *ctx, HlSuspendOp *op);
 int  hl_net_op_held(HlNetBackendCtx *ctx, HlReqHandle *req);
+HlReqHandle *hl_net_tok_conn(HlNetBackendCtx *ctx, const HlSuspTok *tok);
 
 /* ── Backend getter ────────────────────────────────────────────────── */
 

@@ -43,11 +43,36 @@ Both follow from Keel 4.0's stronger transport contract:
   `make e2e-vm-thread` stops on Keel's "kl_async_* called by a thread that does not hold the server
   loop's execution context" assertion.
 
-## Open: response-pointer lifetime
+## Reaching a request from outside its frames
 
-Keel 4.0's contract (`async.h`, "Three authorities") lets a request's storage - its response included
-- be used inside a frame that drives its connection, and outside one only through
-`kl_async_conn(token)` of the pending suspension, fetched again after anything that could end it,
-never kept. Hull keeps response and connection pointers across loop turns and uses some of them
-outside a frame. Their disposition - compliance established, or a move to the supported mechanism -
-is in progress and is a condition of accepting this migration.
+This is Keel main's existing authority contract (`keel/async.h`, "Three authorities"), not a Hull
+restriction. A request's storage - its response included - may be used inside a frame that drives its
+connection (its handler, an op's `on_resume`, a body reader's callback). Outside one it may be used only
+through the connection `kl_async_conn(token)` names for the request's pending suspension, fetched again
+for every use and never kept. Keel's streaming contract ("Lifetime") bounds when a response
+pointer can be valid at all; it grants no access of its own. A request parked waiting for its body
+(`kl_http_request_await_body`) has no suspension and so no token: nothing outside its frames may build
+or advance its response.
+
+App code can keep a `res` or an SSE stream past the call that made it (a closure a timer runs, a
+fan-out list, another request's handler). Hull's script objects therefore keep the pointer they were
+made with only to compare, and every method resolves it first (`hl_life_response`,
+`include/hull/net_life.h`):
+
+- inside a frame of the request (the runtime's active connection is the request's own), the pointer is
+  used as it is;
+- outside one, through the token of the request's pending suspension, which the net backend records on
+  the request each time it suspends (`hl_req_life_note_suspend`): the method proceeds only when
+  `kl_async_conn(token)` still names the connection and its response is the object's own;
+- otherwise - the request waits for its body, or its suspension ended - the call is refused.
+
+A response object also reads its request's `Accept-Encoding` when it is made, in the request's frame,
+and keeps the answer instead of the request.
+
+What this changes for applications: writing a kept `res` (or SSE stream) from outside its request
+while that request waits for its body now raises ("this response can be written only from its
+request's own code or while that request waits on an operation, not while it waits for its body").
+Writing it while the request waits on an operation (`hull.sleep`, `http.fetch`, `db.async`, ...)
+works as before. In Lua, a `res` written from another request's handler is now compressed for its
+own client's `Accept-Encoding`, not for the request that happens to be running (JS already did this).
+Covered by `tests/e2e_res_authority.sh` (`make e2e-res-authority`, both runtimes).

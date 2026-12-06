@@ -13,6 +13,7 @@
 #include "log.h"
 #include "hull/runtime/js.h"      /* HlJS, KlHttpResponse, hl_js_make_response */
 #include "hull/shared/req_life.h"
+#include "hull/net_life.h"         /* hl_life_response: Keel's authority contract */
 #include <stdlib.h>
 #include "hull/utils/compress.h"  /* hl_maybe_compress */
 #include "hull/http_feature.h"    /* hl_js_http_error_response (seam strong) */
@@ -48,9 +49,9 @@
  * closed instead of writing into a response that was already sent, on a
  * connection that may be gone. */
 typedef struct {
-    KlHttpResponse *res;
-    KlHttpRequest  *req;    /* its request: the Accept-Encoding it answers */
-    HlReqLife      *life;   /* NULL: not tracked (always live) */
+    KlHttpResponse *res;     /* compared only: reached through hl_life_response */
+    int             gzip_ok; /* its request's Accept-Encoding, read when made */
+    HlReqLife      *life;    /* NULL: not tracked (always live) */
 } HlJsResBox;
 
 /* The header lines each in-flight script entry's response started with
@@ -88,7 +89,7 @@ static const JSClassDef hl_response_class = {
  * returns JS_EXCEPTION (which with nothing thrown reached the app as `null`,
  * or as a stale error left pending earlier). */
 static KlHttpResponse *get_response_box(JSContext *ctx, JSValueConst this_val,
-                                        KlHttpRequest **req_out,
+                                        int *gzip_out,
                                         HlJsResBox **box_out)
 {
     HlJS *js = (HlJS *)JS_GetContextOpaque(ctx);
@@ -102,9 +103,19 @@ static KlHttpResponse *get_response_box(JSContext *ctx, JSValueConst this_val,
         JS_ThrowTypeError(ctx, "res: the request this response belongs to has finished");
         return NULL;
     }
-    if (req_out) *req_out = box->req;
+    /* Keel's authority contract (net_life.h): inside a frame of the request,
+     * or through its pending suspension's token - fetched again for every
+     * call. A request waiting for its body has neither. */
+    KlHttpResponse *res = hl_life_response(js->base.net_ctx, box->life, js->active_conn, box->res);
+    if (!res) {
+        JS_ThrowTypeError(ctx, "res: this response can be written only from its "
+                               "request's own code or while that request waits "
+                               "on an operation, not while it waits for its body");
+        return NULL;
+    }
+    if (gzip_out) *gzip_out = box->gzip_ok;
     if (box_out) *box_out = box;
-    return box->res;
+    return res;
 }
 
 static KlHttpResponse *get_response(JSContext *ctx, JSValueConst this_val)
@@ -250,8 +261,8 @@ static JSValue js_res_header(JSContext *ctx, JSValueConst this_val,
 static JSValue js_res_json(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
-    KlHttpRequest *req = NULL;
-    KlHttpResponse *res = get_response_box(ctx, this_val, &req, NULL);
+    int gzip_ok = 0;
+    KlHttpResponse *res = get_response_box(ctx, this_val, &gzip_ok, NULL);
     if (!res)
         return JS_EXCEPTION;
     if (argc < 1)
@@ -300,9 +311,9 @@ static JSValue js_res_json(JSContext *ctx, JSValueConst this_val,
      * response's own request: the active one may be another's - a `res`
      * stashed by one request and answered from another's handler was
      * encoded for the wrong client's Accept-Encoding (audit 8 L2). */
-    int rc = hl_maybe_compress(req, res,
-                               js_rt ? js_rt->base.compress : NULL,
-                               json_str, json_len);
+    int rc = hl_maybe_compress_ae(gzip_ok, res,
+                                  js_rt ? js_rt->base.compress : NULL,
+                                  json_str, json_len);
     JS_FreeCString(ctx, json_str);
     if (rc != 0)
         return JS_ThrowInternalError(ctx, "res.json: out of memory");
@@ -313,8 +324,8 @@ static JSValue js_res_json(JSContext *ctx, JSValueConst this_val,
 static JSValue js_res_html(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
-    KlHttpRequest *req = NULL;
-    KlHttpResponse *res = get_response_box(ctx, this_val, &req, NULL);
+    int gzip_ok = 0;
+    KlHttpResponse *res = get_response_box(ctx, this_val, &gzip_ok, NULL);
     if (!res)
         return JS_EXCEPTION;
     if (argc < 1)
@@ -344,9 +355,9 @@ static JSValue js_res_html(JSContext *ctx, JSValueConst this_val,
         return JS_EXCEPTION;
     }
     hl_res_body_reencode(res);
-    int rc = hl_maybe_compress(req, res,   /* the response's own request (L2) */
-                               js_rt ? js_rt->base.compress : NULL,
-                               html, html_len);
+    int rc = hl_maybe_compress_ae(gzip_ok, res,   /* its own request (L2) */
+                                  js_rt ? js_rt->base.compress : NULL,
+                                  html, html_len);
     JS_FreeCString(ctx, html);
     if (rc != 0)
         return JS_ThrowInternalError(ctx, "res.html: out of memory");
@@ -357,8 +368,8 @@ static JSValue js_res_html(JSContext *ctx, JSValueConst this_val,
 static JSValue js_res_text(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
-    KlHttpRequest *req = NULL;
-    KlHttpResponse *res = get_response_box(ctx, this_val, &req, NULL);
+    int gzip_ok = 0;
+    KlHttpResponse *res = get_response_box(ctx, this_val, &gzip_ok, NULL);
     if (!res)
         return JS_EXCEPTION;
     if (argc < 1)
@@ -376,9 +387,9 @@ static JSValue js_res_text(JSContext *ctx, JSValueConst this_val,
         return JS_EXCEPTION;
     }
     hl_res_body_reencode(res);
-    int rc = hl_maybe_compress(req, res,   /* the response's own request (L2) */
-                               js_rt ? js_rt->base.compress : NULL,
-                               text, text_len);
+    int rc = hl_maybe_compress_ae(gzip_ok, res,   /* its own request (L2) */
+                                  js_rt ? js_rt->base.compress : NULL,
+                                  text, text_len);
     JS_FreeCString(ctx, text);
     if (rc != 0)
         return JS_ThrowInternalError(ctx, "res.text: out of memory");
@@ -533,7 +544,7 @@ JSValue hl_js_make_response_life(HlJS *js, KlHttpRequest *req,
         return JS_ThrowOutOfMemory(js->ctx);
     }
     box->res = res;
-    box->req = req;
+    box->gzip_ok = hl_req_accepts_gzip(req);   /* made in the request's frame */
     box->life = life;
     hl_req_life_retain(life);
     JS_SetOpaque(obj, box);

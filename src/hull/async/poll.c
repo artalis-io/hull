@@ -1180,4 +1180,11 @@ int hl_net_op_held(HlNetBackendCtx *ctx, HlReqHandle *req)
     (void)ctx; (void)req;
     return 0;        /* nothing is ever suspended */
 }
+
+__attribute__((weak))
+HlReqHandle *hl_net_tok_conn(HlNetBackendCtx *ctx, const HlSuspTok *tok)
+{
+    (void)ctx; (void)tok;
+    return NULL;     /* nothing is ever suspended */
+}
 #endif
