@@ -13,6 +13,7 @@
 #include "hull/shared/req_life.h"
 #include "hull/runtime/lua.h"     /* HlLua, KlHttpResponse, hl_lua_make_response */
 #include "hull/utils/compress.h"  /* hl_maybe_compress */
+#include "hull/net_life.h"        /* hl_life_response: Keel's authority contract */
 #include "hull/http_feature.h"    /* hl_lua_http_error_response (seam strong) */
 #include "internal.h"             /* get_hl_lua_from_L (shared with bindings.c) */
 #include "hull/limits/runtime.h"  /* HL_RES_HEADER_BYTES_MAX */
@@ -49,8 +50,9 @@
  * timer runs, stashed in a global - it fails closed instead of writing into a
  * response that was already sent, on a connection that may be gone. */
 typedef struct {
-    KlHttpResponse *res;
-    HlReqLife      *life;   /* NULL: not tracked (always live) */
+    KlHttpResponse *res;     /* compared only: reached through hl_life_response */
+    int             gzip_ok; /* its request's Accept-Encoding, read when made */
+    HlReqLife      *life;    /* NULL: not tracked (always live) */
 } HlLuaResUD;
 
 /* The header lines each in-flight script entry's response started with
@@ -71,6 +73,14 @@ static HlLuaResUD *check_response_ud(lua_State *L, int idx)
     HlLuaResUD *ud = (HlLuaResUD *)luaL_checkudata(L, idx, HL_RESPONSE_MT);
     if (!ud->res || !hl_req_life_live(ud->life))
         luaL_error(L, "res: the request this response belongs to has finished");
+    /* Keel's authority contract (net_life.h): inside a frame of the request,
+     * or through its pending suspension's token, fetched again for every
+     * call. A request waiting for its body has neither. */
+    HlLua *hlua = get_hl_lua_from_L(L);
+    if (!hlua || !hl_life_response(hlua->base.net_ctx, ud->life, hlua->frame_conn, ud->res))
+        luaL_error(L, "res: this response can be written only from its request's "
+                      "own code or while that request waits on an operation, not "
+                      "while it waits for its body");
     return ud;
 }
 
@@ -154,6 +164,7 @@ static int lua_res_header(lua_State *L)
     size_t name_len, value_len;
     const char *name = luaL_checklstring(L, 2, &name_len);
     const char *value = luaL_checklstring(L, 3, &value_len);
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
     /* Keel takes C strings (strlen): a NUL in the name cut it short after
      * the Content-Type check below had looked at all of it (audit 12). A
      * name must be a token; a value may not hold a NUL. */
@@ -209,10 +220,11 @@ static int lua_res_json(lua_State *L)
         lua_pop(L, 2);
         return luaL_error(L, "res:json - json.encode did not return a string");
     }
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
     res_default_content_type(L, ud, "res:json", "application/json");
     res_charge_body(L, json_len);
     hl_res_body_reencode(res);
-    if (hl_maybe_compress(hlua ? hlua->active_req : NULL, res,
+    if (hl_maybe_compress_ae(ud->gzip_ok, res,
                           hlua ? hlua->base.compress : NULL,
                           json_str, json_len) != 0)
         return luaL_error(L, "res:json: out of memory");
@@ -230,6 +242,7 @@ static int lua_res_html(lua_State *L)
     HlLua *hlua = get_hl_lua_from_L(L);
     size_t len;
     const char *html = luaL_checklstring(L, 2, &len);
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
     res_default_content_type(L, ud, "res:html",
                              "text/html; charset=utf-8");
     /* Skip the default CSP if middleware already wrote one - two CSP
@@ -242,7 +255,7 @@ static int lua_res_html(lua_State *L)
                        hlua->base.csp_policy);
     res_charge_body(L, len);
     hl_res_body_reencode(res);
-    if (hl_maybe_compress(hlua ? hlua->active_req : NULL, res,
+    if (hl_maybe_compress_ae(ud->gzip_ok, res,
                           hlua ? hlua->base.compress : NULL,
                           html, len) != 0)
         return luaL_error(L, "res:html: out of memory");
@@ -257,11 +270,12 @@ static int lua_res_text(lua_State *L)
     HlLua *hlua = get_hl_lua_from_L(L);
     size_t len;
     const char *text = luaL_checklstring(L, 2, &len);
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
     res_default_content_type(L, ud, "res:text",
                              "text/plain; charset=utf-8");
     res_charge_body(L, len);
     hl_res_body_reencode(res);
-    if (hl_maybe_compress(hlua ? hlua->active_req : NULL, res,
+    if (hl_maybe_compress_ae(ud->gzip_ok, res,
                           hlua ? hlua->base.compress : NULL,
                           text, len) != 0)
         return luaL_error(L, "res:text: out of memory");
@@ -287,6 +301,7 @@ static int lua_res_bytes(lua_State *L)
     KlHttpResponse *res = ud->res;
     size_t len;
     const char *bytes = luaL_checklstring(L, 2, &len);
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
     /* The copy (audit 9 M2), at res:json / html / text's rate - a unit per
      * 8 bytes, as JS res.bytes; it was a unit per 64 (audit 27). */
     res_charge_body(L, len);
@@ -308,6 +323,7 @@ static int lua_res_redirect(lua_State *L)
     int code = 302;
     if (lua_gettop(L) >= 3)
         code = (int)luaL_checkinteger(L, 3);
+    (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
 
     kl_http_response_status(res, code);
     res_set_header(L, res, "res:redirect", "Location", url);
@@ -355,6 +371,10 @@ void hl_lua_make_response_life(lua_State *L, KlHttpResponse *res,
 
     HlLuaResUD *ud = (HlLuaResUD *)lua_newuserdatauv(L, sizeof *ud, 0);
     ud->res = res;
+    /* Made in the request's frame: its Accept-Encoding is read now, and a
+     * later call answers that client, never whichever request is active. */
+    HlLua *hlua = get_hl_lua_from_L(L);
+    ud->gzip_ok = hl_req_accepts_gzip(hlua ? hlua->active_req : NULL);
     ud->life = life;
     hl_req_life_retain(life);
     luaL_setmetatable(L, HL_RESPONSE_MT);

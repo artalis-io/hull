@@ -109,6 +109,13 @@ typedef struct HlVmThreadConfig {
      * threads (QuickJS: JS_UpdateStackTop). May be NULL. */
     void      (*thread_switch)(void *ud);
     void       *switch_ud;
+    /* Called on the VM thread right after it takes the baton for a job, and
+     * right before it gives it back: the embedder annotates the hand-off of
+     * its event loop's execution context (Keel: kl_http_server_exec_transfer_in
+     * / _out). Either may be NULL. */
+    void      (*exec_enter)(void *ud);
+    void      (*exec_leave)(void *ud);
+    void       *exec_ud;
 } HlVmThreadConfig;
 
 /* Start the VM thread. Call after the kernel sandbox is applied (a thread

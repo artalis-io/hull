@@ -109,6 +109,7 @@ static void hl_lua_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
 
     /* Set per-request async context */
     lua->active_conn = kl_http_request_conn(req);
+    lua->frame_conn = lua->active_conn;
     lua->active_req = req;
 
     /* The request's life: the stream holds it, and it ends when this handler
@@ -118,10 +119,12 @@ static void hl_lua_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
     HlReqLife *life = hl_req_life_new();
     if (!life) {
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
         return;
     }
     life->no_conn = lua->base.test_dispatching > 0;   /* test.get (audit 45) */
+    if (!life->no_conn) hl_req_life_bind(life, lua->active_conn);   /* net_life.h */
 
     /* The coroutine with handler(req, stream) on it, built protected. */
     HlSseArgs args = { req, res, life, NULL, LUA_NOREF };
@@ -140,6 +143,7 @@ static void hl_lua_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
         luaL_unref(lua->L, LUA_REGISTRYINDEX, args.stream_ref);
         hl_req_life_end(life);
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
         if (!stream_ud) {
             hl_res_error_reset(res, 500, "SSE init failed", 15);   /* audit 10 */
@@ -180,6 +184,7 @@ static void hl_lua_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
         lua->active_thread_ref = LUA_NOREF;
         lua->active_co = NULL;
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
     } else if (status == LUA_YIELD) {
         /* Handler yielded - streaming with hull.sleep() between events.
@@ -190,6 +195,7 @@ static void hl_lua_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
         lua->active_co = NULL;
         lua->active_thread_ref = LUA_NOREF;
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
     } else {
         /* Error - end stream, log */
@@ -206,6 +212,7 @@ static void hl_lua_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
         lua->active_thread_ref = LUA_NOREF;
         lua->active_co = NULL;
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
     }
 }

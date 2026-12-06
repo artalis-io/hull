@@ -640,6 +640,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
      * (e.g., another http.async.get) can find the active connection */
     lua->active_co = co;
     lua->active_conn = conn;
+    lua->frame_conn = conn;   /* a Lua wait with a connection suspended it: Keel's frame */
     lua->active_req = lc->req;
     lua->active_life = lc->life;
     lua->active_thread_ref = lc->thread_ref;
@@ -747,6 +748,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         lua->active_thread_ref = LUA_NOREF;
         lua->active_co = NULL;
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
 
         /* Handler that yielded has now completed - run any deferred-teardown
@@ -795,6 +797,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         lua->active_thread_ref = LUA_NOREF;
         lua->active_co = NULL;
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
     } else {
         /* Error */
@@ -823,6 +826,7 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         lua->active_thread_ref = LUA_NOREF;
         lua->active_co = NULL;
         lua->active_conn = NULL;
+        lua->frame_conn = NULL;
         lua->active_req = NULL;
 
         /* Run any deferred-teardown hook (handler errored after yielding). */

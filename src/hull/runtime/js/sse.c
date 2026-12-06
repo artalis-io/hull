@@ -73,6 +73,7 @@ static void hl_js_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
 
     /* Set per-request async context */
     js->active_conn = kl_http_request_conn(req);
+    js->frame_conn = js->active_conn;
     js->active_req = req;
     js->last_async_cont = NULL;
     js->async_pending = 0;
@@ -85,6 +86,7 @@ static void hl_js_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
     if (JS_IsUndefined(routes_arr) || !JS_IsArray(ctx, routes_arr)) {
         JS_FreeValue(ctx, routes_arr);
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req = NULL;
         return;
     }
@@ -96,6 +98,7 @@ static void hl_js_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
     if (!JS_IsFunction(ctx, handler)) {
         JS_FreeValue(ctx, handler);
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req = NULL;
         return;
     }
@@ -107,6 +110,7 @@ static void hl_js_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
      * Active before any app code can run (audit 8 H1, see dispatch.c). */
     HlReqLife *life = hl_req_life_new();
     if (life) life->no_conn = js->base.test_dispatching > 0;   /* test.get */
+    if (life && !life->no_conn) hl_req_life_bind(life, js->active_conn);   /* net_life.h */
     js->active_life = life;
 
     /* Build request object */
@@ -127,6 +131,7 @@ static void hl_js_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
         JS_FreeValue(ctx, handler);
         JS_FreeValue(ctx, js_req);
         js->active_conn = NULL;
+        js->frame_conn = NULL;
         js->active_req = NULL;
         hl_res_error_reset(res, 500, "SSE init failed", 15);   /* audit 10 */
         return;
@@ -163,6 +168,7 @@ static void hl_js_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
             hl_req_life_release(life);
             /* The resume restores them; the next run must not see them. */
             js->active_conn = NULL;
+            js->frame_conn = NULL;
             js->active_req = NULL;
             (void)hl_js_entry_end_txn_check(js);   /* audit 6 M1, audit 35 */
             return;
@@ -177,6 +183,7 @@ static void hl_js_sse_handler_impl(KlHttpRequest *req, KlHttpResponse *res,
      * must not suspend this connection. */
     hl_req_life_end(life);
     js->active_conn = NULL;
+    js->frame_conn = NULL;
     js->active_req = NULL;
     hl_js_run_jobs(js);
     JS_FreeValue(ctx, ret);

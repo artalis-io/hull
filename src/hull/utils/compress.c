@@ -67,11 +67,16 @@ static int accepts_gzip(KlHttpRequest *req)
     return star == 1;
 }
 
-int hl_maybe_compress(KlHttpRequest *req, KlHttpResponse *res,
-                      KlCompressConfig *cfg,
-                      const char *data, size_t len)
+int hl_req_accepts_gzip(KlHttpRequest *req)
 {
-    if (cfg && len >= HL_COMPRESS_MIN_SIZE && accepts_gzip(req)) {
+    return req ? accepts_gzip(req) : 0;
+}
+
+int hl_maybe_compress_ae(int gzip_ok, KlHttpResponse *res,
+                         KlCompressConfig *cfg,
+                         const char *data, size_t len)
+{
+    if (cfg && len >= HL_COMPRESS_MIN_SIZE && gzip_ok) {
         if (kl_http_response_body_compress(res, cfg, data, len) == 0) {
             /* When gzip does not shrink the body, Keel keeps the original
              * by BORROWING @p data - bytes the caller frees as it returns

@@ -10,6 +10,8 @@
  */
 
 #include "hull/shared/req_life.h"
+#include "hull/net_life.h"
+#include "internal.h"   /* get_hl_lua_from_L */
 #include "mod_buffer.h"
 #include "hull/shared/work_charge.h"   /* hl_work_sse_units */
 
@@ -26,9 +28,16 @@ typedef struct HlSseStreamUD HlSseStreamUD;
 /* Closed by the script, or its request is over: a stream kept past its
  * request (fan-out lists are the usual case) holds a write path into a
  * connection that may have gone away, so it fails closed. */
-static int stream_dead(const HlSseStreamUD *ud)
+static int stream_dead(lua_State *L, const HlSseStreamUD *ud)
 {
-    return ud->closed || !hl_req_life_live(ud->life);
+    if (ud->closed || !hl_req_life_live(ud->life)) return 1;
+    /* Keel's authority contract (net_life.h): its response is reached inside
+     * a frame of the request or through the pending suspension's token,
+     * fetched again for every call. */
+    if (!ud->life) return 0;   /* not tracked: an in-process test stream */
+    HlLua *hlua = get_hl_lua_from_L(L);
+    return !hlua || !hl_life_response(hlua->base.net_ctx, ud->life,
+                                      hlua->frame_conn, ud->sse.res);
 }
 
 /* The finalizer. Releasing the life also closes the stream: a NULL life
@@ -48,7 +57,7 @@ static int lua_sse_gc(lua_State *L)
 static int lua_sse_event(lua_State *L)
 {
     HlSseStreamUD *ud = (HlSseStreamUD *)luaL_checkudata(L, 1, HL_SSE_STREAM_MT);
-    if (stream_dead(ud))
+    if (stream_dead(L, ud))
         return luaL_error(L, "SSE stream is closed");
 
     const char *event_name = luaL_optstring(L, 2, NULL);
@@ -64,7 +73,7 @@ static int lua_sse_event(lua_State *L)
      * converted to a string allocates, and an allocation can run a __gc
      * finalizer that calls stream:close() - the event went out after the
      * stream's terminator. */
-    if (stream_dead(ud))
+    if (stream_dead(L, ud))
         return luaL_error(L, "SSE stream is closed");
 
     int rc = kl_http_sse_event(&ud->sse, event_name, data, data_len, id);
@@ -77,13 +86,13 @@ static int lua_sse_event(lua_State *L)
 static int lua_sse_comment(lua_State *L)
 {
     HlSseStreamUD *ud = (HlSseStreamUD *)luaL_checkudata(L, 1, HL_SSE_STREAM_MT);
-    if (stream_dead(ud))
+    if (stream_dead(L, ud))
         return luaL_error(L, "SSE stream is closed");
 
     size_t len;
     const char *text = luaL_checklstring(L, 2, &len);
     lua_hlwork(L, (size_t)hl_work_sse_units(text, len, 0), 0);   /* audit 14 */
-    if (stream_dead(ud))   /* audit 24, see lua_sse_event */
+    if (stream_dead(L, ud))   /* audit 24, see lua_sse_event */
         return luaL_error(L, "SSE stream is closed");
 
     int rc = kl_http_sse_comment(&ud->sse, text, len);
@@ -96,7 +105,7 @@ static int lua_sse_comment(lua_State *L)
 static int lua_sse_close(lua_State *L)
 {
     HlSseStreamUD *ud = (HlSseStreamUD *)luaL_checkudata(L, 1, HL_SSE_STREAM_MT);
-    if (stream_dead(ud))
+    if (stream_dead(L, ud))
         return 0;
 
     kl_http_sse_end(&ud->sse);

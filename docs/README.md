@@ -195,6 +195,7 @@ for *why*, not *what-is-now*.
 | [`sqlite_feature.md`](sqlite_feature.md) | SQLite as a composable feature. |
 | [`tls_feature.md`](tls_feature.md) | TLS / mbedTLS as a composable feature. |
 | [`keel_feature.md`](keel_feature.md) | The Keel event loop as a composable feature (flavors → presets). |
+| [`keel_4_migration.md`](keel_4_migration.md) | Hull on Keel's 4.0 line: the adapted contracts, the accepted behaviour changes, qualification notes. |
 | [`image_feature.md`](image_feature.md) | The image codec subsystem as an auto-composed feature. |
 | [`wasm_feature.md`](wasm_feature.md) | WASM/WAMR as a composable feature (the `needs_wasm` gate). |
 | [`runtime_feature_phase1.md`](runtime_feature_phase1.md) · [`runtime_feature_phase2.md`](runtime_feature_phase2.md) · [`runtime_feature_phase3.md`](runtime_feature_phase3.md) | Making the Lua/JS runtimes composable feature archives. |

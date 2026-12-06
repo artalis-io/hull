@@ -13,6 +13,7 @@
 #include "log.h"
 #include "hull/runtime/js.h"      /* HlJS, KlHttpResponse, hl_js_make_response */
 #include "hull/shared/req_life.h"
+#include "hull/net_life.h"         /* hl_life_response: Keel's authority contract */
 #include <stdlib.h>
 #include "hull/utils/compress.h"  /* hl_maybe_compress */
 #include "hull/http_feature.h"    /* hl_js_http_error_response (seam strong) */
@@ -48,9 +49,9 @@
  * closed instead of writing into a response that was already sent, on a
  * connection that may be gone. */
 typedef struct {
-    KlHttpResponse *res;
-    KlHttpRequest  *req;    /* its request: the Accept-Encoding it answers */
-    HlReqLife      *life;   /* NULL: not tracked (always live) */
+    KlHttpResponse *res;     /* compared only: reached through hl_life_response */
+    int             gzip_ok; /* its request's Accept-Encoding, read when made */
+    HlReqLife      *life;    /* NULL: not tracked (always live) */
 } HlJsResBox;
 
 /* The header lines each in-flight script entry's response started with
@@ -88,7 +89,7 @@ static const JSClassDef hl_response_class = {
  * returns JS_EXCEPTION (which with nothing thrown reached the app as `null`,
  * or as a stale error left pending earlier). */
 static KlHttpResponse *get_response_box(JSContext *ctx, JSValueConst this_val,
-                                        KlHttpRequest **req_out,
+                                        int *gzip_out,
                                         HlJsResBox **box_out)
 {
     HlJS *js = (HlJS *)JS_GetContextOpaque(ctx);
@@ -102,15 +103,36 @@ static KlHttpResponse *get_response_box(JSContext *ctx, JSValueConst this_val,
         JS_ThrowTypeError(ctx, "res: the request this response belongs to has finished");
         return NULL;
     }
-    if (req_out) *req_out = box->req;
+    /* Keel's authority contract (net_life.h): inside a frame of the request,
+     * or through its pending suspension's token - fetched again for every
+     * call. A request waiting for its body has neither. */
+    KlHttpResponse *res = hl_life_response(js->base.net_ctx, box->life, js->frame_conn, box->res);
+    if (!res) {
+        JS_ThrowTypeError(ctx, "res: this response can be written only from its "
+                               "request's own code or while that request waits "
+                               "on an operation, not while it waits for its body");
+        return NULL;
+    }
+    if (gzip_out) *gzip_out = box->gzip_ok;
     if (box_out) *box_out = box;
-    return box->res;
+    return res;
 }
 
 static KlHttpResponse *get_response(JSContext *ctx, JSValueConst this_val)
 {
     return get_response_box(ctx, this_val, NULL, NULL);
 }
+
+/* Resolve the response again after the method's argument conversions, which
+ * run app code (toString, valueOf, toJSON, getters), and before its first
+ * write: Keel's contract has the pointer fetched again after anything that
+ * could end the request's suspension (net_life.h). On failure @p cleanup
+ * runs and the method returns the pending exception. */
+#define RES_AGAIN(cleanup)                                    \
+    do {                                                      \
+        res = get_response(ctx, this_val);                    \
+        if (!res) { cleanup; return JS_EXCEPTION; }           \
+    } while (0)
 
 /* Room for one more "Name: value\r\n" in the response's headers, charged
  * (audit 9 M1, the twin of Lua's res_header_room). Keel's header buffer is
@@ -185,6 +207,7 @@ static JSValue js_res_status(JSContext *ctx, JSValueConst this_val,
     int32_t code;
     if (JS_ToInt32(ctx, &code, argv[0]))
         return JS_EXCEPTION;
+    RES_AGAIN((void)0);
 
     kl_http_response_status(res, code);
     return JS_DupValue(ctx, this_val); /* chainable */
@@ -222,6 +245,7 @@ static JSValue js_res_header(JSContext *ctx, JSValueConst this_val,
     }
     /* After the conversions (app code): the cap is checked against the
      * buffer as it is now. */
+    RES_AGAIN((JS_FreeCString(ctx, value), JS_FreeCString(ctx, name)));
     if (res_header_room(ctx, res, "res.header", name_len, value_len)) {
         JS_FreeCString(ctx, value);
         JS_FreeCString(ctx, name);
@@ -250,8 +274,8 @@ static JSValue js_res_header(JSContext *ctx, JSValueConst this_val,
 static JSValue js_res_json(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
-    KlHttpRequest *req = NULL;
-    KlHttpResponse *res = get_response_box(ctx, this_val, &req, NULL);
+    int gzip_ok = 0;
+    KlHttpResponse *res = get_response_box(ctx, this_val, &gzip_ok, NULL);
     if (!res)
         return JS_EXCEPTION;
     if (argc < 1)
@@ -264,6 +288,7 @@ static JSValue js_res_json(JSContext *ctx, JSValueConst this_val,
         int32_t code;
         if (JS_ToInt32(ctx, &code, argv[1]))
             return JS_EXCEPTION;
+        RES_AGAIN((void)0);
         kl_http_response_status(res, code);
     }
 
@@ -289,6 +314,7 @@ static JSValue js_res_json(JSContext *ctx, JSValueConst this_val,
         return JS_EXCEPTION;
 
     HlJS *js_rt = (HlJS *)JS_GetContextOpaque(ctx);
+    RES_AGAIN(JS_FreeCString(ctx, json_str));
     if (res_charge_body(ctx, json_len) ||
         res_default_content_type(ctx, res, "res.json", "application/json")) {
         JS_FreeCString(ctx, json_str);
@@ -300,9 +326,9 @@ static JSValue js_res_json(JSContext *ctx, JSValueConst this_val,
      * response's own request: the active one may be another's - a `res`
      * stashed by one request and answered from another's handler was
      * encoded for the wrong client's Accept-Encoding (audit 8 L2). */
-    int rc = hl_maybe_compress(req, res,
-                               js_rt ? js_rt->base.compress : NULL,
-                               json_str, json_len);
+    int rc = hl_maybe_compress_ae(gzip_ok, res,
+                                  js_rt ? js_rt->base.compress : NULL,
+                                  json_str, json_len);
     JS_FreeCString(ctx, json_str);
     if (rc != 0)
         return JS_ThrowInternalError(ctx, "res.json: out of memory");
@@ -313,8 +339,8 @@ static JSValue js_res_json(JSContext *ctx, JSValueConst this_val,
 static JSValue js_res_html(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
-    KlHttpRequest *req = NULL;
-    KlHttpResponse *res = get_response_box(ctx, this_val, &req, NULL);
+    int gzip_ok = 0;
+    KlHttpResponse *res = get_response_box(ctx, this_val, &gzip_ok, NULL);
     if (!res)
         return JS_EXCEPTION;
     if (argc < 1)
@@ -326,6 +352,7 @@ static JSValue js_res_html(JSContext *ctx, JSValueConst this_val,
     if (!html)
         return JS_EXCEPTION;   /* a throwing toString: it was left pending */
     HlJS *js_rt = (HlJS *)JS_GetContextOpaque(ctx);
+    RES_AGAIN(JS_FreeCString(ctx, html));
     if (res_charge_body(ctx, html_len) ||
         res_default_content_type(ctx, res, "res.html",
                                  "text/html; charset=utf-8")) {
@@ -344,9 +371,9 @@ static JSValue js_res_html(JSContext *ctx, JSValueConst this_val,
         return JS_EXCEPTION;
     }
     hl_res_body_reencode(res);
-    int rc = hl_maybe_compress(req, res,   /* the response's own request (L2) */
-                               js_rt ? js_rt->base.compress : NULL,
-                               html, html_len);
+    int rc = hl_maybe_compress_ae(gzip_ok, res,   /* its own request (L2) */
+                                  js_rt ? js_rt->base.compress : NULL,
+                                  html, html_len);
     JS_FreeCString(ctx, html);
     if (rc != 0)
         return JS_ThrowInternalError(ctx, "res.html: out of memory");
@@ -357,8 +384,8 @@ static JSValue js_res_html(JSContext *ctx, JSValueConst this_val,
 static JSValue js_res_text(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
-    KlHttpRequest *req = NULL;
-    KlHttpResponse *res = get_response_box(ctx, this_val, &req, NULL);
+    int gzip_ok = 0;
+    KlHttpResponse *res = get_response_box(ctx, this_val, &gzip_ok, NULL);
     if (!res)
         return JS_EXCEPTION;
     if (argc < 1)
@@ -369,6 +396,7 @@ static JSValue js_res_text(JSContext *ctx, JSValueConst this_val,
     if (!text)
         return JS_EXCEPTION;
     HlJS *js_rt = (HlJS *)JS_GetContextOpaque(ctx);
+    RES_AGAIN(JS_FreeCString(ctx, text));
     if (res_charge_body(ctx, text_len) ||
         res_default_content_type(ctx, res, "res.text",
                                  "text/plain; charset=utf-8")) {
@@ -376,9 +404,9 @@ static JSValue js_res_text(JSContext *ctx, JSValueConst this_val,
         return JS_EXCEPTION;
     }
     hl_res_body_reencode(res);
-    int rc = hl_maybe_compress(req, res,   /* the response's own request (L2) */
-                               js_rt ? js_rt->base.compress : NULL,
-                               text, text_len);
+    int rc = hl_maybe_compress_ae(gzip_ok, res,   /* its own request (L2) */
+                                  js_rt ? js_rt->base.compress : NULL,
+                                  text, text_len);
     JS_FreeCString(ctx, text);
     if (rc != 0)
         return JS_ThrowInternalError(ctx, "res.text: out of memory");
@@ -414,6 +442,7 @@ static JSValue js_res_bytes(JSContext *ctx, JSValueConst this_val,
      * limit by default: refused past the VM heap limit, as fs.read and
      * blob.get refuse a read (audit 21). Lua's res:bytes takes a Lua string,
      * on the heap already. */
+    RES_AGAIN(if (needs_free && str) JS_FreeCString(ctx, str));
     HlJS *bjs = (HlJS *)JS_GetContextOpaque(ctx);
     if (bjs && bjs->max_heap_bytes &&
         (uint64_t)view.len > (uint64_t)bjs->max_heap_bytes) {
@@ -461,6 +490,7 @@ static JSValue js_res_redirect(JSContext *ctx, JSValueConst this_val,
     const char *url = JS_ToCString(ctx, argv[0]);
     if (!url)
         return JS_EXCEPTION;
+    RES_AGAIN(JS_FreeCString(ctx, url));
     if (res_set_header(ctx, res, "res.redirect", "Location", url)) {
         JS_FreeCString(ctx, url);
         return JS_EXCEPTION;
@@ -533,7 +563,7 @@ JSValue hl_js_make_response_life(HlJS *js, KlHttpRequest *req,
         return JS_ThrowOutOfMemory(js->ctx);
     }
     box->res = res;
-    box->req = req;
+    box->gzip_ok = hl_req_accepts_gzip(req);   /* made in the request's frame */
     box->life = life;
     hl_req_life_retain(life);
     JS_SetOpaque(obj, box);
