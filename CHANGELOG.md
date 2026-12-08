@@ -10,6 +10,15 @@ release-artifact layout).
 
 ### Security
 
+- **Keel 3.6.2: three Keel advisories fixed (GHSA-wxx5-3g6h-p5qm, GHSA-chc3-r55w-2cf5,
+  GHSA-889h-m67c-78r5).** Hull's HTTP server library moves from Keel 3.6.0 to 3.6.2: request-body
+  callbacks are no longer delivered to a suspended streaming request, a suspension is accepted only
+  from a frame that drives the connection, and a refused request body ends its reader with exactly
+  one error. Hull's own use was checked against each (`tests/e2e_keel_362.sh`); no Hull API
+  changes. Behaviour that changes with it: a request answered before its whole body was read now
+  closes its connection after the answer instead of keeping it alive (Keel 3.6.1). Upgrading is
+  recommended.
+
 - **Completing an asynchronous operation never resumes another request inside the caller
   (GHSA-pj47-63c3-8rq2).** When the event loop could not allocate a timer, completing an
   operation could run another request's handler inside the call that completed it, and a waiter
