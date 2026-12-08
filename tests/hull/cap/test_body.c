@@ -150,6 +150,43 @@ UTEST(hl_cap_multipart, park_fires_on_error) {
     br->destroy(br);
 }
 
+/* A second on_error (GHSA-889h-m67c-78r5: Keel before 3.6.2 could deliver
+ * one to a refused body's reader), and on_complete / on_data after it: the
+ * park fires once, nothing is freed, and a later park still sees the error. */
+UTEST(hl_cap_multipart, repeated_on_error_fires_once) {
+    KlAllocator a = kl_allocator_default();
+    KlHttpRequest req = mp_make_req("multipart/form-data; boundary=AB");
+    KlHttpBodyReader *br = hl_cap_multipart_factory(&a, &req, NULL);
+
+    ResumeTracker t = {0};
+    hl_cap_multipart_park(br, test_resume_cb, &t);
+    br->on_error(br);
+    br->on_error(br);
+    br->on_complete(br);
+    ASSERT_EQ(t.calls, 1);
+    ASSERT_EQ((int)t.last_reason, (int)HL_MP_RESUME_ERROR);
+    ASSERT_NE(hl_cap_multipart_state(br), 0);
+
+    ResumeTracker t2 = {0};
+    ASSERT_EQ(hl_cap_multipart_park(br, test_resume_cb, &t2), 0);
+    ASSERT_EQ(t2.calls, 1);   /* fires at once: the body is over */
+
+    br->destroy(br);
+}
+
+UTEST(hl_cap_multipart, repeated_on_error_unparked) {
+    KlAllocator a = kl_allocator_default();
+    KlHttpRequest req = mp_make_req("multipart/form-data; boundary=AB");
+    KlHttpBodyReader *br = hl_cap_multipart_factory(&a, &req, NULL);
+    br->on_error(br);
+    br->on_error(br);
+    ResumeTracker t = {0};
+    ASSERT_EQ(hl_cap_multipart_park(br, test_resume_cb, &t), 0);
+    ASSERT_EQ(t.calls, 1);
+    ASSERT_EQ((int)t.last_reason, (int)HL_MP_RESUME_ERROR);
+    br->destroy(br);
+}
+
 UTEST(hl_cap_multipart, late_park_after_done_fires_immediately) {
     KlAllocator a = kl_allocator_default();
     KlHttpRequest req = mp_make_req("multipart/form-data; boundary=AB");
