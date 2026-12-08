@@ -78,7 +78,7 @@ app.post("/split", async (req, res) => {
 app.post("/capwait", async (req, res) => {
     const it = req.multipart()[Symbol.asyncIterator]();
     await (await it.next()).value.read();
-    await hull.sleep(300);
+    await hull.sleep(600);
     let out = "none";
     try { const n = await it.next(); if (!n.done) await n.value.read(); out = "read"; } catch (e) { out = "err"; }
     res.status(422).json({ out });
@@ -117,7 +117,7 @@ end, { multipart = { max_total_size = 512 } })
 app.post("/capwait", function(req, res)
     local nxt = req:multipart()
     nxt():read()
-    hull.sleep(300)
+    hull.sleep(600)
     local ok = pcall(function() local p = nxt(); if p then p:read() end end)
     res:status(422):json({ out = ok and "read" or "err" })
 end, { multipart = { max_total_size = 512 } })
@@ -229,7 +229,8 @@ for rt, vmt in itertools.product(("js", "lua"), ("", "1")):
           (b'"out":"read:3"' in g.replace(b" ", b""), g.count(b"HTTP/1.1 200"), g.endswith(b"ok")), (True, 2, True))
     # capwait: an over-cap chunk arrives while the handler waits
     c = socket.create_connection(("127.0.0.1", port))
-    t0 = time.time()                 # the handler's 300 ms wait starts after this
+    t0 = time.time()                 # the handler's 600 ms wait starts after this; an early answer
+                                     # (the refusal answered at once) comes ~0.1 s in
     c.sendall(b"POST /capwait HTTP/1.1\r\nHost: x\r\nConnection: close\r\n" + MP +
               b"Transfer-Encoding: chunked\r\n\r\n" +
               ch(B + b"--b\r\nContent-Disposition: form-data; name=\"c\"\r\n\r\n"))   # part a complete
@@ -238,7 +239,8 @@ for rt, vmt in itertools.product(("js", "lua"), ("", "1")):
     except OSError: pass
     g = recv_all(c); dt = time.time() - t0; c.close()
     check(f"{tag}: capwait: the handler's own answer, after the wait",
-          (status(g), body(g).replace(b" ", b""), dt >= 0.3), ("HTTP/1.1 422 Unprocessable Entity", b'{"out":"err"}', True))
+          (status(g), body(g).replace(b" ", b""), dt >= 0.4), ("HTTP/1.1 422 Unprocessable Entity", b'{"out":"err"}', True))
+    if dt < 0.4: info(f"{tag}: capwait: answered after", round(dt, 3))
     # swallowed: a refused body the handler leaves unanswered
     c = socket.create_connection(("127.0.0.1", port))
     big = b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n" + b"x" * 2048 + b"\r\n--b--\r\n"
