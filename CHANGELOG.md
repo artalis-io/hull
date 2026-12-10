@@ -6,6 +6,30 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) on the
 public surface (`hull` CLI flags, embedded stdlib API, manifest schema,
 release-artifact layout).
 
+## [0.30.5] - 2026-12-08
+
+### Security
+
+- **Keel 3.6.2: three Keel advisories fixed (GHSA-wxx5-3g6h-p5qm, GHSA-chc3-r55w-2cf5,
+  GHSA-889h-m67c-78r5).** Hull's HTTP server library moves from Keel 3.6.0 to 3.6.2: request-body
+  callbacks are no longer delivered to a suspended streaming request, a suspension is accepted only
+  from a frame that drives the connection, and a refused request body ends its reader with exactly
+  one error. Hull's review found that it does not use the second and third patterns; streaming
+  multipart handlers that await an operation do use the first, and no Hull crash or incorrect
+  response was observed there with Keel 3.6.0. Upgrading is recommended.
+  `tests/e2e_keel_362.sh` guards Hull's use of the changed behaviour.
+
+### Changed
+
+- **JS streaming multipart after an awaited operation (comes with Keel 3.6.2).** A streaming
+  multipart handler that awaits an operation (`hull.sleep`, `db.async`, `http.fetch`, ...)
+  part-way through `req.multipart()` and then reads a later part now gets the documented
+  `cannot wait for more of the request body while an async operation ...` error when that
+  part's bytes came in the same network read as the earlier ones. Keel 3.6.0 delivered those
+  bytes while the handler waited, which hid the limitation (it is listed under "Known
+  limitations" in docs/app_api_reference.md); read the body first, then await the operations.
+  Lua handlers are not affected.
+
 ## [Unreleased]
 
 ### Security

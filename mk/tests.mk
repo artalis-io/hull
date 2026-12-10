@@ -1755,6 +1755,12 @@ e2e-exec-stream: $(BUILDDIR)/hull
 e2e-http-stream: $(BUILDDIR)/hull
 	sh tests/e2e_http_stream.sh
 
+# Request-body and suspension behaviour Keel 3.6.2 changed (its three
+# advisories), both runtimes.
+.PHONY: e2e-keel-362
+e2e-keel-362: $(BUILDDIR)/hull
+	sh tests/e2e_keel_362.sh
+
 e2e-timers: $(BUILDDIR)/hull
 	sh tests/e2e_timers.sh
 
