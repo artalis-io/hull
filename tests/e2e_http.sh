@@ -91,16 +91,8 @@ if [ ! -f "$KEEL_LIB" ]; then
     make -C "$KEEL_DIR" >/dev/null 2>&1
 fi
 
-# KEEL_SEAL_REQUEST is a leftover: the per-request sealed snapshot it
-# enabled was removed from Keel (v2.8.0), Hull's Makefile no longer passes
-# it (mk/vendor/keel.mk), and current Keel does not read the define, so it
-# changes no struct layout. KEEL_DISABLE_SEAL_REQUEST=1 still drops it.
-SEAL_DEF="-DKEEL_SEAL_REQUEST=1"
-[ -n "${KEEL_DISABLE_SEAL_REQUEST:-}" ] && SEAL_DEF=""
-
-${CC:-cc} -std=c11 -Wall -Wextra -O2 $SEAL_DEF \
+${CC:-cc} -std=c11 -Wall -Wextra -O2 \
     -I"$KEEL_DIR/include" \
-    -I"$KEEL_DIR/vendor/sh_seal_arena" \
     -o "$ECHO_BIN" \
     "$SRCDIR/tests/fixtures/http_echo_server.c" \
     "$KEEL_LIB" -lpthread 2>&1

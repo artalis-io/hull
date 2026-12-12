@@ -872,9 +872,9 @@ gone, §4e.) From that point onward every
 raises a structured error:
 
 > `app.get` can only be called at app startup (top-level code or
-> inside `app.main`). Hull seals the router after wire-up so dynamic
-> registration from request handlers / timer callbacks is
-> intentionally not supported. Move the registration to top level,
+> inside `app.main`). Hull closes registration once the routes are
+> wired, so registering from request handlers / timer callbacks is not
+> supported. Move the registration to top level,
 > or to an `app.main(fn)` that runs before the serve loop starts.
 
 The gate gives the developer a clear, actionable error if they try
