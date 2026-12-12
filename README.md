@@ -1505,7 +1505,7 @@ hull deploy fly myapp/ --region lax        # fly.toml (+ Dockerfile if missing)
 - **CA bundle**. Included only when manifest declares `hosts` (outbound HTTPS)
 - **ENV declarations**. From manifest `env` array (documentation + `docker run -e`)
 - **VOLUME**. Only when app has migrations (uses a database)
-- **systemd hardening**. 17 security directives (NoNewPrivileges, ProtectSystem=strict, SystemCallFilter, etc.)
+- **systemd hardening**. 26 security directives (NoNewPrivileges, ProtectSystem=strict, a SystemCallFilter that admits Hull's own sandbox, an empty capability bounding set, LimitCORE=0, etc.)
 - **fly.toml mounts**. Persistent volume only for database apps
 
 ```bash

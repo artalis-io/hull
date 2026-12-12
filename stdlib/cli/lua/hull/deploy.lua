@@ -113,7 +113,13 @@ local function parse_args()
 
     -- Derive defaults
     if not opts.name then
-        opts.name = opts.app_dir:match("([^/]+)/?$") or "app"
+        -- The directory's own name: `hull deploy systemd .` named the
+        -- service "." (deploy/..service, /opt/hull/., hull-.), so take the
+        -- base name of the resolved path.
+        local dir = tool.realpath(opts.app_dir) or opts.app_dir
+        local base = dir:match("([^/\\]+)[/\\]*$")
+        if not base or base == "." or base == ".." then base = "app" end
+        opts.name = base
     end
     if not opts.output then
         opts.output = opts.app_dir
@@ -380,7 +386,10 @@ local function gen_systemd_service(opts, info)
     add("EnvironmentFile=-" .. opts.install_dir .. "/.env")
 
     add("")
-    add("# Security hardening (defense-in-depth with hull's own sandbox)")
+    add("# Security hardening (defense-in-depth with hull's own sandbox).")
+    add("# Hull applies its own sandbox at start (seccomp + Landlock), so the")
+    add("# filter must allow @sandbox (seccomp, landlock_*): @system-service")
+    add("# alone kills it with SIGSYS before it serves.")
     add("NoNewPrivileges=yes")
     add("ProtectSystem=strict")
     add("ProtectHome=yes")
@@ -394,9 +403,18 @@ local function gen_systemd_service(opts, info)
     add("RestrictRealtime=yes")
     add("RestrictSUIDSGID=yes")
     add("LockPersonality=yes")
-    add("SystemCallFilter=@system-service")
+    add("SystemCallFilter=@system-service @sandbox")
     add("SystemCallArchitectures=native")
     add("MemoryDenyWriteExecute=yes")
+    add("CapabilityBoundingSet=")
+    add("AmbientCapabilities=")
+    add("ProtectClock=yes")
+    add("ProtectHostname=yes")
+    add("ProtectKernelLogs=yes")
+    add("ProtectProc=invisible")
+    add("ProcSubset=pid")
+    add("UMask=0077")
+    add("LimitCORE=0")
 
     if info.has_database then
         add("ReadWritePaths=" .. opts.data_dir)
