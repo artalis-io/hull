@@ -2425,6 +2425,8 @@ static int hl_serve_wire_caps(HlServerState *s)
             admit = !s->manifest.present || s->manifest.compute;
         if (!admit) {
             rt->wasm_cache = NULL;
+            /* The AOT mapped before the sandbox will not be used. */
+            hl_cap_wasm_preload_drop(&wasm_cache);
             log_debug("[hull:c] compute not declared - compute.* disabled");
         }
     }

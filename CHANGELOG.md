@@ -102,9 +102,11 @@ release-artifact layout).
   `compute/` module was killed at its first `compute.call` (`pledge prot_exec for mmap`): WAMR's AOT
   loader maps code RW then RX, and the sandbox refuses executable memory from its first phase on.
   A built binary now maps its embedded AOT modules before the sandbox applies (no guest code runs
-  then); the first call adopts the mapped module, and no AOT is mapped afterwards. The AOT e2e
+  then); the first call adopts the mapped module, and AOT is mapped nowhere else: a module the
+  preload did not map runs its `.wasm`, or is refused, and a module refused once is refused the
+  same way every time. A server whose manifest does not admit compute unloads them. The AOT e2e
   suites (`e2e_compute_aot_bounds`, `_memory64`, `_aot_shared_heap`, `_memops`, `e2e_spans_example`,
-  `e2e_aot_cache`) now run with the sandbox on.
+  `_multi`, `_hugefile`, `e2e_stream_meta`, `e2e_aot_cache`) now run with the sandbox on.
 
 - **No sandbox WARN about an internal database that was never made (Linux).** An app whose
   modules reach no internal table gets no `.hull/internal.db` (by design), but the kernel
