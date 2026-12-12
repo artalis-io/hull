@@ -60,6 +60,7 @@
 #include "hull/shared/main_signal.h" /* app.main's interrupt (gap 7) */
 #include "hull/limits/core.h"         /* HL_DEFAULT_DRAIN_TIMEOUT_MS */
 #ifdef HL_ENABLE_WASM
+#include "hull/cap/wasm.h"
 #include "hull/cap/wasm_watchdog.h"
 #endif
 #include "hull/vfs.h"
