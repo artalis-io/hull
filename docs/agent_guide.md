@@ -345,6 +345,8 @@ Grouped by purpose. Run `hull <cmd> --help` for full per-command flags.
 --allow-degraded-sandbox
                      Linux only: explicitly allow seccomp + Hull capability
                      enforcement when the kernel has no Landlock support
+--allow-core-dumps   Keep core dumps and debugger attach (debug only; the
+                     process memory holds the app's secrets)
 --audit              Enable capability audit JSON logging
 --max-instructions N Override instruction limit (default 100m)
 --max-connections N  Max concurrent connections (default 256)

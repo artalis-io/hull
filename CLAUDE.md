@@ -2084,9 +2084,9 @@ Table-driven dispatcher in `src/hull/commands/dispatch.c`. 26 commands:
 
 ```
 hull keygen | build | verify | inspect | manifest | test | new | init | types | dev | eject | sign-platform | migrate | agent | mcp | check | compute | deploy | version | doctor | update | tools | flavor | feature | cache | plugins | sign-release | verify-release | help
-Runtime flags: --audit (capability audit logging), --agent (sidecar files), --no-migrate, --no-sandbox, --no-ca-bundle, --ca-bundle PATH, --vm-thread [--vm-thread-grace-ms MS] [--vm-thread-ceiling-ms MS] (serve only; the two limits are downgrade flags), --interrupt-grace-ms MS (how long app.main may go on after SIGINT / SIGTERM; a downgrade flag)
+Runtime flags: --audit (capability audit logging), --agent (sidecar files), --no-migrate, --no-sandbox, --allow-core-dumps (keeps core dumps and ptrace attach; by default both runners set RLIMIT_CORE 0 and, on Linux, PR_SET_DUMPABLE 0 before phase 1 - hl_sandbox_no_core_dumps), --no-ca-bundle, --ca-bundle PATH, --vm-thread [--vm-thread-grace-ms MS] [--vm-thread-ceiling-ms MS] (serve only; the two limits are downgrade flags), --interrupt-grace-ms MS (how long app.main may go on after SIGINT / SIGTERM; a downgrade flag)
 Every runtime flag also takes the spelling --hull-<name> (--hull-d PATH = -d PATH). In a BUILT binary the flags that weaken
-the process (--no-sandbox, --allow-degraded-sandbox, --no-ca-bundle/--skip-ca-bundle, --ca-bundle, --no-verify-platform,
+the process (--no-sandbox, --allow-degraded-sandbox, --allow-core-dumps, --no-ca-bundle/--skip-ca-bundle, --ca-bundle, --no-verify-platform,
 --agent, --agent-api, --max-instructions, --max-connections, --read-timeout, --workers, --queue-capacity, --drain-timeout,
 -b, -d, -m, -M, -s, --tls-cert, --tls-key, --wasm-gas/-heap/-stack/-timeout-ms/-max-input/-max-output, --body-max-size)
 are taken ONLY as --hull-<name>; a bare one is refused, since a built binary cannot tell an operator's option from one of

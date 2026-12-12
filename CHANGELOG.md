@@ -10,6 +10,13 @@ release-artifact layout).
 
 ### Security
 
+- **No core dumps of a Hull process by default.** The process holds every secret the app uses
+  (`secrets`, database passwords, TLS keys, the code-cache key), and nothing kept it out of core
+  files or stopped another process of the same user reading its memory. Both runners now set the
+  core file size limit to 0 and, on Linux, make the process non-dumpable (`/proc/<pid>/mem` is
+  root's, ptrace attach is refused) before the sandbox applies. `--allow-core-dumps`
+  (`--hull-allow-core-dumps` in a built binary) keeps both, for debugging.
+
 - **Completing an asynchronous operation never resumes another request inside the caller
   (GHSA-pj47-63c3-8rq2).** When the event loop could not allocate a timer, completing an
   operation could run another request's handler inside the call that completed it, and a waiter
