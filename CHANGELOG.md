@@ -98,6 +98,14 @@ release-artifact layout).
 
 ### Fixed
 
+- **`hull deploy systemd` units start Hull.** The generated unit's `SystemCallFilter=@system-service`
+  left out `seccomp` and `landlock_*` (systemd's `@sandbox` set), so Hull died with SIGSYS when it
+  applied its own sandbox at start. The filter is now `@system-service @sandbox`, and the unit also
+  drops every capability (`CapabilityBoundingSet=`, `AmbientCapabilities=`) and sets `LimitCORE=0`,
+  `UMask=0077`, `ProtectClock`, `ProtectHostname`, `ProtectKernelLogs`, `ProtectProc=invisible` and
+  `ProcSubset=pid`. `hull deploy systemd .` names the service after the directory instead of `.`
+  (`deploy/..service`, `/opt/hull/.`). `tests/e2e_deploy.sh` checks both.
+
 - **No sandbox WARN about an internal database that was never made (Linux).** An app whose
   modules reach no internal table gets no `.hull/internal.db` (by design), but the kernel
   sandbox still tried to unveil it and, on Linux, where Landlock cannot grant a file that does
