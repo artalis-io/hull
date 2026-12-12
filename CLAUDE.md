@@ -2526,7 +2526,7 @@ network-bind)` after `(allow network-inbound)`, which alone admits bind; on Linu
 binds - Landlock handles `LANDLOCK_ACCESS_NET_BIND_TCP` with no rule on ABI 4+ (vendor/pledge
 HULL PATCH 0006; an older kernel still allows it and the applied line says `bind: kernel`).
 Landlock has no right for a UDP or AF_UNIX bind, and seccomp cannot refuse them (musl's
-resolver binds its UDP socket), so under `inet` / `unix` a Linux process can still bind those. A cosmo APE (its own libc unveil) and OpenBSD keep
+resolver binds its UDP socket), so under `inet` / `unix` a Linux process can still bind those. Outbound TCP (vendor/pledge HULL PATCH 0007): an app that declares no outbound network has every TCP `connect` refused by Landlock (ABI 4+); one that declares any outbound destination may connect anywhere at the kernel level - the `hosts` allowlist is capability-layer only, matched by name before DNS. A declared destination is therefore not kernel-enforced isolation (docs/security.md "What the kernel enforces for outbound network"). A cosmo APE (its own libc unveil) and OpenBSD keep
 the `inet` promise's bind. `hl_embed_seal` keeps bind (`allow_bind = net_inbound`): an embedder
 may bind after the seal. The port stays an operator setting, not a manifest field.
 
