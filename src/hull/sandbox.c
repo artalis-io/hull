@@ -35,8 +35,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>   /* strncasecmp (DSN scheme match) */
+#include <sys/resource.h>   /* RLIMIT_CORE (hl_sandbox_no_core_dumps) */
 #include <sys/stat.h>
 #include <sys/types.h>
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+#include <sys/prctl.h>      /* PR_SET_DUMPABLE */
+#endif
 #include <time.h>      /* tzset (hl_sandbox_preload_tz) */
 #include <unistd.h>    /* isatty / STDIN_FILENO (controlling-terminal probe) */
 
@@ -1282,6 +1286,23 @@ void hl_sandbox_preload_tz(void)
     time_t now = time(NULL);
     struct tm tm;
     (void)localtime_r(&now, &tm);
+}
+
+int hl_sandbox_no_core_dumps(void)
+{
+    int rc = 0;
+    struct rlimit none = { 0, 0 };
+    if (setrlimit(RLIMIT_CORE, &none) != 0) {
+        log_warn("[sandbox] could not set the core file size limit to 0");
+        rc = -1;
+    }
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+    if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) {
+        log_warn("[sandbox] could not make the process non-dumpable");
+        rc = -1;
+    }
+#endif
+    return rc;
 }
 
 int hl_sandbox_apply_pledge(void)

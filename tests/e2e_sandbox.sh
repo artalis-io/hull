@@ -861,6 +861,45 @@ LUA
     fi
 fi
 
+# ── Test 11: no core dumps, not dumpable (Linux) ─────────────────────
+# The server holds the app's secrets: core size 0 and PR_SET_DUMPABLE 0, so
+# /proc/<pid>/mem is root's and a same-user process cannot read it.
+# --allow-core-dumps keeps both (a debug downgrade).
+
+echo ""
+echo "=== Test 11: no core dumps, not dumpable ==="
+if [ "$UNAME_S" != "Linux" ] || [ "${PLATFORM_CC#*cosmocc}" != "${PLATFORM_CC:-}" ]; then
+    skip "core-dump exclusion checked on native Linux only"
+else
+    cat > "$WORKDIR/dump.lua" <<'EOF'
+app.manifest({ modules = { "hull/http-server@1" } })
+app.get("/health", function(req, res) res:text("ok") end)
+EOF
+    for mode in default allow; do
+        PORT11=$((19960 + $$ % 20))
+        [ "$mode" = allow ] && EXTRA="--allow-core-dumps" || EXTRA=""
+        "$HULL" -p "$PORT11" -d "$WORKDIR/dump.db" $EXTRA "$WORKDIR/dump.lua" >"$WORKDIR/dump_$mode.log" 2>&1 &
+        SERVER_PID=$!
+        if wait_for_server "$PORT11"; then
+            CORE=$(awk '/Max core file size/ { print $5 " " $6 }' "/proc/$SERVER_PID/limits")
+            MEMOWNER=$(stat -c %u "/proc/$SERVER_PID/mem")
+            stop_server
+            if [ "$mode" = default ]; then
+                [ "$CORE" = "0 0" ] && pass "core file size 0 (soft and hard)" \
+                    || fail "core file size not 0: $CORE"
+                [ "$MEMOWNER" = 0 ] && pass "not dumpable: /proc/<pid>/mem is root's" \
+                    || fail "still dumpable: /proc/<pid>/mem owned by uid $MEMOWNER"
+            else
+                [ "$MEMOWNER" = "$(id -u)" ] && pass "--allow-core-dumps keeps the process dumpable" \
+                    || fail "--allow-core-dumps: /proc/<pid>/mem owned by uid $MEMOWNER"
+            fi
+        else
+            stop_server
+            fail "server ($mode) did not start: $(tail -3 "$WORKDIR/dump_$mode.log")"
+        fi
+    done
+fi
+
 # ── Summary ──────────────────────────────────────────────────────────
 
 echo ""

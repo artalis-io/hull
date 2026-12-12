@@ -323,6 +323,8 @@ static void usage(const char *prog)
             "  --allow-degraded-sandbox\n"
             "                       Allow seccomp + capability enforcement when Linux\n"
             "                       Landlock filesystem confinement is unavailable\n"
+            "  --allow-core-dumps   Keep core dumps and debugger attach (the process\n"
+            "                       memory holds the app's secrets; debug only)\n"
             "  --no-sandbox         Disable kernel sandbox (dev/debug only)\n"
             "\n", prog);
     /* Two strings: one literal would pass the 4095 bytes C11 guarantees. */
@@ -386,6 +388,7 @@ typedef struct {
     int keep_internal;   /* --keep-internal-in-app-db */
     int no_sandbox;
     int allow_degraded_sandbox;
+    int allow_core_dumps;       /* --allow-core-dumps (a downgrade) */
     int no_db;
     int no_compress;
     int no_verify_platform;  /* skip gethull platform-sig check on --verify-sig */
@@ -518,6 +521,8 @@ static int hl_parse_serve_args(int argc, char **argv, HlServeConfig *cfg)
             cfg->no_sandbox = 1;
         } else if (strcmp(argv[i], "--allow-degraded-sandbox") == 0) {
             cfg->allow_degraded_sandbox = 1;
+        } else if (strcmp(argv[i], "--allow-core-dumps") == 0) {
+            cfg->allow_core_dumps = 1;
         } else if (strcmp(argv[i], "--no-verify-platform") == 0) {
             cfg->no_verify_platform = 1;
         } else if (strcmp(argv[i], "--no-db") == 0) {
@@ -1660,6 +1665,12 @@ static int hl_serve_init_app_context(HlServerState *s)
      * manifest is not known yet), and stopped once the manifest is applied
      * if it declares no commands. A host without one is handled then. */
     (void)hl_exec_broker_start();
+
+    /* No core dumps, no same-user ptrace / /proc/<pid>/mem: the process will
+     * hold every secret the app uses. Before phase 1, whose pledge refuses
+     * the prctl. */
+    if (!s->cfg.allow_core_dumps)
+        (void)hl_sandbox_no_core_dumps();
 
     /* Phase 1 sandbox (exec/proc/fork blocked) before the context runs any
      * of the app's SQL or code; after the WAMR / GPU device init above. */

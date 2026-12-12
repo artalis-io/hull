@@ -119,6 +119,7 @@ typedef struct {
     const char *verify_sig;          /* --verify-sig PUBKEY */
     int         no_verify_platform;  /* --no-verify-platform */
     int         keep_internal;       /* --keep-internal-in-app-db */
+    int         allow_core_dumps;    /* --allow-core-dumps (a downgrade) */
     long        instruction_limit;   /* --max-instructions N (0 = default) */
     int         interrupt_grace_ms;  /* --interrupt-grace-ms N (gap 7) */
     int         verbose;             /* --verbose under hull: DEBUG records */
@@ -211,6 +212,10 @@ static int cli_parse_args(int argc, char **argv,
         }
         if (strcmp(argv[i], "--keep-internal-in-app-db") == 0) {
             x->keep_internal = 1;
+            continue;
+        }
+        if (strcmp(argv[i], "--allow-core-dumps") == 0) {
+            x->allow_core_dumps = 1;
             continue;
         }
         if (strcmp(argv[i], "--audit") == 0) {
@@ -613,6 +618,10 @@ int hull_serve(int argc, char **argv)
 
     /* The command broker, as serve.c starts it (before phase 1). */
     (void)hl_exec_broker_start();
+
+    /* No core dumps, no same-user ptrace (as serve.c): before phase 1. */
+    if (!xo.allow_core_dumps)
+        (void)hl_sandbox_no_core_dumps();
 
     /* Phase 1 sandbox: block exec/proc/fork before loading user code.
      * No-op on macOS (seatbelt is a single irreversible phase-2 profile). */
