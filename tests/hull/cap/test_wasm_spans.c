@@ -2501,9 +2501,12 @@ UTEST(wasm_spans, memory64_span_readback)
 
     setup();
     HlWasmCache cache; ASSERT_EQ(hl_cap_wasm_init(&cache), 0);
-    HlEntry entries[] = { { aot_key, spanread64_aot, spanread64_aot_len } };
+    HlEntry entries[] = { { aot_key, spanread64_aot, spanread64_aot_len },
+                          { NULL, NULL, 0 } };   /* hl_vfs_init stops at NULL */
     HlVfs vfs; hl_vfs_init(&vfs, entries, NULL);
 
+    /* AOT is mapped only by the preload, as a built binary does it. */
+    ASSERT_EQ(hl_cap_wasm_preload_aot(&cache, &vfs), 1);
     ASSERT_EQ(hl_cap_wasm_load(&cache, "spanread64", &vfs, NULL), 0);
     HlWasmModule *m = hl_cap_wasm_module_lookup(&cache, "spanread64");
     ASSERT_TRUE(m != NULL);
