@@ -1232,6 +1232,8 @@ static void test_bind_refused(void)
 
 /* ── HULL PATCH 0007: no TCP connect, no delete outside "c" grants ──── */
 
+#include <sys/stat.h>
+
 /* Exit: 0 connect refused (EACCES) while the earlier connection still
  * works, 1 connect allowed, 77 Landlock below ABI 4, >= 2 setup failure. */
 static int test_connect_child(int refuse)
