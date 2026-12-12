@@ -875,6 +875,65 @@ else
 app.manifest({ modules = { "hull/http-server@1" } })
 app.get("/health", function(req, res) res:text("ok") end)
 EOF
+    # The whole lifecycle: worker threads (dumpability is per process, so a
+    # thread started later is covered), the command broker (exec'd, so made
+    # non-dumpable at its own entry) and a command it runs (core limit 0).
+    cat > "$WORKDIR/dump2.lua" <<'EOF'
+app.manifest({
+  modules = { "hull/http-server@1", "hull/worker@1", "hull/exec@1" },
+  exec = { nap = { path = "/bin/sleep", argv = { "3" }, timeout_ms = 10000 } },
+})
+local worker = require("hull.worker")
+local exec = require("hull.exec")
+app.get("/health", function(req, res) res:text("ok") end)
+app.get("/work", function(req, res)
+  res:text(tostring(worker.dispatch(function() return 41 + 1 end)))
+end)
+app.get("/nap", function(req, res)
+  local r = exec.run("nap")
+  res:text(tostring(r and r.code))
+end)
+EOF
+    PORT11=$((19980 + $$ % 15))
+    "$HULL" -p "$PORT11" -d "$WORKDIR/dump2.db" "$WORKDIR/dump2.lua" >"$WORKDIR/dump2.log" 2>&1 &
+    SERVER_PID=$!
+    if wait_for_server "$PORT11"; then
+        curl -s --max-time 5 "http://127.0.0.1:$PORT11/work" >/dev/null
+        curl -s --max-time 10 "http://127.0.0.1:$PORT11/nap" >/dev/null &
+        NAPC=$!
+        sleep 1
+        NT=$(ls "/proc/$SERVER_PID/task" | wc -l)
+        TASKOWN=$(for t in /proc/$SERVER_PID/task/*; do stat -c %u "$t/mem"; done | sort -u | tr '\n' ' ')
+        BROKER=$(for c in $(cat /proc/$SERVER_PID/task/*/children 2>/dev/null); do
+                     tr '\0' ' ' < "/proc/$c/cmdline" | grep -q __hull_exec_broker && echo "$c"; done | head -1)
+        if [ "$NT" -gt 1 ] && [ "$TASKOWN" = "0 " ]; then
+            pass "every thread ($NT, worker pool included) is non-dumpable"
+        else
+            fail "threads: $NT, /proc/<pid>/task/*/mem owners: $TASKOWN"
+        fi
+        if [ -n "$BROKER" ]; then
+            BOWN=$(stat -c %u "/proc/$BROKER/mem")
+            BCORE=$(awk '/Max core file size/ { print $5 " " $6 }' "/proc/$BROKER/limits")
+            [ "$BOWN" = 0 ] && [ "$BCORE" = "0 0" ] \
+                && pass "the command broker is non-dumpable with core size 0 after its exec" \
+                || fail "broker: /proc/<pid>/mem uid $BOWN, core $BCORE"
+            CMD=$(cat "/proc/$BROKER/task/"*/children 2>/dev/null | tr ' ' '\n' | grep -v '^$' | head -1)
+            if [ -n "$CMD" ] && [ -r "/proc/$CMD/limits" ]; then
+                CCORE=$(awk '/Max core file size/ { print $5 " " $6 }' "/proc/$CMD/limits")
+                [ "$CCORE" = "0 0" ] && pass "a running command has core size 0" \
+                    || fail "command core size $CCORE"
+            else
+                skip "no running command found under the broker"
+            fi
+        else
+            skip "no command broker (host without one)"
+        fi
+        wait "$NAPC" 2>/dev/null
+        stop_server
+    else
+        stop_server
+        fail "lifecycle server did not start: $(tail -3 "$WORKDIR/dump2.log")"
+    fi
     for mode in default allow; do
         PORT11=$((19960 + $$ % 20))
         [ "$mode" = allow ] && EXTRA="--allow-core-dumps" || EXTRA=""

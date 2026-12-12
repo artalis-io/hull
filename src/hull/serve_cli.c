@@ -411,11 +411,17 @@ int hull_serve(int argc, char **argv)
     /* The shader compile helper (cap/gpu_helper.c) is this same binary,
      * spawned with this argv[1] before the sandbox, as serve.c takes it.
      * Before any argument parsing or app loading. */
-    if (argc >= 2 && strcmp(argv[1], HL_GPU_HELPER_ARGV1) == 0)
+    if (argc >= 2 && strcmp(argv[1], HL_GPU_HELPER_ARGV1) == 0) {
+        /* exec made this process dumpable again: not the server's secrets,
+         * but no core files or same-user ptrace for the helper either. */
+        (void)hl_sandbox_no_core_dumps();
         return hl_gpu_helper_main(argc >= 3 ? argv[2] : NULL);
+    }
     /* The command broker (cap/exec_broker.c), the same way. */
-    if (argc >= 2 && strcmp(argv[1], HL_EXEC_BROKER_ARGV1) == 0)
+    if (argc >= 2 && strcmp(argv[1], HL_EXEC_BROKER_ARGV1) == 0) {
+        (void)hl_sandbox_no_core_dumps();
         return hl_exec_broker_main();
+    }
 
     /* No agent sidecars here: the dev session nonce is not the app's to read
      * (audit 36). */
