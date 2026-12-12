@@ -10,6 +10,13 @@ release-artifact layout).
 
 ### Security
 
+- **No core dumps of a Hull process by default.** The process holds every secret the app uses
+  (`secrets`, database passwords, TLS keys, the code-cache key), and nothing kept it out of core
+  files or stopped another process of the same user reading its memory. Both runners now set the
+  core file size limit to 0 and, on Linux, make the process non-dumpable (`/proc/<pid>/mem` is
+  root's, ptrace attach is refused) before the sandbox applies. `--allow-core-dumps`
+  (`--hull-allow-core-dumps` in a built binary) keeps both, for debugging.
+
 - **Completing an asynchronous operation never resumes another request inside the caller
   (GHSA-pj47-63c3-8rq2).** When the event loop could not allocate a timer, completing an
   operation could run another request's handler inside the call that completed it, and a waiter
@@ -97,6 +104,14 @@ release-artifact layout).
   with its execution-context checks on.
 
 ### Fixed
+
+- **`hull deploy systemd` units start Hull.** The generated unit's `SystemCallFilter=@system-service`
+  left out `seccomp` and `landlock_*` (systemd's `@sandbox` set), so Hull died with SIGSYS when it
+  applied its own sandbox at start. The filter is now `@system-service @sandbox`, and the unit also
+  drops every capability (`CapabilityBoundingSet=`, `AmbientCapabilities=`) and sets `LimitCORE=0`,
+  `UMask=0077`, `ProtectClock`, `ProtectHostname`, `ProtectKernelLogs`, `ProtectProc=invisible` and
+  `ProcSubset=pid`. `hull deploy systemd .` names the service after the directory instead of `.`
+  (`deploy/..service`, `/opt/hull/.`). `tests/e2e_deploy.sh` checks both.
 
 - **No sandbox WARN about an internal database that was never made (Linux).** An app whose
   modules reach no internal table gets no `.hull/internal.db` (by design), but the kernel

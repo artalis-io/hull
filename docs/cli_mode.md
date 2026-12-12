@@ -274,7 +274,7 @@ In a built binary, Hull's own flags (`-d`, `--verify-sig`, ...) are recognised
 only before that first word; under `hull` they may appear anywhere before `--`.
 
 The flags that weaken the process - `--no-sandbox`, `--allow-degraded-sandbox`,
-`--no-ca-bundle` / `--skip-ca-bundle`, `--ca-bundle`, `--no-verify-platform`,
+`--allow-core-dumps`, `--no-ca-bundle` / `--skip-ca-bundle`, `--ca-bundle`, `--no-verify-platform`,
 `--agent-api`, `--agent` (sidecar files written into the app directory),
 `--max-instructions`, `--max-run-ms`, the resource limits (`-m`, `-M`, `-s`,
 `--max-connections`, `--read-timeout`, `--workers`, `--queue-capacity`,
@@ -294,7 +294,7 @@ one-letter name takes its value as the next argument (`--hull-d PATH`;
 
 The reservation covers only the flags the runner actually implements. A built
 app WITHOUT HTTP runs on the `app.main` runner, which takes `--no-sandbox`,
-`--allow-degraded-sandbox`, `--no-ca-bundle` / `--skip-ca-bundle`,
+`--allow-degraded-sandbox`, `--allow-core-dumps`, `--no-ca-bundle` / `--skip-ca-bundle`,
 `--ca-bundle`, `--no-verify-platform`, `--max-instructions`, `--max-run-ms`, `-d` and (when
 WASM is compiled in) the six `--wasm-*` compute ceilings - all reserved as
 above - plus `--verify-sig`, `--no-migrate` and `--audit`. It has no server,
