@@ -382,6 +382,10 @@ extern int hull_unveil_sync_mode;
  * refuse every TCP bind (Landlock ABI 4+); _handled says whether it applied. */
 extern int hull_unveil_handle_net_bind;
 extern int hull_unveil_net_bind_handled;
+/* vendor/pledge HULL PATCH 0007: the same for TCP connect, set when the
+ * process makes no outbound connection. */
+extern int hull_unveil_handle_net_connect;
+extern int hull_unveil_net_connect_handled;
 extern int landlock_create_ruleset(const void *attr, size_t size,
                                     unsigned int flags);
 
@@ -1604,7 +1608,7 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
             return -1;
         }
 
-        log_debug("[sandbox] applied (seatbelt: %d read, %d write%s; bind: %s)",
+        log_info("[sandbox] applied (seatbelt: %d read, %d write%s; bind: %s)",
                  policy->fs_read_count, policy->fs_write_count,
                  policy->network_outbound ? ", network-outbound" : "",
                  policy->allow_bind ? "allowed" : "refused");
@@ -1628,6 +1632,10 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
 #if defined(__linux__) && !defined(__COSMOPOLITAN__)
     /* Read when the first unveil() creates the Landlock ruleset (#1226). */
     hull_unveil_handle_net_bind = !policy->allow_bind;
+    /* An app that declares no outbound network (no hosts, no network
+     * database / KV / SSH) connects to nothing over TCP: the kernel refuses
+     * it too (HULL PATCH 0007). The prebound listener needs no connect. */
+    hull_unveil_handle_net_connect = !policy->network_outbound;
 #endif
 
     /* App directory: readable (templates, static assets, source) - unless
@@ -2094,16 +2102,21 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
          * (each restricted itself). Seccomp always reaches all (TSYNC). */
         /* bind: "refused" (Landlock ABI 4+ handles TCP bind, no rule),
          * "allowed" (the policy asked for it), "kernel" (older Landlock:
-         * the inet promise still allows it; #1226). */
-        log_debug("[sandbox] applied (unveil: %d read, %d write; pledge: %s; "
-                 "threads: %s; bind: %s)",
-                 policy->fs_read_count, policy->fs_write_count, promises,
+         * the inet promise still allows it; #1226). connect: the same for
+         * TCP connect, "allowed" when the app declares outbound network
+         * (HULL PATCH 0007). Logged at INFO: the effective posture. */
+        log_info("[sandbox] applied (landlock: abi %d; unveil: %d read, %d "
+                 "write; pledge: %s; threads: %s; bind: %s; connect: %s)",
+                 landlock_abi, policy->fs_read_count, policy->fs_write_count,
+                 promises,
                  hull_unveil_sync_mode == 1 ? "tsync"
                  : hull_unveil_sync_mode == 2 ? "signal" : "single",
                  hull_unveil_net_bind_handled ? "refused"
-                 : policy->allow_bind ? "allowed" : "kernel");
+                 : policy->allow_bind ? "allowed" : "kernel",
+                 hull_unveil_net_connect_handled ? "refused"
+                 : policy->network_outbound ? "allowed" : "kernel");
 #else
-        log_debug("[sandbox] applied (unveil: %d read, %d write; pledge: %s)",
+        log_info("[sandbox] applied (unveil: %d read, %d write; pledge: %s)",
                  policy->fs_read_count, policy->fs_write_count, promises);
 #endif
     }

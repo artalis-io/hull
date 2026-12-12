@@ -2,7 +2,7 @@
 # E2E sandbox tests - verify pledge/unveil enforcement
 #
 # Tests:
-#   1. Hull with manifest logs "[sandbox] applied" (a DEBUG line: -l debug)
+#   1. Hull with manifest logs "[sandbox] applied" (an INFO line)
 #   2. Hull without manifest - default-deny sandbox still applied
 #   3. Manifest without hosts - no dns promise
 #   4. JS manifest app - sandbox applied (feature parity)
@@ -190,6 +190,8 @@ if wait_for_server 19880; then
                 if [ "$KREL" -ge 607 ] && [ -r /sys/kernel/security/lsm ] &&
                    grep -q landlock /sys/kernel/security/lsm; then
                     check_contains "landlock refuses bind after the listener" "$LOG" "bind: refused"
+                    # Hosts declared: outbound TCP stays allowed.
+                    check_contains "connect allowed with hosts" "$LOG" "connect: allowed"
                 else
                     check_contains "bind state reported" "$LOG" "bind: "
                 fi
@@ -301,6 +303,15 @@ if wait_for_server 19882; then
             check_not_contains "no network-outbound without hosts" "$LOG3" "network-outbound"
         else
             check_not_contains "no dns promise without hosts" "$LOG3" " dns"
+            # HULL PATCH 0007: no outbound declared -> no TCP connect at all
+            # (Landlock ABI 4+, native Linux).
+            if [ "$UNAME_S" = "Linux" ] && [ "${PLATFORM_CC#*cosmocc}" = "${PLATFORM_CC:-}" ]; then
+                KREL=$(uname -r | awk -F. '{ printf "%d", $1 * 100 + $2 }')
+                if [ "$KREL" -ge 607 ] && [ -r /sys/kernel/security/lsm ] &&
+                   grep -q landlock /sys/kernel/security/lsm; then
+                    check_contains "landlock refuses connect without hosts" "$LOG3" "connect: refused"
+                fi
+            fi
         fi
     else
         skip "dns promise check - no kernel sandbox on this platform"
