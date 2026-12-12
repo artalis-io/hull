@@ -275,6 +275,9 @@ static size_t js_worker_stack_limit(size_t app_limit)
 {
     size_t want = app_limit ? app_limit : (size_t)JS_DEFAULT_STACK_SIZE;
     size_t have = js_worker_thread_stack();
+    /* 0 on a host whose thread stack cannot be read (cppcheck analyses with
+     * no platform macro, where it is always 0). */
+    // cppcheck-suppress knownConditionTrueFalse
     if (have == 0)
         return want;
     size_t usable = have > 2 * JS_WORKER_STACK_MARGIN
