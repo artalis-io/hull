@@ -3395,7 +3395,8 @@ UTEST(hl_cap_wasm, memory64_aot_dispatch)
     HlWasmCache cache;
     ASSERT_EQ(hl_cap_wasm_init(&cache), 0);
 
-    HlEntry entries[] = { { aot_key, echo64_aot, echo64_aot_len } };
+    HlEntry entries[] = { { aot_key, echo64_aot, echo64_aot_len },
+                          { NULL, NULL, 0 } };   /* hl_vfs_init stops at a NULL name */
     HlVfs vfs;
     hl_vfs_init(&vfs, entries, NULL);
 
@@ -3426,6 +3427,105 @@ UTEST(hl_cap_wasm, memory64_aot_dispatch)
     ASSERT_EQ(memcmp(output, "hello64", 7), 0);
     free(output);
 
+    hl_cap_wasm_destroy(&cache);
+}
+
+/* AOT modules are mapped before the kernel sandbox (hl_cap_wasm_preload_aot):
+ * the Linux sandbox refuses executable memory, and an AOT module first loaded
+ * after it killed the process. The first load adopts the preloaded module
+ * and runs it; after the preload no AOT is mapped, so a module that was not
+ * preloaded falls back to its .wasm, or is refused. */
+static const char *preload_aot_key(void)
+{
+#if defined(__x86_64__) || defined(_M_X64) || defined(__amd64__)
+    return "compute/echo64.aot.x86_64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return "compute/echo64.aot.aarch64";
+#else
+    return NULL;
+#endif
+}
+
+UTEST(hl_cap_wasm, aot_preload_then_adopt)
+{
+    if (echo64_aot_len == 0 || !preload_aot_key())
+        UTEST_SKIP("no wamrc-built echo64 .aot in this build leg");
+    HlWasmCache cache;
+    ASSERT_EQ(hl_cap_wasm_init(&cache), 0);
+    HlEntry entries[] = { { preload_aot_key(), echo64_aot, echo64_aot_len },
+                          { NULL, NULL, 0 } };
+    HlVfs vfs;
+    hl_vfs_init(&vfs, entries, NULL);
+
+    ASSERT_EQ(hl_cap_wasm_preload_aot(&cache, &vfs), 1);
+    ASSERT_EQ(cache.preloaded_count, 1);
+    ASSERT_EQ(cache.aot_locked, 1);
+    ASSERT_EQ(cache.count, 0);   /* mapped, not probed: no guest code ran */
+
+    ASSERT_EQ(hl_cap_wasm_load(&cache, "echo64", &vfs, NULL), 0);
+    ASSERT_EQ(cache.preloaded_count, 0);   /* adopted by the cache */
+    ASSERT_EQ(cache.count, 1);
+    ASSERT_EQ(cache.modules[0].is_aot, 1);
+
+    void *output = NULL;
+    size_t output_len = 0;
+    const char *err = NULL;
+    ASSERT_EQ(hl_cap_wasm_call(&cache, "echo64", "pre", 3, &output, &output_len,
+                               NULL, NULL, NULL, &vfs, NULL, NULL, &err),
+              HL_WASM_OK);
+    ASSERT_EQ(output_len, (size_t)3);
+    ASSERT_EQ(memcmp(output, "pre", 3), 0);
+    free(output);
+    hl_cap_wasm_destroy(&cache);
+}
+
+UTEST(hl_cap_wasm, aot_not_preloaded_is_never_mapped)
+{
+    if (echo64_aot_len == 0 || !preload_aot_key())
+        UTEST_SKIP("no wamrc-built echo64 .aot in this build leg");
+    HlWasmCache cache;
+    ASSERT_EQ(hl_cap_wasm_init(&cache), 0);
+    /* The preload saw no AOT (another embedded file only), and locked. */
+    HlEntry other[] = { { "compute/echo.wasm", echo_wasm, echo_wasm_len },
+                        { NULL, NULL, 0 } };
+    HlVfs ovfs;
+    hl_vfs_init(&ovfs, other, NULL);
+    ASSERT_EQ(hl_cap_wasm_preload_aot(&cache, &ovfs), 0);
+    ASSERT_EQ(cache.aot_locked, 1);
+
+    /* AOT only: refused, nothing mapped. */
+    HlEntry aot_only[] = { { preload_aot_key(), echo64_aot, echo64_aot_len },
+                          { NULL, NULL, 0 } };
+    HlVfs avfs;
+    hl_vfs_init(&avfs, aot_only, NULL);
+    ASSERT_EQ(hl_cap_wasm_load(&cache, "echo64", &avfs, NULL), HL_WASM_ERR_LOAD);
+    ASSERT_EQ(cache.count, 0);
+    hl_cap_wasm_destroy(&cache);
+}
+
+UTEST(hl_cap_wasm, aot_preload_unused_is_freed)
+{
+    if (echo64_aot_len == 0 || !preload_aot_key())
+        UTEST_SKIP("no wamrc-built echo64 .aot in this build leg");
+    HlWasmCache cache;
+    ASSERT_EQ(hl_cap_wasm_init(&cache), 0);
+    HlEntry entries[] = { { preload_aot_key(), echo64_aot, echo64_aot_len },
+                          { NULL, NULL, 0 } };
+    HlVfs vfs;
+    hl_vfs_init(&vfs, entries, NULL);
+    ASSERT_EQ(hl_cap_wasm_preload_aot(&cache, &vfs), 1);
+    hl_cap_wasm_destroy(&cache);   /* never adopted: unloaded here (ASan) */
+}
+
+UTEST(hl_cap_wasm, aot_preload_needs_embedded_files)
+{
+    HlWasmCache cache;
+    ASSERT_EQ(hl_cap_wasm_init(&cache), 0);
+    HlEntry none[] = { { NULL, NULL, 0 } };
+    HlVfs vfs;
+    hl_vfs_init(&vfs, none, NULL);   /* development: nothing embedded */
+    ASSERT_EQ(hl_cap_wasm_preload_aot(&cache, &vfs), 0);
+    ASSERT_EQ(cache.preloaded_count, 0);
     hl_cap_wasm_destroy(&cache);
 }
 

@@ -86,6 +86,13 @@ __attribute__((weak)) void hl_cap_wasm_destroy(HlWasmCache *cache)
     (void)cache;
 }
 
+__attribute__((weak)) int hl_cap_wasm_preload_aot(HlWasmCache *cache,
+                                                  const struct HlVfs *app_vfs)
+{
+    (void)cache; (void)app_vfs;
+    return 0;
+}
+
 /* ── WASM-backed db.udf (cap_db_udf.o) ───────────────────────────────── */
 
 __attribute__((weak)) int hl_cap_wasm_load(HlWasmCache *cache, const char *name,

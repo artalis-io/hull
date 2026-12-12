@@ -340,13 +340,29 @@ static int hl_check_signed_policy(HlRuntime *rt)
  * runtime's finalizers release GPU objects) and the pool. NULL without a
  * composed --with=gpu backend or without a device. */
 static HlGpuCtx *cli_gpu;
+#ifdef HL_ENABLE_WASM
+/* The WASM cache, made before phase 1 so a built binary's AOT modules are
+ * mapped before the sandbox refuses executable memory (as serve.c does);
+ * handed to the app context, which does not destroy an external cache. */
+static HlWasmCache cli_wasm;
+static int cli_wasm_ok;
+#endif
 
+/* Releases what was set up before phase 1: the compile helper, the command
+ * broker, the GPU context and the WASM cache. After the app context is
+ * freed, or before it exists. */
 static void cli_gpu_close(void)
 {
     hl_gpu_helper_stop();
     hl_exec_broker_stop();
     hl_gpu_ctx_close(cli_gpu);
     cli_gpu = NULL;
+#ifdef HL_ENABLE_WASM
+    if (cli_wasm_ok) {
+        hl_cap_wasm_destroy(&cli_wasm);
+        cli_wasm_ok = 0;
+    }
+#endif
 }
 
 /* Free the worker pool with every running db.async op told to stop: its
@@ -614,6 +630,21 @@ int hull_serve(int argc, char **argv)
     /* The command broker, as serve.c starts it (before phase 1). */
     (void)hl_exec_broker_start();
 
+#ifdef HL_ENABLE_WASM
+    /* WAMR, and a built binary's AOT modules mapped before phase 1 (the
+     * sandbox refuses executable memory after it). */
+    if (!cli_wasm_ok) {
+        int wrc = hl_cap_wasm_init(&cli_wasm);
+        if (wrc == 0) {
+            extern const HlEntry hl_app_entries[];
+            HlVfs wvfs;
+            hl_vfs_init(&wvfs, hl_app_entries, app_dir);
+            cli_wasm_ok = 1;
+            (void)hl_cap_wasm_preload_aot(&cli_wasm, &wvfs);
+        }
+    }
+#endif
+
     /* Phase 1 sandbox: block exec/proc/fork before loading user code.
      * No-op on macOS (seatbelt is a single irreversible phase-2 profile). */
     if (!no_sandbox) {
@@ -652,6 +683,7 @@ int hull_serve(int argc, char **argv)
         .instruction_limit = xo.instruction_limit,
 #ifdef HL_ENABLE_WASM
         .wasm_cli        = &xo.wasm,
+        .wasm_cache      = cli_wasm_ok ? &cli_wasm : NULL,
 #endif
     };
 #ifdef HL_ENABLE_HTTP_CLIENT
