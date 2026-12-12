@@ -1209,6 +1209,36 @@ def inv17(tree, ctx):
     return findings
 
 
+# INV-18 ------------------------------------------------------------------
+# How it decides: WAMR maps an AOT module's code executable when the module is
+# loaded, and the Linux sandbox refuses executable memory from phase 1 on (a
+# refusal kills the process). So `wasm_runtime_load` is called only by
+# `preload_one` in src/hull/cap/wasm.c, which hl_cap_wasm_preload_aot runs
+# before phase 1, and by `hl_cap_wasm_load` there, which loads only after
+# refusing AOT bytes it did not get from the preload (bytecode only).
+
+INV18_LOAD = re.compile(r"\bwasm_runtime_load\s*\(")
+INV18_OK = {("src/hull/cap/wasm.c", "preload_one"),
+            ("src/hull/cap/wasm.c", "hl_cap_wasm_load")}
+
+
+@rule("INV-18", "WAMR modules are loaded only by the preload and hl_cap_wasm_load")
+def inv18(tree, ctx):
+    findings = []
+    for p in tree.files("src/hull", exts=(".c",)):
+        cf = tree.cfile(p)
+        for m in INV18_LOAD.finditer(cf.code):
+            sym = cf.symbol_at(m.start())
+            if sym == "<file>" or (p, sym) in INV18_OK:
+                continue
+            findings.append((f"{p}:{sym}", f"wasm_runtime_load at line "
+                             f"{cf.line_of(m.start())}: an AOT module mapped "
+                             "after the sandbox kills the process; load "
+                             "through hl_cap_wasm_load (AOT only via "
+                             "hl_cap_wasm_preload_aot before phase 1)"))
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # Driver
 # ---------------------------------------------------------------------------
