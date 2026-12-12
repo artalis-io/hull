@@ -98,6 +98,14 @@ release-artifact layout).
 
 ### Fixed
 
+- **Deep recursion in `worker.dispatch` throws instead of crashing (JS, macOS).** A worker's JS
+  stack limit was the app's (1 MiB by default), but Keel's pool threads have the platform default
+  stack (about 544 KiB on macOS), so a deep recursion ran into the thread's guard page and the
+  process died with SIGBUS. The limit is now never more than the thread's stack minus 128 KiB of
+  headroom, and the `app.main` runner's own pool (the poll backend) gives its threads 8 MiB stacks.
+  On macOS a server's workers therefore allow less recursion than its main thread until Keel's pool
+  can size its threads.
+
 - **No sandbox WARN about an internal database that was never made (Linux).** An app whose
   modules reach no internal table gets no `.hull/internal.db` (by design), but the kernel
   sandbox still tried to unveil it and, on Linux, where Landlock cannot grant a file that does

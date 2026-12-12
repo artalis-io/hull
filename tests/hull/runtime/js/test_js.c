@@ -9057,6 +9057,22 @@ JS_WORKER_CASE(a_dispatch_does_not_see_what_the_last_one_left, (void)0,
     "  const r = await worker.dispatch(() => typeof LEAK + ',' + typeof [].leak);\n"
     "  check(r === 'undefined,undefined', r);\n")
 
+/* A pool thread's own stack bounds the dispatch's JS stack limit: Keel's
+ * pool starts threads with the platform default (~544 KiB on macOS) while
+ * the app's limit is 1 MiB, so a deep recursion ran into the guard page and
+ * the process died with SIGBUS instead of an InternalError. */
+JS_WORKER_CASE(deep_recursion_is_a_stack_overflow_error, (void)0,
+    "  const r = await worker.dispatch((c) => {\n"
+    "    function f(n) { return n === 0 ? 0 : 1 + f(n - 1); }\n"
+    "    try { return 'ran ' + f(c.n); } catch (e) { return String(e); }\n"
+    "  }, { n: 10000000 });\n"
+    "  check(/stack overflow/.test(r), r);\n"
+    "  const s = await worker.dispatch((c) => {\n"
+    "    function f(n) { return n === 0 ? 0 : 1 + f(n - 1); }\n"
+    "    return f(c.n);\n"
+    "  }, { n: 200 });\n"
+    "  check(s === 200, s);\n")
+
 #ifdef HL_ENABLE_IMAGE
 /* Audit 9 M2: an image's pixels were plain malloc (decoded ones stb's),
  * outside JS_SetMemoryLimit - an app could hold any number of 256 MB images.

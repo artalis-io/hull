@@ -793,6 +793,8 @@ int hl_async_pool_held(void)
     return __atomic_load_n(&g_pool_held, __ATOMIC_ACQUIRE);
 }
 
+#define HL_POLL_POOL_STACK_BYTES ((size_t)8 * 1024 * 1024)
+
 /* Starts the workers on first use (audit 42). The runners create the pool
  * before the kernel sandbox applies (the runtime registers hull.worker only
  * when a pool exists); spawned there, every worker - the threads that run
@@ -806,10 +808,24 @@ static int pool_start_workers(HlAsyncBackendPool *p)
     if (p->started > 0) return 0;
     /* No worker before the phase-2 sandbox (C audit L4). */
     if (hl_async_pool_held()) return -1;
+    /* A main thread's stack (8 MiB), not the platform default for a new
+     * thread (512 KiB plus on macOS, 128 KiB on musl): a worker.dispatch VM
+     * runs here with the app's JS / Lua stack limits. Reserved, not
+     * committed. */
+    pthread_attr_t attr;
+    int have_attr = pthread_attr_init(&attr) == 0;
+    if (have_attr &&
+        pthread_attr_setstacksize(&attr, HL_POLL_POOL_STACK_BYTES) != 0) {
+        pthread_attr_destroy(&attr);
+        have_attr = 0;
+    }
     int n = 0;
     for (; n < p->num_workers; n++)
-        if (pthread_create(&p->workers[n], NULL, worker_main, p) != 0)
+        if (pthread_create(&p->workers[n], have_attr ? &attr : NULL,
+                           worker_main, p) != 0)
             break;
+    if (have_attr)
+        pthread_attr_destroy(&attr);
     p->started = n;
     return n > 0 ? 0 : -1;
 }
