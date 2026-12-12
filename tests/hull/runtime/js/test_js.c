@@ -9062,10 +9062,13 @@ JS_WORKER_CASE(a_dispatch_does_not_see_what_the_last_one_left, (void)0,
  * the app's limit is 1 MiB, so a deep recursion ran into the guard page and
  * the process died with SIGBUS instead of an InternalError. */
 JS_WORKER_CASE(deep_recursion_is_a_stack_overflow_error, (void)0,
-    "  const r = await worker.dispatch((c) => {\n"
-    "    function f(n) { return n === 0 ? 0 : 1 + f(n - 1); }\n"
-    "    try { return 'ran ' + f(c.n); } catch (e) { return String(e); }\n"
-    "  }, { n: 10000000 });\n"
+    "  let r;\n"
+    "  try {\n"
+    "    r = await worker.dispatch((c) => {\n"
+    "      function f(n) { return n === 0 ? 0 : 1 + f(n - 1); }\n"
+    "      try { return 'ran ' + f(c.n); } catch (e) { return String(e); }\n"
+    "    }, { n: 10000000 });\n"
+    "  } catch (e) { r = e; }   /* the instruction limit rejects it */\n"
     /* The process survives: QuickJS's stack check throws a stack overflow;
      * where it does not fire (a cosmo build), the instruction limit ends
      * the dispatch first and it rejects. */
