@@ -1167,7 +1167,7 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
     }
 
     /* 2. Try WASM from VFS: compute/<name>.wasm */
-    if (!buf && app_vfs) {
+    if (!adopted && !buf && app_vfs) {
         char wasm_name[512];
         snprintf(wasm_name, sizeof(wasm_name), "compute/%s.wasm", name);
         const HlEntry *e = hl_vfs_find(app_vfs, wasm_name);
@@ -1200,7 +1200,7 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
      * which compiles it with its own wamrc. */
 
     /* 3. Filesystem WASM fallback: <app_dir>/compute/<name>.wasm */
-    if (!buf && disk_ok && app_dir) {
+    if (!adopted && !buf && disk_ok && app_dir) {
         /* Opened under the app root (audit 24): a plain fopen followed a
          * symlink anywhere, blocked on a FIFO, and took any file type. The
          * module loaders' containment re-roots a symlink and refuses a
