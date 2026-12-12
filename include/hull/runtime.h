@@ -336,14 +336,13 @@ struct HlRuntime {
     /* Phase gate for the `app.X` registration bindings (app.get / use /
      * use_post / ws / sse / every / daily).  Set to 1 by serve.c
      * (hl_serve_wire_routes) after the route registry has been flushed
-     * to Keel and before kl_http_server_freeze.
+     * to Keel. (Keel 3.x has no server / router freeze; the route table
+     * is not mprotect-sealed, docs/security.md §4e.)
      *
      * Once set, the bindings throw a structured Lua error / JS exception
      * - "app.X() can only be called at app startup ..." - instead of
      * silently accepting the registration and stashing it in a table
-     * that no consumer reads (the underlying KlHttpRouter is also frozen
-     * post this point, so even if the binding did push, kl_http_router_add
-     * would return -1).
+     * that no consumer reads.
      *
      * Top-level app code, manifest extraction, and app.main(fn) all run
      * BEFORE the flag is flipped, so they continue to register normally.

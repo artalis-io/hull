@@ -644,9 +644,12 @@ jobs:
         run: make hardening EMBED_PLATFORM=1 HL_APP_BASE_SQLITELESS=1 HL_APP_BASE_TLSLESS=1 TRUST_PLATFORM_LIB=1 TRUST_FEATURE_LIBS=1
       - name: Hardening verification (macOS)
         # Verifies the just-built binary carries the expected compiler/linker
-        # hardening properties (PIE, RELRO+BIND_NOW, NX, canaries, CET/BTI).
+        # hardening properties (PIE, NX, canaries; RELRO+BIND_NOW on ELF).
         # Required protections missing for this platform cause a non-zero exit
-        # and the release fails.
+        # and the release fails. CET/BTI notes (and Hardened Runtime on macOS)
+        # are reported as warnings only, not verified: no shipped Linux binary
+        # carries the GNU property note (WAMR's invokeNative assembly objects
+        # and obj_emit's app_registry.o lack it).
         if: runner.os == 'macOS'
         # Same EMBED flags (see the Linux step): plain check-hardening rebuilds
         # build_assets.o + relinks hull WITHOUT the embedded platform.

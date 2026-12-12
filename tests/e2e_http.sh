@@ -91,12 +91,10 @@ if [ ! -f "$KEEL_LIB" ]; then
     make -C "$KEEL_DIR" >/dev/null 2>&1
 fi
 
-# The fixture links Hull's libkeel.a, which is built with the per-request
-# sealed snapshot ON by default (-DKEEL_SEAL_REQUEST=1, see top-level
-# Makefile).  That define changes struct KlRequest's layout, so the
-# fixture MUST be compiled with the same define or its field offsets
-# diverge from the linked library -> segfault on first request.  Stay in
-# lockstep with the Makefile knob: KEEL_DISABLE_SEAL_REQUEST=1 drops it.
+# KEEL_SEAL_REQUEST is a leftover: the per-request sealed snapshot it
+# enabled was removed from Keel (v2.8.0), Hull's Makefile no longer passes
+# it (mk/vendor/keel.mk), and current Keel does not read the define, so it
+# changes no struct layout. KEEL_DISABLE_SEAL_REQUEST=1 still drops it.
 SEAL_DEF="-DKEEL_SEAL_REQUEST=1"
 [ -n "${KEEL_DISABLE_SEAL_REQUEST:-}" ] && SEAL_DEF=""
 
