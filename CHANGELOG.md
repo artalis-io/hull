@@ -13,9 +13,9 @@ release-artifact layout).
 - **No core dumps of a Hull process by default.** The process holds every secret the app uses
   (`secrets`, database passwords, TLS keys, the code-cache key), and nothing kept it out of core
   files or stopped another process of the same user reading its memory. Both runners now set the
-  core file size limit to 0 and, on Linux (a cosmo APE on a Linux kernel included), make the
-  process non-dumpable (`/proc/<pid>/mem` is root's, ptrace attach is refused) before the sandbox
-  applies. An APE on Windows has neither to set and does nothing. `--allow-core-dumps`
+  core file size limit to 0 and, on Linux, make the process non-dumpable (`/proc/<pid>/mem` is
+  root's, ptrace attach is refused) before the sandbox applies. A cosmo APE on a Linux kernel gets
+  the core limit only; an APE on Windows has neither to set and does nothing. `--allow-core-dumps`
   (`--hull-allow-core-dumps` in a built binary) keeps both, for debugging.
 
 - **Completing an asynchronous operation never resumes another request inside the caller

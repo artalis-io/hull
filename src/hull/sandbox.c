@@ -38,7 +38,7 @@
 #include <sys/resource.h>   /* RLIMIT_CORE (hl_sandbox_no_core_dumps) */
 #include <sys/stat.h>
 #include <sys/types.h>
-#if defined(__linux__) || defined(__COSMOPOLITAN__)
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
 #include <sys/prctl.h>      /* PR_SET_DUMPABLE */
 #endif
 #include <time.h>      /* tzset (hl_sandbox_preload_tz) */
@@ -1315,13 +1315,9 @@ int hl_sandbox_no_core_dumps(void)
         log_warn("[sandbox] could not make the process non-dumpable");
         rc = -1;
     }
-#elif defined(__COSMOPOLITAN__)
-    /* An APE on a Linux kernel: the same flag, through cosmo's prctl. */
-    if (IsLinux() && prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) {
-        log_warn("[sandbox] could not make the process non-dumpable");
-        rc = -1;
-    }
 #endif
+    /* A cosmo APE on a Linux kernel gets only the core limit: cosmo's
+     * libc does not declare prctl in this build mode. */
     return rc;
 }
 
