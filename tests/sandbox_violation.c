@@ -67,6 +67,8 @@ extern int __pledge_mode;
 /* vendor/pledge HULL PATCH 0006 (#1226) */
 extern int hull_unveil_handle_net_bind;
 extern int hull_unveil_net_bind_handled;
+extern int hull_unveil_handle_net_connect;
+extern int hull_unveil_net_connect_handled;
 
 #define PLEDGE_PENALTY_RETURN_EPERM 0x0002
 #define PLEDGE_STDERR_LOGGING       0x0010
@@ -1227,6 +1229,122 @@ static void test_bind_refused(void)
         fail(buf);
     }
 }
+
+/* ── HULL PATCH 0007: no TCP connect, no delete outside "c" grants ──── */
+
+#include <sys/stat.h>
+
+/* Exit: 0 connect refused (EACCES) while the earlier connection still
+ * works, 1 connect allowed, 77 Landlock below ABI 4, >= 2 setup failure. */
+static int test_connect_child(int refuse)
+{
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (lfd < 0 || bind_loopback_any(lfd) != 0 || listen(lfd, 4) != 0) _exit(2);
+    struct sockaddr_in la;
+    socklen_t ll = sizeof la;
+    if (getsockname(lfd, (struct sockaddr *)&la, &ll) != 0) _exit(3);
+    int early = socket(AF_INET, SOCK_STREAM, 0);
+    if (early < 0 || connect(early, (struct sockaddr *)&la, ll) != 0) _exit(3);
+
+    hull_unveil_handle_net_connect = refuse;
+    if (unveil("/tmp", "r") != 0) _exit(errno == ENOSYS ? 77 : 4);
+    if (unveil(NULL, NULL) != 0) _exit(5);
+    if (refuse && !hull_unveil_net_connect_handled) _exit(77);
+
+    if (accept(lfd, NULL, NULL) < 0) _exit(8);           /* inbound still works */
+    if (write(early, "x", 1) != 1) _exit(8);             /* and the old socket */
+    int cfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (cfd < 0) _exit(6);
+    int rc = connect(cfd, (struct sockaddr *)&la, ll);
+    int e = errno;
+    if (rc == 0) _exit(1);
+    _exit(e == EACCES ? 0 : 9);
+}
+
+static int run_child(int (*fn)(int), int arg)
+{
+    pid_t pid = fork();
+    if (pid == 0) _exit(fn(arg));
+    int st = 0;
+    if (pid < 0 || waitpid(pid, &st, 0) != pid || !WIFEXITED(st)) return -1;
+    return WEXITSTATUS(st);
+}
+
+static void test_connect_refused(void)
+{
+    printf("\n=== Landlock TCP connect refusal (HULL PATCH 0007) ===\n");
+    int code = run_child(test_connect_child, 1);
+    if (code == 0)
+        pass("a TCP connect after the seal is refused (EACCES); accept and an earlier socket work");
+    else if (code == 77)
+        pass("connect refusal SKIPPED - Landlock below ABI 4");
+    else if (code == 1)
+        fail("a TCP connect after the seal was allowed");
+    else {
+        char buf[96];
+        snprintf(buf, sizeof buf, "connect refusal child exited %d", code);
+        fail(buf);
+    }
+    code = run_child(test_connect_child, 0);
+    if (code == 1 || code == 77)
+        pass("without the flag a TCP connect is still allowed");
+    else {
+        char buf[96];
+        snprintf(buf, sizeof buf, "connect control child exited %d", code);
+        fail(buf);
+    }
+}
+
+/* Exit: 0 unlink and rmdir outside the grants refused and inside a "c"
+ * grant allowed, 1 a delete outside was allowed, 2 a delete inside was
+ * refused, >= 3 setup failure. */
+static char rm_root[64];
+static int test_remove_child(int unused)
+{
+    (void)unused;
+    char out_f[128], out_d[128], in_dir[128], in_f[128], in_d[128];
+    snprintf(out_f, sizeof out_f, "%s/outside.txt", rm_root);
+    snprintf(out_d, sizeof out_d, "%s/outside_dir", rm_root);
+    snprintf(in_dir, sizeof in_dir, "%s/granted", rm_root);
+    snprintf(in_f, sizeof in_f, "%s/granted/inside.txt", rm_root);
+    snprintf(in_d, sizeof in_d, "%s/granted/inside_dir", rm_root);
+    if (unveil(in_dir, "rwc") != 0) _exit(errno == ENOSYS ? 77 : 4);
+    if (unveil(NULL, NULL) != 0) _exit(5);
+    int out_unlink = unlink(out_f), out_rmdir = rmdir(out_d);
+    int in_unlink = unlink(in_f), in_rmdir = rmdir(in_d);
+    if (out_unlink == 0 || out_rmdir == 0) _exit(1);
+    if (in_unlink != 0 || in_rmdir != 0) _exit(2);
+    _exit(0);
+}
+
+static void test_remove_confined(void)
+{
+    printf("\n=== Landlock delete confinement (HULL PATCH 0007) ===\n");
+    snprintf(rm_root, sizeof rm_root, "/tmp/hull_rm_XXXXXX");
+    if (!mkdtemp(rm_root)) { fail("mkdtemp"); return; }
+    char p[160];
+    snprintf(p, sizeof p, "%s/outside.txt", rm_root);   close(open(p, O_CREAT | O_WRONLY, 0600));
+    snprintf(p, sizeof p, "%s/outside_dir", rm_root);   mkdir(p, 0700);
+    snprintf(p, sizeof p, "%s/granted", rm_root);       mkdir(p, 0700);
+    snprintf(p, sizeof p, "%s/granted/inside.txt", rm_root); close(open(p, O_CREAT | O_WRONLY, 0600));
+    snprintf(p, sizeof p, "%s/granted/inside_dir", rm_root); mkdir(p, 0700);
+    int code = run_child(test_remove_child, 0);
+    if (code == 0)
+        pass("unlink / rmdir outside the grants are refused; inside a \"c\" grant they work");
+    else if (code == 77)
+        pass("delete confinement SKIPPED - no Landlock");
+    else if (code == 1)
+        fail("a delete outside every grant was allowed");
+    else if (code == 2)
+        fail("a delete inside a \"c\" grant was refused");
+    else {
+        char buf[96];
+        snprintf(buf, sizeof buf, "delete confinement child exited %d", code);
+        fail(buf);
+    }
+    snprintf(p, sizeof p, "rm -rf %s", rm_root);
+    if (system(p) != 0) { /* best effort */ }
+}
 #endif
 
 /* ── Main ─────────────────────────────────────────────────────────── */
@@ -1250,6 +1368,8 @@ int main(void)
 #if HAS_PLEDGE_MODE
     test_preexisting_threads();
     test_bind_refused();
+    test_connect_refused();
+    test_remove_confined();
 #endif
 #ifdef HL_HAVE_TTY_TERMIOS2_TEST
     test_tty_termios2();

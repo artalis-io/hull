@@ -3788,6 +3788,10 @@ Server-side deep seal investigated and ruled out due to per-sign RSA
 blinding writes (documented below).  Filing the full discovery here
 so the asymmetry is recorded.
 
+**Update:** the client-side seal lived only on Keel's `release/v2.7.1`
+line and is not in Keel v2.8+ / v3.x, which Hull now uses. No mbedTLS
+state is sealed today (docs/security.md §4b, §4e).
+
 ### Goal (achieved for client; ruled out for server)
 
 Extend Keel v2.3.3's "policy half seal" beyond the top-level

@@ -224,6 +224,20 @@ void hl_sandbox_policy_from_manifest(HlSandboxPolicy *policy,
  */
 int hl_sandbox_apply_pledge(void);
 
+/*
+ * Keep the process's memory out of core dumps and away from other processes
+ * of the same user: RLIMIT_CORE 0 (soft and hard), and on Linux
+ * PR_SET_DUMPABLE 0, which also makes /proc/<pid>/mem, environ and the like
+ * owned by root and refuses ptrace attach. The process holds every secret
+ * the app uses (secrets, DSN passwords, TLS keys, cache.key). Both runners
+ * call it before phase 1 (whose pledge refuses the prctl); --allow-core-dumps
+ * skips it. Children exec'd later (the command broker, the GPU compile
+ * helper) are dumpable again after exec and set their own core limit.
+ *
+ * Returns 0 when everything applied, -1 otherwise (logged at WARN).
+ */
+int hl_sandbox_no_core_dumps(void);
+
 /* Load the local time zone before a sandbox makes the zone file unreadable,
  * so log timestamps stay local time for the whole process. Called by both
  * phases and by hl_tool_sandbox_init. */
