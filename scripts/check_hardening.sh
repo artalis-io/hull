@@ -217,7 +217,10 @@ check_ape() {
     # APE is a hybrid MZ/ELF/Mach-O file. Most ELF-specific hardening
     # is inapplicable by design - Cosmopolitan has its own portable
     # bootloader. Report what we can and skip the rest with the reason.
-    report skip "PIE / ASLR"              "APE - portable position-independent by construction"
+    # Not position-independent: the APE image maps at a fixed 0x400000 on
+    # Linux, and its PE header has RELOCS_STRIPPED without DYNAMIC_BASE (no
+    # image ASLR on Windows). Reported as a skip, not a pass.
+    report skip "PIE / ASLR"              "APE - fixed image base (0x400000), no image ASLR"
     report skip "RELRO / BIND_NOW"        "APE - no GNU dynamic linker"
     report skip "stack canaries"          "cosmocc disables by default"
     report skip "_FORTIFY_SOURCE"         "APE - cosmocc does not enable"

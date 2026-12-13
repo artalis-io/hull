@@ -228,7 +228,7 @@ This is the primary threat model. Hull exists to make it possible to trust apps 
   - **JS VM:** `eval` and `Function` are removed from the global; the `std`/`os` QuickJS modules are never registered; module resolution is whitelist-only. QuickJS has no JIT.
   - **WASM:** WAMR is compiled without `WASM_ENABLE_JIT` and `WASM_ENABLE_FAST_JIT` (the C source carries `#error` directives so the policy fails at build time if either is re-enabled). Modules run via the fast interpreter or as AOT artifacts produced at `hull build` time and embedded in the VFS. Never JIT-compiled at runtime. `init_args.running_mode = Mode_Interp` is set explicitly in `hl_cap_wasm_init`.
   - **Kernel (Linux/Cosmopolitan):** seccomp-bpf via the jart/pledge polyfill denies `mmap` with `PROT_WRITE|PROT_EXEC`, denies `mprotect` adding `PROT_EXEC` (including `pkey_mprotect`), returns `ENOSYS` from `memfd_create`, and kills the process on `execve`/`execveat`/`ptrace`/`process_vm_readv`/`process_vm_writev`. None of those promises are granted in the phase-2 promise set.
-  - **Kernel (macOS):** The signed release binary uses Hardened Runtime (`codesign --options=runtime`) and deliberately does NOT carry `com.apple.security.cs.allow-jit` or `com.apple.security.cs.allow-unsigned-executable-memory`. The kernel refuses any RWX mapping under these conditions. When `HL_RELEASE_BUILD` is set, Hull verifies via `csops(CS_OPS_STATUS)` that Hardened Runtime is active and fails closed if it is not. (We deliberately do not add a Seatbelt `(deny dynamic-code-generation)` clause: WAMR uses `MAP_JIT` for non-executable linear-memory housekeeping, so the SBPL clause would block legitimate memory allocation even though no code is being generated. The defense at this layer is the entitlement-and-Hardened-Runtime check, not SBPL.)
+  - **Kernel (macOS):** not implemented. Released macOS binaries (`hull-darwin-arm64`) and apps built with `hull build` are ad-hoc linker-signed only: no Hardened Runtime, no TeamIdentifier, no entitlements, not notarized (the release workflow has no codesign or notary step). The kernel therefore does not refuse RWX mappings on Hull's behalf. `src/hull/sandbox.c` has a `csops(CS_OPS_STATUS)` check that refuses to start without Hardened Runtime when `HL_RELEASE_BUILD` is defined, but no build defines it, so a missing Hardened Runtime is only a DEBUG log line. Enabling Hardened Runtime would need the `com.apple.security.cs.allow-jit` entitlement (or a WAMR change): WAMR's `os_mmap` adds `MAP_JIT` to every mapping on macOS arm64 (`posix_memmap.c`), not only code, and writes AOT code by toggling `pthread_jit_write_protect_np`; without the entitlement `MAP_JIT` fails with `EINVAL`. Seatbelt deliberately does not add `(deny dynamic-code-generation)` for the same reason. On macOS, W^X rests on the VM layers above (no JIT in WAMR, Lua or QuickJS).
 - **Remaining risk:** Apps that explicitly opt in via `app.manifest({ allow_dynamic_code = true })` or `allow_dynamic_libraries = true` are rejected by the sandbox unless the operator additionally passes `--no-sandbox` (development only). There is no second downgrade flag and no silent fallback. Documented downgrade is the existing `--no-sandbox` flag.
 
 **Attack: Memory exhaustion / DoS via infinite allocation**
@@ -651,8 +651,8 @@ would add protection, not merely honesty.
 |-----------|---------------|-----------|
 | Kernel sandbox | Seatbelt via `sandbox_init_with_parameters()` | EPERM (kernel-enforced) |
 | Dynamic SBPL profile | Built from manifest at startup | Deny-default with selective allows |
-| W^X / no JIT | WAMR built without `WASM_ENABLE_JIT` / `WASM_ENABLE_FAST_JIT` (`_Static_assert` in `src/hull/cap/wasm.c`); QuickJS / Lua have no JIT; Hardened Runtime + absent `cs.allow-jit` / `cs.allow-unsigned-executable-memory` entitlements | Build fails / kernel refuses RWX |
-| Hardened Runtime probe | `csops(CS_OPS_STATUS)` at startup under `HL_RELEASE_BUILD` | Hull exits before sandbox if not active |
+| W^X / no JIT | WAMR built without `WASM_ENABLE_JIT` / `WASM_ENABLE_FAST_JIT` (`_Static_assert` in `src/hull/cap/wasm.c`); QuickJS / Lua have no JIT. No Hardened Runtime (binaries are ad-hoc signed), so the kernel does not refuse RWX | Build fails |
+| Hardened Runtime probe | `csops(CS_OPS_STATUS)` at startup; refuses only under `HL_RELEASE_BUILD`, which no build defines | DEBUG log line only |
 | C-level validation | Capability functions | Returns error |
 
 **Seatbelt enforcement:**
@@ -669,25 +669,29 @@ would add protection, not merely honesty.
 
 **Hardened Runtime (out-of-repo signing concern):**
 
-The released `hull` binary on gethull.dev is signed with `codesign
---options=runtime`, notarized, and intentionally does NOT carry the
-`com.apple.security.cs.allow-jit`,
-`com.apple.security.cs.allow-unsigned-executable-memory`,
-`com.apple.security.cs.allow-dyld-environment-variables`, or
-`com.apple.security.cs.disable-library-validation` entitlements. This
-is enforced in the release pipeline, not in the repo build files.
+Not implemented. The released `hull-darwin-arm64` binary is ad-hoc
+linker-signed only (`codesign -dv`: `flags=0x20002(adhoc,linker-signed)`,
+no TeamIdentifier, no entitlements) and is not notarized;
+`.github/workflows/release.yml` has no codesign or notary step. Apps
+built with `hull build` are ad-hoc signed by ld64 in the same way.
 
-Release builds are compiled with `-DHL_RELEASE_BUILD`. At startup Hull
-calls `csops(CS_OPS_STATUS)` to verify the `CS_HARD` flag is set; if it
-is not (e.g. the binary has been re-signed without `--options=runtime`,
-or stripped of its signature), the sandbox refuses to start.
+`src/hull/sandbox.c` calls `csops(CS_OPS_STATUS)` at startup to check
+the `CS_HARD` flag. Under `-DHL_RELEASE_BUILD` a missing flag refuses
+to start, but no Makefile, `mk/` file, workflow or script defines
+`HL_RELEASE_BUILD`, so in every shipped binary the check is only a
+DEBUG line (`-l debug` / `hull --verbose`). `scripts/check_hardening.sh`
+reports the signing state.
 
-Self-built binaries from `make` are unsigned and lack Hardened Runtime.
-In that case the `csops` check downgrades to a DEBUG line (`-l debug` /
-`hull --verbose`) so dev workflows - and every app `hull build` links,
-which ld64 only ad-hoc signs - start without it on every run;
-`scripts/check_hardening.sh` reports the signing state. The Seatbelt `(deny dynamic-code-generation)`
-clause and the C-level capability layer still apply.
+Enabling Hardened Runtime is not a signing-only change: WAMR's
+`os_mmap` adds `MAP_JIT` to every mapping on macOS arm64
+(`posix_memmap.c`), not only to code, and AOT code is written by
+toggling `pthread_jit_write_protect_np`. Under Hardened Runtime without
+the `com.apple.security.cs.allow-jit` entitlement, `MAP_JIT` fails with
+`EINVAL` and WAMR breaks. It would need that entitlement, or a WAMR
+change to use `MAP_JIT` only for code. For the same reason the Seatbelt
+profile deliberately does not add `(deny dynamic-code-generation)`.
+Seatbelt's other rules and the C-level capability layer apply as
+described above.
 
 **Active C-level defenses (defense-in-depth):**
 - `hl_cap_fs_validate()` rejects path traversal (absolute paths, `..`, symlink escapes via realpath)
@@ -799,13 +803,14 @@ pointers closes the primitive at the source.
 
 High-value pivot targets that are sealed today:
 
-- Router handler `vtable[i].handler` (per-route C fn ptr)
-- Pre/post middleware function pointers
-- `mbedtls_pk_info` dispatch table (every pk op routes through it)
-- `KlConfig.parser` factory (invoked on every accepted connection)
-- `KlConfig.log_fn` / `KlConfig.access_log` (invoked on every request)
-- `mbedtls_ssl_config` RNG callback + cert / CA chain pointers
+- Hull's dispatch tables and vtables (`static const`, `.rodata` / RELRO)
+- The outbound `KlTlsConfig.factory` function pointer (cap-config arena)
 - WAMR `host_symbols` table (mapped on every WASM call)
+
+Not sealed today: Keel's router handler and pre/post middleware
+tables, `KlServer.config` (`parser`, `log_fn`, `access_log`), and the
+mbedTLS `ssl_config` / cert / key / `pk_info` / RNG state. Those seals
+came from Keel v2.3.0-v2.7.1 and are not in Keel v2.8+ / v3.x (§4e).
 
 Sealing turns the attempted write (whether to allowlist data or to
 a function-pointer slot) into `SIGSEGV` at the syscall level. The
@@ -822,29 +827,31 @@ Hull's dispatch tables (vtables, command tables, module registry,
 CSP presets, MIME table, embedded CA bundle, embedded stdlib entries)
 are all `static const` and get this protection for free.
 
-**`sh_seal_arena` (boot-built data, shared with Keel).** What's left
-is data that *can't* be `static const` because it's built at boot
-from app input: the manifest from `app.manifest({...})`, the
-sandbox policy derived from it, the router's per-route handler
-table, the parsed CA chain inside an mbedTLS context. Hull and Keel
-both allocate this kind of data into a page-aligned `mmap` arena,
-populate it during the boot phase, then call `mprotect(PROT_READ)`
-once. Same protection as `.rodata` but for runtime-built data.
+**`sh_seal_arena` (boot-built data).** What's left is data that
+*can't* be `static const` because it's built at boot from app input:
+the manifest from `app.manifest({...})`, the cap configs and policy
+derived from it, the CA trust anchor copy. Hull allocates this kind of
+data into a page-aligned `mmap` arena, populates it during the boot
+phase, then calls `mprotect(PROT_READ)` once. Same protection as
+`.rodata` but for runtime-built data.
 
-The arena primitive itself lives in `vendor/keel/vendor/sh_seal_arena/`
-as a shared `sh_*`-family utility (`sh_seal_arena.h` /
-`sh_seal_arena.c`, sibling to `sh_arena` and `sh_json`). Both Hull and
-Keel link it; Hull additionally builds a sanitizer-instrumented
-in-tree copy so ASan/MSan see arena allocations correctly when running
-the Hull test suite. The API is one-way: `init` → `alloc/strdup/memdup`
-→ `seal` → reads only; there's deliberately no unseal because the
-whole point is irreversibility.
+The arena primitive lives in `vendor/sh_seal_arena/` as an
+`sh_*`-family utility (`sh_seal_arena.h` / `sh_seal_arena.c`, sibling
+to `sh_arena` and `sh_json`). That is the only copy: Keel no longer
+vendors or uses it. The API is one-way: `init` → `alloc/strdup/memdup`
+→ `seal` → reads only; there's deliberately no unseal call.
+
+**Limitation: `mprotect` only.** The seals are `mprotect(PROT_READ)`,
+not `mseal`. Native code that can call `mprotect` (for example after
+a control-flow hijack) can make a sealed page writable again. The
+seals stop a plain data write, not an attacker who already runs
+arbitrary native code.
 
 ### What's sealed today
 
-The sealed surface spans both halves of the C boundary. Hull-side
-covers app policy + runtime hookpoints; Keel-side covers HTTP +
-TLS state. The two halves shipped over Keel v2.3.0 → v2.5.1.
+Everything sealed today is Hull-side: app policy, the cap configs,
+and runtime hookpoints. Keel and mbedTLS state is not sealed (see the
+note after the table, and §4e).
 
 | Layer | Subsystem | Mechanism | Shipped in |
 |---|---|---|---|
@@ -861,33 +868,42 @@ TLS state. The two halves shipped over Keel v2.3.0 → v2.5.1.
 | Hull | The outbound CA trust anchor: a `--ca-bundle` / system-store copy and the descriptor `hl_ca_bundle_active` returns (later publishes refused) | `sh_seal_arena` via `hl_ca_bundle_seal_active` (`src/hull/cacert.c`) | right after `hl_ca_trust_resolve`, both entry points |
 | Hull | WAMR `host_symbols` table (WASM-side native imports) | `sh_seal_arena` | `hl_cap_wasm_init` (`src/hull/cap/wasm.c`) |
 | Hull | CORS config (per-route allowlists) | `sh_seal_arena` | Allocated inside the manifest arena |
-| Keel | Router routes + pre-middleware + post-middleware tables | `sh_seal_arena` via `kl_router_freeze` | Keel v2.3.0 |
-| Keel | mbedTLS top-level policy: `ssl_config`, `cert`, `pkey`, `ca_cert`, `authmode`, cipher allowlist, RNG callback | `sh_seal_arena` (per-context) | Keel v2.3.3 |
-| Keel | `KlServer.config` mirror: `parser`, `log_fn`, `access_log`, `max_body_size`, `max_header_size`, `bind_addr`, TLS / H2 / compress storage | `sh_seal_arena` via `kl_server_freeze` + `kl_server_config(s)` accessor | Keel v2.4.0 |
-| Keel | mbedTLS deep allocations (client TLS): parsed DER bytes, RSA bignum limbs + Montgomery `RN` cache, EC `grp->T` comb tables, `pk_info` dispatchers, full CA chain link nodes | `sh_seal_arena` via `mbedtls_platform_set_calloc_free` arena hook + pre-warm walker | Keel v2.5.0 / fixes v2.5.1 |
+| Hull | The `net.unix_socket` path set | cap-config arena | `hl_policy_seal_cap_configs` |
+| Hull | The platform VFS table (embedded stdlib plus composed feature entries) and the pipeline generation overlay | `sh_seal_arena` (`src/hull/vfs.c`) | when each table is built |
+| Hull | An embedder's filesystem base directory (`libhull` embedding ABI) | `sh_seal_arena` (`src/hull/embed.c`) | `hl_embed_seal` |
+
+Not sealed (these rows were in this table before and are gone): Keel's
+router routes and pre/post middleware tables (`kl_router_freeze`), the
+mbedTLS `ssl_config` / `cert` / `pkey` / CA chain / RNG callback and
+the deep allocator seal of parsed DER, bignum limbs, EC tables and
+`pk_info`, and the `KlServer.config` mirror (`parser`, `log_fn`,
+`access_log`, size limits, `bind_addr`) (`kl_server_freeze`). They came
+from Keel v2.3.0-v2.7.1, which lived only on Keel's `release/v2.7.1`
+branch and were never part of Keel v2.8+ / v3.x. Hull dropped its use
+of `kl_server_freeze` and `KEEL_SEAL_REQUEST` in the Keel v3 migration
+(commit 24991dd0d). See §4e.
 
 ### Companion: phase-gated registration
 
-The C-side seal is paired with a script-side gate. After
-`hl_serve_wire_routes` flushes the runtime registry into the C router
-and before `kl_server_freeze` mprotects the tables, Hull sets
-`HlRuntime.registration_closed = 1`. From that point onward every
+After `hl_serve_wire_routes` flushes the runtime registry into the C
+router, Hull sets `HlRuntime.registration_closed = 1`. (Keel's route
+tables are not mprotect-sealed: the `kl_server_freeze` that did that is
+gone, §4e.) From that point onward every
 `app.X()` registration binding (`app.get`, `app.post`, `app.use`,
 `app.use_post`, `app.ws`, `app.sse`, `app.every`, `app.daily`)
 raises a structured error:
 
 > `app.get` can only be called at app startup (top-level code or
-> inside `app.main`). Hull seals the router after wire-up so dynamic
-> registration from request handlers / timer callbacks is
-> intentionally not supported. Move the registration to top level,
+> inside `app.main`). Hull closes registration once the routes are
+> wired, so registering from request handlers / timer callbacks is not
+> supported. Move the registration to top level,
 > or to an `app.main(fn)` that runs before the serve loop starts.
 
-This is a defense-in-depth pairing: the C-side seal makes
-`kl_router_add` fault on heap-write tamper, the script-side gate
-gives the developer a clear, actionable error if they try the same
-operation through the legitimate API path. Without the gate, a
-handler that called `app.get(...)` would silently push into a Lua/JS
-table that no consumer reads post wire-up.
+The gate gives the developer a clear, actionable error if they try
+to register a route after startup. Without it, a handler that called
+`app.get(...)` would silently push into a Lua/JS table that no
+consumer reads post wire-up. It does not protect the route table
+against a heap-write primitive; nothing seals that table today.
 
 ### What's NOT sealed (by design)
 
@@ -897,11 +913,10 @@ table that no consumer reads post wire-up.
 | JWKS cache (oauth) | Lua-side `_state._jwks_cache`; PEM strings, not parsed mbedTLS contexts. No C-side cache. |
 | Session table, idempotency table, audit log | SQLite-backed; mutated every request by design. |
 | WASM module instances, GPU buffer pools, DB connection pool | Mutated every request by design. |
-| **Server-side own RSA private key (`mbedtls_rsa_context` for own_pkey)** | mbedTLS's `rsa_prepare_blinding` (Kocher 1996 timing-attack defense) rewrites `ctx->Vi` / `ctx->Vf` on every signature. The cached path squares both blinding values in place; the no-blinding path is a security regression. Pre-warm doesn't help: blinding has to be fresh per sign. Server own_pkey therefore stays heap-mutable (the top-level `pk_context` struct is still sealed via v2.3.3's policy half; only the bignum limbs the context points at remain heap-resident and mutable). Mitigated by the kernel sandbox + capability layer. Documented in [`roadmap_next.md` § 8](roadmap_next.md). |
-| `mbedtls_ctr_drbg` + `mbedtls_entropy` state | DRBG advances on every random draw; entropy accumulator updates per pool. Both structurally cannot live on RO pages. Initialised outside Keel's deep-seal arena window so their internal allocations stay on the heap and `mbedtls_*_free` at destroy can zero them normally. |
+| All mbedTLS state (`ssl_config`, certs, keys, `pk_info`, CA chain, DRBG) | Keel's per-context and deep allocator seals are gone (§4e), so none of it is sealed today. For a server's own RSA key a seal is also structurally hard: mbedTLS's `rsa_prepare_blinding` (Kocher 1996 timing-attack defense) rewrites `ctx->Vi` / `ctx->Vf` on every signature, and the DRBG / entropy state advances on every draw. Mitigated by the kernel sandbox + capability layer. See [`roadmap_next.md` § 8](roadmap_next.md). |
 | Pointers held in a local or a server-state struct while wiring (`HlServerState.policy`, the stack configs in `serve_cli.c`) | Read only during wiring; nothing consults them afterwards, so rewriting one changes nothing. |
 | `hull test` / `hull agent` (`app_context.c` wires its own fs policy) | Developer tooling, run without the kernel sandbox; nothing there is sealed. |
-| Per-handshake `mbedtls_ssl_context` (per-connection session state) | Mutated continuously during the handshake state machine and the post-handshake record layer. Each connection allocates a fresh one on the heap. The shared `ssl_config` it points to is sealed (above table). |
+| Per-handshake `mbedtls_ssl_context` (per-connection session state) | Mutated continuously during the handshake state machine and the post-handshake record layer. Each connection allocates a fresh one on the heap. The shared `ssl_config` it points to is not sealed either (row above). |
 
 ### Convention for new code
 
@@ -940,19 +955,14 @@ shipping any C runtime changes that touch security policy.
 ### Tests prove the OS protection actually fires
 
 Sealed-arena protection is only worth anything if the `mprotect` call
-actually faults on write. Every layer ships a fork+SIGSEGV death test
-that proves it does.
+actually faults on write. Fork+SIGSEGV death tests prove it does.
 
 | Test | Covers |
 |---|---|
-| `vendor/keel/vendor/sh_seal_arena/tests/test_sh_seal_arena.c::write_after_seal_faults` | Bare arena: write to a sealed page → child dies with SIGSEGV/SIGBUS. Foundation. |
+| `tests/hull/test_seal_arena.c::write_after_seal_faults` | Bare arena: write to a sealed page → child dies with SIGSEGV/SIGBUS. Foundation. |
 | `tests/hull/test_manifest_seal.c::write_to_sealed_string_faults` | Hull manifest allowlist string write → SIGSEGV. |
 | `tests/hull/test_manifest_seal.c::write_to_sealed_csp_faults` | Hull CSP / CORS config write → SIGSEGV. |
-| `vendor/keel/tests/test_router.c::frozen_table_write_faults` | Router handler vtable entry overwrite → SIGSEGV (Keel v2.3.0). |
-| `vendor/keel/tests/test_server_freeze.c::frozen_config_write_faults` | `KlConfig.parser` function pointer overwrite → SIGSEGV (Keel v2.4.0). |
-| `vendor/keel/tests/test_server_freeze.c::frozen_max_body_size_write_faults` | DoS cap raise via heap-write → SIGSEGV. |
-| `vendor/keel/tests/test_server_freeze.c::frozen_bind_addr_write_faults` | Duplicated `bind_addr` string mutation → SIGSEGV. |
-| `tests/hull/cap/test_tls_mbedtls_multi_ctx.c` | Multi-context lifecycle for the v2.5.0 deep mbedTLS seal under ASan: confirms registry walk + branched destroy stay consistent across LIFO / FIFO / interleaved create-destroy patterns. |
+| `tests/hull/cap/test_tls_mbedtls_multi_ctx.c` | Multi-context create / destroy of Keel's mbedTLS client contexts under ASan (LIFO / FIFO / interleaved). Not a seal test: the Keel v2.5 deep seal it was written for no longer exists. |
 
 Each child process resets `SIGSEGV` AND `SIGBUS` to `SIG_DFL` before
 the offending write so sanitizer runtimes don't swallow the signal,
@@ -1036,8 +1046,11 @@ APE binaries skip the entire hardening layer. The format constraints
 (custom bootloader, no GNU dynamic linker, must run on pre-CET CPUs
 by design) make most ELF-specific options either inapplicable or
 actively break the linker script. `make CC=cosmocc hardening` prints
-each property as `skipped` with the reason. Operators choosing the
-cosmo build for portability accept this trade explicitly.
+each property as `skipped` with the reason. That includes ASLR of the
+image: an APE is not position-independent (it maps at a fixed
+0x400000 on Linux, and its PE header has RELOCS_STRIPPED without
+DYNAMIC_BASE, so Windows does not randomize it either). Operators
+choosing the cosmo build for portability accept this trade explicitly.
 
 ### Build-time verification
 
@@ -1080,10 +1093,16 @@ Verified properties:
 - **FORTIFY**: any `*_chk` symbol present (informational; missing in
   debug builds is expected).
 - **CET note** (x86_64): NT_GNU_PROPERTY x86 feature 1 IBT/SHSTK.
-- **BTI/PAC note** (arm64): NT_GNU_PROPERTY AArch64 feature 1.
+  Reported as a warning, not required: no shipped Linux binary carries
+  the note (WAMR's `invokeNative` assembly objects and `obj_emit`'s
+  `app_registry.o` lack it, so the linker drops it).
+- **BTI/PAC note** (arm64): NT_GNU_PROPERTY AArch64 feature 1. Also a
+  warning only, for the same reason.
 - **No RPATH/RUNPATH** (informational): runtime library path
   embedded in the binary is an attack surface.
-- **Hardened Runtime** (macOS): `codesign -dv` runtime flag.
+- **Hardened Runtime** (macOS): `codesign -dv` runtime flag. Released
+  and `hull build` binaries are ad-hoc signed without it, so this
+  reports a warning.
 
 ### What's intentionally NOT added (yet)
 
@@ -1105,13 +1124,14 @@ RELRO + `-fno-plt`), stack canaries, and shadow-stack notes all aim
 at the moment the CPU loads a corrupted address into PC. They don't
 see what's INSIDE the dispatch table being loaded from.
 
-§4b's `sh_seal_arena` mechanism covers the data-plane: it makes the
-dispatch tables themselves (router handler vtable, mbedTLS
-`pk_info`, `KlConfig.parser` factory, `KlConfig.log_fn`, the
-sealed mbedTLS chain) physically read-only via `mprotect`. A
-heap-write primitive that targets one of those function-pointer
-slots faults at the write itself, before PC ever loads the
-poisoned value. Together the two layers defend the same ROP/JOP
+§4b's `sh_seal_arena` mechanism covers part of the data-plane: it
+makes Hull's boot-built policy (the manifest, cap configs, the
+outbound `KlTlsConfig.factory` pointer, WAMR's `host_symbols`)
+physically read-only via `mprotect`. A heap-write primitive that
+targets one of those slots faults at the write itself, before PC
+ever loads the poisoned value. Keel's router handler table,
+`KlConfig.parser` / `log_fn` and mbedTLS `pk_info` are not sealed
+today (§4b, §4e). Together the two layers defend the same ROP/JOP
 escalation chain at different stages.
 
 ### Residual ROP/JOP risk
@@ -1154,10 +1174,9 @@ What an attacker still gets, even with this layer in place:
   "What's NOT sealed" table. mbedTLS rewrites RSA blinding state
   (`ctx->Vi` / `ctx->Vf`) on every signature as a Kocher 1996
   timing-attack defense, which prevents sealing the per-server
-  signing key's deep allocations. Top-level `pk_context` struct is
-  still sealed (v2.3.3 policy half); only the bignum limbs the
-  context points at remain heap-mutable. Mitigated by the kernel
-  sandbox + the rest of the seal coverage.
+  signing key's deep allocations. No mbedTLS state, the top-level
+  `pk_context` included, is sealed today (the Keel seals are gone,
+  §4e). Mitigated by the kernel sandbox + the capability layer.
 - **No kernel-enforced shadow stack on Linux x86_64** unless the CPU
   supports CET *and* the kernel enables it
   (`arch_prctl(ARCH_SHSTK_ENABLE)`). Hull emits the GNU property
@@ -1208,7 +1227,7 @@ to make sure the platform actually honors those advertisements.
 |---|---|---|
 | Linux x86_64 | CET / Intel SHSTK (shadow stack) | Kernel ≥ 6.6 + CPU support (Intel Tiger Lake+, AMD Zen 3+). Process opts in via `arch_prctl(ARCH_SHSTK_ENABLE)`. **Hull does NOT call this today.** Currently best done via glibc's `GLIBC_TUNABLES=glibc.cpu.x86_shstk=on` env var (glibc 2.39+) or via systemd's per-unit `Environment=GLIBC_TUNABLES=glibc.cpu.x86_shstk=on`. Future Hull may add a `--enable-shadow-stack` CLI flag that calls `arch_prctl` directly. |
 | Linux x86_64 | CET / Intel IBT (indirect branch tracking) | Same kernel + CPU requirement as SHSTK. The `endbr64` instructions are emitted by `-fcf-protection=full` (Hull does this); the kernel enforces them on every indirect branch. Enabled at process start via the same loader path as SHSTK. |
-| macOS arm64 (distributed) | Hardened Runtime | `codesign --options runtime --sign "Developer ID Application: ..."` at distribution time. Required for notarisation. `hull` is unsigned in dev builds; release `.tar.gz` should be signed and notarised. |
+| macOS arm64 (distributed) | Hardened Runtime | `codesign --options runtime --sign "Developer ID Application: ..."` at distribution time. Required for notarisation. Hull's own releases are not signed this way today (ad-hoc linker signature only, not notarised), and doing so would also need the `com.apple.security.cs.allow-jit` entitlement for WAMR (see §4 macOS). |
 
 ### Recommended systemd unit
 
@@ -1386,7 +1405,8 @@ recommended one).
 ## 4e. Two hardening layers lost in the Keel v2.8.0 -> v3 crossing
 
 Hull historically leaned on two defence-in-depth layers that Keel
-provided at the HTTP-server boundary. Both were **removed by Keel
+provided at the HTTP-server boundary (the mbedTLS context seals and
+the `KlServer.config` seal from the same Keel line are gone too, §4b). Both were **removed by Keel
 v2.8.0**, and Hull inherited the loss when it jumped from a pre-2.8.0
 pin (v2.7.1) straight to v3.0.0. Each was a redundant mprotect-based
 mitigation layered on top of Hull's primary enforcement (the
@@ -1960,7 +1980,7 @@ These are real, not theoretical:
 | 32-entry limit per manifest category | Large apps may hit ceiling | Sufficient for most production apps |
 | `req.ctx` uses raw malloc (not tracked) | ctx JSON bypasses runtime memory limits | Capped at 64KB; bounded by runtime heap indirectly |
 | HMAC-SHA256 binding returns hex string | Callers must use constant-time comparison | `hull.jwt` and `hull.web.middleware.csrf` stdlib use constant-time internally |
-| `--no-sandbox` is the only W^X downgrade | Apps run under `--no-sandbox` lose every kernel-enforced guarantee, not only W^X | Use only for local development; production startup fails closed when the manifest opts into dynamic code / dynamic libraries. The Hardened-Runtime `csops` probe under `HL_RELEASE_BUILD` and the WAMR-JIT `#error` build assertions add additional fail-loud layers. |
+| `--no-sandbox` is the only W^X downgrade | Apps run under `--no-sandbox` lose every kernel-enforced guarantee, not only W^X | Use only for local development; production startup fails closed when the manifest opts into dynamic code / dynamic libraries. The WAMR-JIT `#error` build assertions add a fail-loud layer. The Hardened-Runtime `csops` probe refuses only under `HL_RELEASE_BUILD`, which no build defines, so it adds nothing in shipped binaries. |
 | `hull.web.pwned` is fail-open on upstream outage | If `api.pwnedpasswords.com` is unreachable, password changes proceed without the breach check rather than locking every user out | Surfaced in `hull agent auth-status` JSON (`pwned.status = "fail_open"`). Operators who need fail-closed wrap the call site and reject on `nil, "unreachable"`. |
 | Multipart magic-byte sniffer is best-effort | Formats with no fixed leading bytes (raw `application/octet-stream`, plain text) fall back to the declared Content-Type | Apps handling arbitrary uploads should add per-format validators after the iterator and before exposing the blob to other systems. |
 | `hull.web.middleware.audit-log` writes to the app's SQLite file | A compromised app DB could in principle be edited offline by an attacker with file-system write access | For stronger non-repudiation ship events to an external WORM store via the outbox helper; set `cleanup = "external"` to silence the `auth-health` warning. |

@@ -1,24 +1,22 @@
 /* test_tls_mbedtls_multi_ctx.c - regression for v2.5.1 audit finding F4.
  *
- * The deep mbedTLS allocator seal (Keel v2.5.0) installs a process-
- * wide calloc/free hook the first time any client TLS ctx is created.
- * After that, every mbedtls_free call routes through
- * kl_mbed_arena_free which walks a registry of live arena ranges.
- * The audit flagged that the multi-context create/destroy ordering
- * deserves a regression test under ASan - this is it.
+ * It was written for the deep mbedTLS allocator seal of Keel v2.5.0
+ * (a process-wide calloc/free hook routing every mbedtls_free through
+ * a registry of live arena ranges). That seal no longer exists: it was
+ * never part of Keel v2.8+ / v3.x (docs/security.md §4b, §4e). The
+ * test is kept as a plain multi-context create/destroy check of
+ * Keel's mbedTLS client contexts under ASan.
  *
  * Three scenarios:
  *   1. Two no-CA-verify client contexts created in order, destroyed
  *      in reverse (LIFO) order.
- *   2. Same, destroyed in forward (FIFO) order - exercises mid-list
- *      unregister in the registry walk.
- *   3. Interleaved create / destroy / create - confirms the hook
- *      stays installed and the registry handles add-after-remove.
+ *   2. Same, destroyed in forward (FIFO) order.
+ *   3. Interleaved create / destroy / create.
  *
  * Lives in Hull's test tree because mbedTLS objects are linked into
  * Hull builds; Keel's own test rule links libkeel only.  Run under
  * `make debug && make test` to exercise ASan + UBSan over the
- * registry walk and the destroy paths. */
+ * create and destroy paths. */
 
 #include "utest.h"
 #include <keel/tls.h>

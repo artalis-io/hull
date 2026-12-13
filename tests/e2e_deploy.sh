@@ -9,7 +9,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 SRCDIR="$(cd "$(dirname "$0")/.." && pwd)"
-HULL="$SRCDIR/build/hull"
+HULL="${HULL:-$SRCDIR/build/hull}"
 PASS=0
 FAIL=0
 WORKDIR=""
@@ -140,6 +140,22 @@ check_contains "systemd: User" "$SERVICE" "User=hulld"
 check_contains "systemd: port" "$SERVICE" "-p 9000"
 check_contains "systemd: ReadWritePaths" "$SERVICE" "ReadWritePaths="
 check_contains "systemd: multi-user" "$SERVICE" "WantedBy=multi-user.target"
+# Hull applies its own seccomp + Landlock sandbox at start: the unit's
+# syscall filter must admit @sandbox, or Hull dies with SIGSYS before serving.
+check_contains "systemd: syscall filter admits Hull's sandbox" "$SERVICE" "SystemCallFilter=@system-service @sandbox"
+check_contains "systemd: no core dumps" "$SERVICE" "LimitCORE=0"
+check_contains "systemd: no capabilities" "$SERVICE" "CapabilityBoundingSet="
+check_contains "systemd: private umask" "$SERVICE" "UMask=0077"
+
+# `hull deploy systemd .` names the service after the directory, not ".".
+OUTDIR4B="$WORKDIR/dotname/myapp"
+mkdir -p "$OUTDIR4B"
+cp -r "$SRCDIR/examples/todo/"* "$OUTDIR4B/"
+(cd "$OUTDIR4B" && "$HULL" deploy systemd . >/dev/null 2>&1)
+check_file_exists "systemd: '.' names the service after its directory" "$OUTDIR4B/deploy/myapp.service"
+SERVICE4B=$(cat "$OUTDIR4B/deploy/myapp.service" 2>/dev/null)
+check_contains "systemd: '.' install dir" "$SERVICE4B" "WorkingDirectory=/opt/hull/myapp"
+check_contains "systemd: '.' syslog identifier" "$SERVICE4B" "SyslogIdentifier=hull-myapp"
 
 INSTALL=$(cat "$OUTDIR4/deploy/install.sh" 2>/dev/null)
 check_contains "install.sh: useradd" "$INSTALL" "useradd"
