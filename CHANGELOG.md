@@ -10,6 +10,23 @@ release-artifact layout).
 
 ### Security
 
+- **Linux sandbox: no deleting outside create grants, no TCP connect without declared outbound
+  network.** Landlock handled neither deletion nor TCP connect, so after the sandbox a process could
+  still `unlink` / `rmdir` anything its user could, and a server whose manifest declares no outbound
+  host could still open TCP connections anywhere. Deletion now needs a create grant on the
+  directory (every place Hull deletes or renames already has one), and an app that declares no
+  outbound network (`hosts`, a network database, KV or SSH) gets every TCP connect refused by the
+  kernel (Landlock ABI 4+, Linux 6.7+). The `[sandbox] applied` line is now logged at INFO and
+  reports `connect:` beside `bind:`, so the effective posture is visible without `-l debug`
+  (vendor/pledge HULL PATCH 0007).
+
+- **No core dumps of a Hull process by default.** The process holds every secret the app uses
+  (`secrets`, database passwords, TLS keys, the code-cache key), and nothing kept it out of core
+  files or stopped another process of the same user reading its memory. Both runners now set the
+  core file size limit to 0 and, on Linux, make the process non-dumpable (`/proc/<pid>/mem` is
+  root's, ptrace attach is refused) before the sandbox applies. `--allow-core-dumps`
+  (`--hull-allow-core-dumps` in a built binary) keeps both, for debugging.
+
 - **Completing an asynchronous operation never resumes another request inside the caller
   (GHSA-pj47-63c3-8rq2).** When the event loop could not allocate a timer, completing an
   operation could run another request's handler inside the call that completed it, and a waiter
@@ -107,6 +124,14 @@ release-artifact layout).
   same way every time. A server whose manifest does not admit compute unloads them. The AOT e2e
   suites (`e2e_compute_aot_bounds`, `_memory64`, `_aot_shared_heap`, `_memops`, `e2e_spans_example`,
   `_multi`, `_hugefile`, `e2e_stream_meta`, `e2e_aot_cache`) now run with the sandbox on.
+
+- **`hull deploy systemd` units start Hull.** The generated unit's `SystemCallFilter=@system-service`
+  left out `seccomp` and `landlock_*` (systemd's `@sandbox` set), so Hull died with SIGSYS when it
+  applied its own sandbox at start. The filter is now `@system-service @sandbox`, and the unit also
+  drops every capability (`CapabilityBoundingSet=`, `AmbientCapabilities=`) and sets `LimitCORE=0`,
+  `UMask=0077`, `ProtectClock`, `ProtectHostname`, `ProtectKernelLogs`, `ProtectProc=invisible` and
+  `ProcSubset=pid`. `hull deploy systemd .` names the service after the directory instead of `.`
+  (`deploy/..service`, `/opt/hull/.`). `tests/e2e_deploy.sh` checks both.
 
 - **No sandbox WARN about an internal database that was never made (Linux).** An app whose
   modules reach no internal table gets no `.hull/internal.db` (by design), but the kernel

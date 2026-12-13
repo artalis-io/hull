@@ -58,8 +58,8 @@ static int js_app_main_registered(JSContext *ctx)
  *     if (js_app_throw_if_serving(ctx, "app.use")) return JS_EXCEPTION;
  *
  * Mirrors Lua's lua_app_reject_if_serving - see that doc-comment for
- * the full rationale (router seal + clear-error UX instead of silent
- * drop).  NULL HlJS is the test-harness-only path: real serve setups
+ * the full rationale (clear-error UX instead of silent drop; the
+ * router itself is not mprotect-sealed, docs/security.md §4e).  NULL HlJS is the test-harness-only path: real serve setups
  * always have it wired; harnesses that drive QuickJS directly without
  * spinning up a serve loop never set the flag anyway. */
 static int js_app_throw_if_serving(JSContext *ctx, const char *call)
@@ -68,9 +68,9 @@ static int js_app_throw_if_serving(JSContext *ctx, const char *call)
     if (js && js->base.registration_closed) {
         JS_ThrowTypeError(ctx,
             "%s can only be called at app startup (top-level code or "
-            "inside app.main). Hull seals the router after wire-up so "
-            "dynamic registration from request handlers / timer "
-            "callbacks is intentionally not supported. Move the "
+            "inside app.main). Hull closes registration once the "
+            "routes are wired, so registering from request handlers / "
+            "timer callbacks is not supported. Move the "
             "registration to top level, or to an app.main(fn) that "
             "runs before the serve loop starts.",
             call);

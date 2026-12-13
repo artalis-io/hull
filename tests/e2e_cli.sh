@@ -868,7 +868,10 @@ LUA
         # HOME outside the app directory: an app directory above $HOME is
         # refused by the sandbox.
         h=$(mktemp -d)
-        mkdir -p "${d}/cache_plain" "${d}/cache_signed"
+        # Private (0700): Hull refuses a HULL_CACHE_DIR other users can write,
+        # and a host whose umask is 0002 (per-user groups) made these 0775, so
+        # the plain run wrote nothing and the check could not tell.
+        mkdir -m 700 -p "${d}/cache_plain" "${d}/cache_signed"
         _saved_home=$HOME
         HOME="$h"; export HOME
         HULL_CACHE_DIR="${d}/cache_plain"; export HULL_CACHE_DIR

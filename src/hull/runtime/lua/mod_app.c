@@ -52,9 +52,9 @@ static int lua_app_reject_if_serving(lua_State *L, const char *call)
     if (lua && lua->base.registration_closed) {
         luaL_error(L,
             "%s can only be called at app startup (top-level code or "
-            "inside app.main). Hull seals the router after wire-up so "
-            "dynamic registration from request handlers / timer "
-            "callbacks is intentionally not supported. Move the "
+            "inside app.main). Hull closes registration once the "
+            "routes are wired, so registering from request handlers / "
+            "timer callbacks is not supported. Move the "
             "registration to top level, or to an app.main(fn) that "
             "runs before the serve loop starts.",
             call);
