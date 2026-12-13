@@ -9072,12 +9072,18 @@ JS_WORKER_CASE(deep_recursion_is_a_stack_overflow_error, (void)0,
     /* The process survives: QuickJS's stack check throws a stack overflow;
      * where it does not fire (a cosmo build), the instruction limit ends
      * the dispatch first and it rejects. */
-    "  check(typeof r !== 'string' || /stack overflow/.test(r), r);\n"
-    "  const s = await worker.dispatch((c) => {\n"
-    "    function f(n) { return n === 0 ? 0 : 1 + f(n - 1); }\n"
-    "    return f(c.n);\n"
-    "  }, { n: 200 });\n"
-    "  check(s === 200, s);\n")
+    "  const show = (v) => { try { return typeof v + ':' + (v instanceof Error\n"
+    "    ? String(v) : JSON.stringify(v)) + ':' + Object.keys(Object(v)).join(','); }\n"
+    "    catch (e) { return typeof v + ':?'; } };\n"
+    "  check(typeof r !== 'string' || /stack overflow/.test(r), 'first: ' + show(r));\n"
+    "  let s;\n"
+    "  try {\n"
+    "    s = await worker.dispatch((c) => {\n"
+    "      function f(n) { return n === 0 ? 0 : 1 + f(n - 1); }\n"
+    "      return f(c.n);\n"
+    "    }, { n: 200 });\n"
+    "  } catch (e) { s = e; }\n"
+    "  check(s === 200, 'first: ' + show(r) + ' second: ' + show(s));\n")
 
 #ifdef HL_ENABLE_IMAGE
 /* Audit 9 M2: an image's pixels were plain malloc (decoded ones stb's),
