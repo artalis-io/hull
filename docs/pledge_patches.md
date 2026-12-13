@@ -174,3 +174,35 @@ sets the input from `HlSandboxPolicy.allow_bind` (0 for the two runners, the
 embedder's `net_inbound` for `hl_embed_seal`). Gate: the "Landlock TCP bind
 refusal" case in `tests/sandbox_violation.c` (Test 6) and the `bind: refused`
 check in `tests/e2e_sandbox.sh` Test 1 on a Landlock kernel of 6.7 or later.
+
+## Patch 0007 - no delete outside create grants, no TCP connect without outbound
+
+Two rights upstream's ruleset never handled, so Landlock allowed them
+everywhere:
+
+- **Deletion.** `LANDLOCK_ACCESS_FS_REMOVE_FILE` and `_REMOVE_DIR` (ABI 1)
+  were not in the handled set: a sandboxed process could `unlink` / `rmdir`
+  (and rename away) any file or directory its uid could, outside every
+  unveiled path. Both are now handled and given by a `c` grant, the one that
+  can already create (and so replace) entries; read and write grants do not
+  delete. The rights are directory rights, so a file rule masks them out
+  (`FILE_BITS`). Every place Hull deletes or renames after phase 2 is under a
+  `c` grant: the fs atomic write's rename, SQLite's temp directory and
+  internal database, blob stores and the state directory.
+- **TCP connect.** `hull_unveil_handle_net_connect` (input) and
+  `hull_unveil_net_connect_handled` (result), as patch 0006 does for bind:
+  with the input set and Landlock ABI 4 or later, the ruleset handles
+  `LANDLOCK_ACCESS_NET_CONNECT_TCP` with no rule, so every TCP connect after
+  `unveil(NULL, NULL)` fails `EACCES`. `hl_sandbox_apply` sets it when the
+  policy declares no outbound network (`network_outbound` 0: no `hosts`, no
+  network database, KV or SSH). Accepting on the prebound listener and
+  sockets connected before the seal keep working. This is a port-free
+  all-or-nothing switch, not host authorization: an app that declares any
+  outbound destination keeps every TCP connect at the kernel level, and the
+  `hosts` allowlist stays the capability layer's.
+
+`IOCTL_DEV` (ABI 5) is still not handled. The `[sandbox] applied` line (now
+INFO) reports `connect: refused`, `allowed` (outbound declared) or `kernel`
+(Landlock below ABI 4). Gates: the "Landlock TCP connect refusal" and
+"Landlock delete confinement" cases in `tests/sandbox_violation.c` (Test 6)
+and the `connect:` checks in `tests/e2e_sandbox.sh` Tests 1 and 3.

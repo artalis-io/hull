@@ -87,11 +87,17 @@
 #define UNVEIL_WRITE \
   (LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_TRUNCATE)
 #define UNVEIL_EXEC (LANDLOCK_ACCESS_FS_EXECUTE)
+/* HULL PATCH 0007: deleting is a create-side right. Upstream handled neither
+ * REMOVE_FILE nor REMOVE_DIR (Landlock ABI 1), and a right the ruleset does
+ * not handle is allowed everywhere: a process could unlink or rmdir anything
+ * its uid could, outside every unveiled path. They are now handled, and a
+ * "c" grant (which can already create, so replace) gives them. */
 #define UNVEIL_CREATE                                             \
   (LANDLOCK_ACCESS_FS_MAKE_CHAR | LANDLOCK_ACCESS_FS_MAKE_DIR |   \
    LANDLOCK_ACCESS_FS_MAKE_REG | LANDLOCK_ACCESS_FS_MAKE_SOCK |   \
    LANDLOCK_ACCESS_FS_MAKE_FIFO | LANDLOCK_ACCESS_FS_MAKE_BLOCK | \
-   LANDLOCK_ACCESS_FS_MAKE_SYM)
+   LANDLOCK_ACCESS_FS_MAKE_SYM | LANDLOCK_ACCESS_FS_REMOVE_FILE | \
+   LANDLOCK_ACCESS_FS_REMOVE_DIR)
 
 /* HULL PATCH 0002: TRUNCATE is a file right (Landlock ABI >= 3; masked out by
  * State.fs_mask below that). Without it a write grant on an existing FILE
@@ -203,6 +209,11 @@ _Thread_local static struct {
 int hull_unveil_handle_net_bind;
 int hull_unveil_net_bind_handled;
 #define HULL_LANDLOCK_ACCESS_NET_BIND_TCP (1ULL << 0)
+/* HULL PATCH 0007: the same for TCP connect, set by a process that makes no
+ * outbound connection (Landlock ABI 4+). */
+int hull_unveil_handle_net_connect;
+int hull_unveil_net_connect_handled;
+#define HULL_LANDLOCK_ACCESS_NET_CONNECT_TCP (1ULL << 1)
 int hull_unveil_unsynced_threads;
 int hull_unveil_sync_mode;
 #if HULL_UNVEIL_TEST_NO_TSYNC
@@ -451,15 +462,24 @@ static int unveil_init(void) {
   };
   size_t attr_size = sizeof(attr.handled_access_fs);
   hull_unveil_net_bind_handled = 0;
+  hull_unveil_net_connect_handled = 0;
   if (hull_unveil_handle_net_bind && landlock_abi_version >= 4) {
     attr.handled_access_net = HULL_LANDLOCK_ACCESS_NET_BIND_TCP;
+    attr_size = sizeof(attr);
+  }
+  /* HULL PATCH 0007: and TCP connect, with no rule granting it. */
+  if (hull_unveil_handle_net_connect && landlock_abi_version >= 4) {
+    attr.handled_access_net |= HULL_LANDLOCK_ACCESS_NET_CONNECT_TCP;
     attr_size = sizeof(attr);
   }
   // [undocumented] landlock_create_ruleset() always returns o_cloexec
   //                assert(__sys_fcntl(rc, F_GETFD, 0) == FD_CLOEXEC);
   if ((rc = landlock_create_ruleset((const void *)&attr, attr_size, 0)) < 0)
     return -1;
-  hull_unveil_net_bind_handled = attr_size == sizeof(attr);
+  hull_unveil_net_bind_handled = attr_size == sizeof(attr) &&
+      (attr.handled_access_net & HULL_LANDLOCK_ACCESS_NET_BIND_TCP);
+  hull_unveil_net_connect_handled = attr_size == sizeof(attr) &&
+      (attr.handled_access_net & HULL_LANDLOCK_ACCESS_NET_CONNECT_TCP);
   // grant file descriptor a higher number that's less likely to interfere
   if ((fd = fcntl(rc, F_DUPFD_CLOEXEC, 100)) == -1) {
     return err_close(-1, rc);

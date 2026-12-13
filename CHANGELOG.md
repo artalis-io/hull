@@ -10,6 +10,16 @@ release-artifact layout).
 
 ### Security
 
+- **Linux sandbox: no deleting outside create grants, no TCP connect without declared outbound
+  network.** Landlock handled neither deletion nor TCP connect, so after the sandbox a process could
+  still `unlink` / `rmdir` anything its user could, and a server whose manifest declares no outbound
+  host could still open TCP connections anywhere. Deletion now needs a create grant on the
+  directory (every place Hull deletes or renames already has one), and an app that declares no
+  outbound network (`hosts`, a network database, KV or SSH) gets every TCP connect refused by the
+  kernel (Landlock ABI 4+, Linux 6.7+). The `[sandbox] applied` line is now logged at INFO and
+  reports `connect:` beside `bind:`, so the effective posture is visible without `-l debug`
+  (vendor/pledge HULL PATCH 0007).
+
 - **No core dumps of a Hull process by default.** The process holds every secret the app uses
   (`secrets`, database passwords, TLS keys, the code-cache key), and nothing kept it out of core
   files or stopped another process of the same user reading its memory. Both runners now set the

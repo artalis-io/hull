@@ -551,12 +551,34 @@ path in every case.
 **Allowed pledge promises:** `stdio inet rpath wpath cpath flock dns` (dns only if hosts declared). Notably absent: `prot_exec`, `exec`, `proc`. These grant the very syscalls Hull's W^X policy forbids.
 
 **CVE classes prevented:**
-- Arbitrary file access outside declared paths
+- Arbitrary file access outside declared paths (read, write, create, and since
+  pledge patch 0007 delete / rename away)
 - Privilege escalation via undeclared syscalls
 - Shell escape / command injection (no `exec` pledge)
-- Network exfiltration to undeclared hosts
+- Outbound TCP from an app that declares no outbound network (Landlock ABI 4+);
+  not destination-level isolation - see "What the kernel enforces for outbound
+  network" below
 - Device access, mount, ptrace, raw sockets
 - Runtime native code injection (no `prot_exec` pledge; `memfd_create` blocked)
+
+**What the kernel enforces for outbound network (Linux).** The guarantee is
+coarse, and it is stated here exactly because it is easy to overstate:
+
+| The app declares | Kernel-enforced (survives a compromise of native code in the Hull process) | Capability layer only (holds while Hull's own code is intact) |
+|---|---|---|
+| No outbound network: no `hosts`, no network database / KV DSN, no `ssh` grants | Every outbound TCP `connect` is refused (`EACCES`; Landlock `NET_CONNECT_TCP` handled with no rule, ABI 4+, Linux 6.7+). The process has `inet` only to accept on its prebound listener. On an older kernel the `[sandbox] applied` line says `connect: kernel` and nothing is refused at the kernel. | - |
+| Any outbound destination | Nothing destination-specific: the process may `connect` to any IPv4 / IPv6 address and port, and send UDP anywhere (`inet` promise). With outbound declared it also holds `unix` / `dns` / `netlink`, so it can reach any AF_UNIX socket its user can (pathname sockets are not mediated by Landlock; abstract ones are not scoped). | The `hosts` allowlist: which host names and IP literals `http.fetch`, `ws.connect`, SMTP, `db.open` / `kv.open` and SSH may reach. It matches the NAME, before DNS resolution; the resolved address is not checked again, so a name that resolves to a loopback, link-local or private address is reached. |
+| Any app | UDP sockets and UDP / AF_UNIX `bind` are not refused by Landlock (it has no rights for them); TCP `bind` after the prebound listener is refused (ABI 4+). | - |
+
+So declaring one outbound destination is not kernel-enforced destination-level
+isolation: a memory-corruption exploit inside the process can connect anywhere
+once any outbound host is declared. Destination-level enforcement needs either a
+separate process that owns outbound sockets (a network broker, the way commands
+go through the command broker) or host-level policy outside Hull (network
+namespaces, cgroup / systemd `IPAddressDeny=` / `IPAddressAllow=` from the CIDR
+grants, a firewall); neither is implemented. On macOS the Seatbelt profile is the
+same shape: no `network-outbound` when nothing outbound is declared, an
+unfiltered `(allow network-outbound)` when anything is.
 
 ### Cosmopolitan APE (cosmocc)
 
