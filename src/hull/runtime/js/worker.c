@@ -242,11 +242,15 @@ static HlJsWorkerCtx *get_js_worker_rt(void)
 /* The stack this pool thread has, in bytes, or 0 when unknown. Keel's pool
  * and the poll backend's start their threads with the platform default -
  * 512 KiB plus on macOS, 8 MiB on glibc, 128 KiB on musl. */
+/* The calling thread's stack size, or 0 when it cannot be read reliably.
+ * Not on cosmo: what pthread_getattr_np reports there for a pool thread left
+ * QuickJS too little for a 200-deep recursion once the margin was taken off,
+ * so cosmo keeps the app's limit (unclamped, as before). */
 static size_t js_worker_thread_stack(void)
 {
 #if defined(__APPLE__)
     return pthread_get_stacksize_np(pthread_self());
-#elif defined(__linux__) || defined(__COSMOPOLITAN__)
+#elif defined(__linux__) && !defined(__COSMOPOLITAN__)
     pthread_attr_t a;
     size_t sz = 0;
     if (pthread_getattr_np(pthread_self(), &a) != 0)
