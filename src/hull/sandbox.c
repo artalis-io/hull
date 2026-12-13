@@ -38,7 +38,7 @@
 #include <sys/resource.h>   /* RLIMIT_CORE (hl_sandbox_no_core_dumps) */
 #include <sys/stat.h>
 #include <sys/types.h>
-#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+#if defined(__linux__) || defined(__COSMOPOLITAN__)
 #include <sys/prctl.h>      /* PR_SET_DUMPABLE */
 #endif
 #include <time.h>      /* tzset (hl_sandbox_preload_tz) */
@@ -1298,6 +1298,13 @@ void hl_sandbox_preload_tz(void)
 int hl_sandbox_no_core_dumps(void)
 {
     int rc = 0;
+#if defined(__COSMOPOLITAN__)
+    /* Windows has no core files of this kind (crash dumps are Windows
+     * Error Reporting's) and no RLIMIT_CORE: nothing to set, and a WARN
+     * on every start of an APE there said only that. */
+    if (IsWindows())
+        return 0;
+#endif
     struct rlimit none = { 0, 0 };
     if (setrlimit(RLIMIT_CORE, &none) != 0) {
         log_warn("[sandbox] could not set the core file size limit to 0");
@@ -1305,6 +1312,12 @@ int hl_sandbox_no_core_dumps(void)
     }
 #if defined(__linux__) && !defined(__COSMOPOLITAN__)
     if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) {
+        log_warn("[sandbox] could not make the process non-dumpable");
+        rc = -1;
+    }
+#elif defined(__COSMOPOLITAN__)
+    /* An APE on a Linux kernel: the same flag, through cosmo's prctl. */
+    if (IsLinux() && prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) {
         log_warn("[sandbox] could not make the process non-dumpable");
         rc = -1;
     }
