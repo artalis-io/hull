@@ -350,10 +350,11 @@ extern atomic_uint _pthread_count;
  *
  * Two things follow from getting this right, beyond the log being true. The
  * "kernel sandbox not available on this platform" path - which already exists
- * for exactly this case - becomes the one taken; and a manifest asking for W^X
- * enforcement FAILS CLOSED there, instead of being accepted with nothing
- * behind it. The C capability layer is untouched and remains the enforcement
- * boundary on such hosts, as it is on any platform without a kernel backend.
+ * for exactly this case - becomes the one taken; there Hull logs one WARN
+ * (naming W^X too when the manifest asks for it) and runs, rather than
+ * announcing a confinement it does not have. The C capability layer is
+ * untouched and remains the enforcement boundary on such hosts, as it is on
+ * any platform without a kernel backend.
  */
 static int sb_supported(void) { return IsLinux() || IsOpenbsd(); }
 
@@ -446,16 +447,18 @@ static int unveil(const char *p, const char *perm)
 
 static int sb_supported(void) { return 1; }
 
-/* ── Hardened Runtime probe (release-only fail-closed) ─────────────
+/* ── Hardened Runtime probe ───────────────────────────────────────
  *
  * `csops` is a private but stable syscall used by Apple's own services
- * to read code-signing flags. We use it to verify Hardened Runtime is
- * active when wx_enforced is set.
+ * to read code-signing flags. We use it to check whether Hardened
+ * Runtime is active when wx_enforced is set.
  *
- * In DEBUG builds we warn but allow startup (locally-built binaries are
- * never signed with Hardened Runtime). In release builds the absence
- * of Hardened Runtime is treated as a fail-closed condition, because
- * the signed gethull.dev release binary always carries it.
+ * Without HL_RELEASE_BUILD a missing Hardened Runtime is only a DEBUG
+ * line. With it, startup is refused. No build defines HL_RELEASE_BUILD
+ * today (no Makefile, mk/ or workflow sets it), and the released macOS
+ * binaries and `hull build` apps are ad-hoc linker-signed only, with
+ * no Hardened Runtime, so the refusing branch is not compiled into any
+ * shipped binary.
  *
  * CS_HARD  (0x0100) - Hardened Runtime in effect (kill invalid)
  * CS_KILL  (0x0200) - kill the process on invalid signature
@@ -1034,24 +1037,28 @@ static int seatbelt_build_profile(const HlSandboxPolicy *policy,
         }
     }
 
-    /* W^X on macOS is enforced by three other layers, not by an SBPL
+    /* W^X on macOS rests on two other layers, not on an SBPL
      * `(deny dynamic-code-generation)` clause:
      *   1. WAMR is built without WASM_ENABLE_JIT / WASM_ENABLE_FAST_JIT
      *      (the _Static_assert in src/hull/cap/wasm.c fails the build
      *      if either is ever turned on). The interpreter and AOT paths
      *      never allocate PROT_EXEC pages from guest code.
      *   2. Lua and QuickJS have no JIT.
-     *   3. The signed release binary uses Hardened Runtime and lacks
-     *      the `cs.allow-jit` / `cs.allow-unsigned-executable-memory`
-     *      entitlements. The kernel refuses any RWX mapping without
-     *      them. `hl_macos_hardened_runtime_active()` above fails
-     *      closed in `HL_RELEASE_BUILD` if the runtime is missing.
      *
-     * We deliberately do NOT add `(deny dynamic-code-generation)`:
-     * WAMR uses `MAP_JIT` on macOS/arm64 for non-executable linear
-     * memory housekeeping (posix_memmap.c). Denying it crashes the
-     * runtime even though no code is being generated. See
-     * docs/security.md §4 (macOS) for the full rationale. */
+     * Hardened Runtime is NOT one of the layers today: released macOS
+     * binaries and `hull build` apps are ad-hoc linker-signed only
+     * (no Hardened Runtime, no entitlements, not notarized), and no
+     * build defines HL_RELEASE_BUILD, so the check in hl_sandbox_apply
+     * only logs. Enabling Hardened Runtime would need the
+     * `cs.allow-jit` entitlement (or a WAMR change to use MAP_JIT only
+     * for code): WAMR's os_mmap adds MAP_JIT to every mapping on
+     * macOS/arm64 (posix_memmap.c) and writes AOT code by toggling
+     * pthread_jit_write_protect_np, and MAP_JIT fails with EINVAL
+     * under Hardened Runtime without that entitlement.
+     *
+     * We deliberately do NOT add `(deny dynamic-code-generation)`
+     * for the same reason: WAMR's MAP_JIT mappings would be refused.
+     * See docs/security.md §4 (macOS). */
 
     #undef SBPL_LIT
     #undef SBPL_FMT
@@ -1442,8 +1449,8 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
      *
      * When wx_enforced=1 (the default posture set by
      * hl_sandbox_policy_from_manifest), refuse any manifest that
-     * opts into JIT / runtime codegen / dlopen, AND refuse to start
-     * on platforms without a kernel sandbox.
+     * opts into JIT / runtime codegen / dlopen. A host without a
+     * kernel sandbox is not refused: it logs a WARN and runs (below).
      *
      * The escape hatch is `--no-sandbox`, which causes main.c to
      * skip this function entirely and log a warning. We do NOT add
@@ -1542,14 +1549,16 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
 #endif
 
 #ifdef __APPLE__
-    /* ── macOS: Hardened Runtime check (release-only fail-closed) ─
+    /* ── macOS: Hardened Runtime check ─────────────────────────────
      *
-     * The signed gethull.dev release binary always has Hardened
-     * Runtime active and is built with -DHL_RELEASE_BUILD. A locally
-     * `make`-built binary is unsigned and lacks Hardened Runtime -
-     * we degrade to a warning there so dev/test workflows continue
-     * to run with the sandbox enabled. CI sets HL_RELEASE_BUILD to
-     * make the missing Hardened Runtime fail-closed. */
+     * The HL_RELEASE_BUILD branch refuses to start without Hardened
+     * Runtime, but no build defines HL_RELEASE_BUILD today (no
+     * Makefile, mk/, workflow or script sets it), so that branch is
+     * not compiled into any shipped binary. Released macOS binaries
+     * and `hull build` apps are ad-hoc linker-signed only, without
+     * Hardened Runtime, and take the DEBUG-line branch. Turning
+     * Hardened Runtime on would need the `cs.allow-jit` entitlement
+     * for WAMR (see the W^X note in the Seatbelt profile builder). */
     if (policy->wx_enforced && !hl_macos_hardened_runtime_active()) {
 #ifdef HL_RELEASE_BUILD
         log_error("[sandbox] Hardened Runtime not active and W^X is enforced "
@@ -1562,7 +1571,8 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
          * `hull build` links is ad-hoc signed by ld64, so the line fired on
          * every start of every built app and its operator can do nothing
          * about it at run time. Signing with --options=runtime is a
-         * distribution step (docs/security.md "Hardened Runtime"), and
+         * distribution step Hull's release pipeline does not perform
+         * today (docs/security.md "Hardened Runtime"), and
          * scripts/check_hardening.sh reports it. A line that reports a real
          * loss of confinement (no kernel sandbox, DEGRADED) stays WARN. */
         log_debug("[sandbox] Hardened Runtime not active (binary not signed "

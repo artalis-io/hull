@@ -138,10 +138,10 @@ void hl_lua_make_request(lua_State *L, KlHttpRequest *req,
 {
     lua_newtable(L);
 
-    /* method (Keel stores as string).  All reads via kl_http_request_*
-     * accessors so they route through req->sealed (mprotect-RO) when
-     * KEEL_SEAL_REQUEST=1 is in the Keel build, or fall back to direct
-     * fields otherwise.  See vendor/keel/include/keel/http_request.h. */
+    /* method (Keel stores as string).  Read directly from the request
+     * fields: Keel 3.x has no sealed request snapshot (KEEL_SEAL_REQUEST
+     * is gone, docs/security.md §4e).  See
+     * vendor/keel/include/keel/http_request.h. */
     const char *m = req->method;
     if (m)
         lua_pushlstring(L, m, req->method_len);
