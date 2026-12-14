@@ -1610,10 +1610,18 @@ static int hl_serve_init_app_context(HlServerState *s)
      * If the manifest later declares compute: false, we NULL it out. */
     if (!wasm_cache_ok) {
         int wrc = hl_cap_wasm_init(&wasm_cache);
-        if (wrc == 0)
+        if (wrc == 0) {
+            /* A built binary's AOT modules are mapped now: the phase-1
+             * sandbox below refuses executable memory, and a module first
+             * loaded after it killed the process (hl_cap_wasm_preload_aot). */
+            extern const HlEntry hl_app_entries[];
+            HlVfs wvfs;
+            hl_vfs_init(&wvfs, hl_app_entries, s->app_dir);
             wasm_cache_ok = 1;
-        else if (wrc < 0)
+            (void)hl_cap_wasm_preload_aot(&wasm_cache, &wvfs);
+        } else if (wrc < 0) {
             log_warn("[hull:c] WAMR init failed - compute.call() unavailable");
+        }
         /* wrc > 0 (HL_CAP_WASM_ABSENT): WASM feature not composed - quiet. */
     }
 #endif
@@ -2428,6 +2436,8 @@ static int hl_serve_wire_caps(HlServerState *s)
             admit = !s->manifest.present || s->manifest.compute;
         if (!admit) {
             rt->wasm_cache = NULL;
+            /* The AOT mapped before the sandbox will not be used. */
+            hl_cap_wasm_preload_drop(&wasm_cache);
             log_debug("[hull:c] compute not declared - compute.* disabled");
         }
     }

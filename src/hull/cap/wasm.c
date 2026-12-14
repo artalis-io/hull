@@ -64,7 +64,15 @@ _Static_assert(HL_WASM_CALLBACK_BUF_SIZE <= 65536,
  *
  * If a future Makefile change enables either JIT macro, fail at compile
  * time so the policy violation is loud and immediate. See docs/security.md
- * §3.A "Inject native code at runtime" and §4 for context. */
+ * §3.A "Inject native code at runtime" and §4 for context.
+ *
+ * Loading an AOT artifact does map executable memory: WAMR's AOT loader
+ * maps the code RW, relocates it, then makes it RX (aot_loader.c). The
+ * Linux sandbox refuses executable mappings from phase 1 on (no prot_exec
+ * promise; a refusal kills the process), so a built binary maps its
+ * embedded AOT modules before phase 1 (hl_cap_wasm_preload_aot), and no
+ * AOT is mapped after that. Instantiating and calling a module maps no
+ * executable memory. */
 #if defined(WASM_ENABLE_JIT) && WASM_ENABLE_JIT != 0
 #error "Hull W^X policy forbids WAMR JIT. Build with WASM_ENABLE_JIT=0."
 #endif
@@ -760,6 +768,15 @@ int hl_cap_wasm_init(HlWasmCache *cache)
         cache->native_arena = NULL;
         return -1;
     }
+    if (pthread_cond_init(&cache->preload_cond, NULL) != 0) {
+        log_error("[wasm] condition variable init failed");
+        pthread_mutex_destroy(&cache->pool_mutex);
+        wasm_runtime_destroy();
+        sh_seal_arena_destroy(arena);
+        free(arena);
+        cache->native_arena = NULL;
+        return -1;
+    }
     cache->initialized = 1;
     log_debug("[wasm] WAMR runtime initialized (native symbols sealed)");
     return 0;
@@ -783,10 +800,18 @@ void hl_cap_wasm_destroy(HlWasmCache *cache)
         pthread_mutex_destroy(&m->mutex);
     }
     cache->count = 0;
+    /* Preloaded AOT modules no load adopted. */
+    for (int i = 0; i < cache->preloaded_count; i++) {
+        if (cache->preloaded[i].module)
+            wasm_runtime_unload((wasm_module_t)cache->preloaded[i].module);
+        free(cache->preloaded[i].buf);
+    }
+    cache->preloaded_count = 0;
     cache->initialized = 0;
     struct HlWasmRetainedSpans *left = retained_spans_retry(cache);
     pthread_mutex_unlock(&cache->pool_mutex);
 
+    pthread_cond_destroy(&cache->preload_cond);
     pthread_mutex_destroy(&cache->pool_mutex);
     wasm_runtime_destroy();
     retained_spans_release(left);
@@ -836,6 +861,228 @@ static int aot_stamp_usable(const char *name, const uint8_t *buf, size_t len)
     return 0;
 }
 
+/* ── AOT preload (before the kernel sandbox) ───────────────────────── */
+
+/* Index of name in the preload table, or -1. pool_mutex held. */
+static int preload_find(const HlWasmCache *cache, const char *name)
+{
+    for (int i = 0; i < cache->preloaded_count; i++)
+        if (strcmp(cache->preloaded[i].name, name) == 0)
+            return i;
+    return -1;
+}
+
+/* Add an entry in state st (pool_mutex held). Full table: not recorded;
+ * the load then finds no entry and refuses the AOT all the same. */
+static void preload_add_locked(HlWasmCache *cache, const char *name,
+                               HlWasmPreloadState st, void *module,
+                               uint8_t *buf, uint32_t buf_len,
+                               const char *why)
+{
+    if (cache->preloaded_count >= HL_WASM_CACHE_MAX)
+        return;
+    HlWasmPreloaded *p = &cache->preloaded[cache->preloaded_count];
+    memset(p, 0, sizeof(*p));
+    snprintf(p->name, sizeof(p->name), "%s", name);
+    p->state = st;
+    p->module = module;
+    p->buf = buf;
+    p->buf_len = buf_len;
+    if (why)
+        snprintf(p->why, sizeof(p->why), "%s", why);
+    cache->preload_busy[cache->preloaded_count] = 0;
+    cache->preloaded_count++;
+}
+
+/* How a load that adopted a preload hands it back. */
+typedef enum {
+    PRELOAD_PUT_BACK,   /* not used up (the run ran out of time): keep it,
+                         * since it cannot be mapped again after the sandbox */
+    PRELOAD_ADOPTED,    /* the cache owns the module now: drop the entry */
+    PRELOAD_REFUSE,     /* refused: keep a tombstone so every later load
+                         * reports the same, never another engine */
+} PreloadRelease;
+
+/* Release an adopted entry. For PRELOAD_REFUSE the caller frees the module
+ * and buffer AFTER this (the entry no longer points at them). Wakes loads
+ * waiting for the name. */
+static void preload_release(HlWasmCache *cache, const char *name,
+                            PreloadRelease how, const char *why)
+{
+    pthread_mutex_lock(&cache->pool_mutex);
+    int i = preload_find(cache, name);
+    if (i >= 0) {
+        HlWasmPreloaded *p = &cache->preloaded[i];
+        cache->preload_busy[i] = 0;
+        if (how == PRELOAD_ADOPTED) {
+            int last = cache->preloaded_count - 1;
+            cache->preloaded[i] = cache->preloaded[last];
+            cache->preload_busy[i] = cache->preload_busy[last];
+            memset(&cache->preloaded[last], 0, sizeof(cache->preloaded[last]));
+            cache->preload_busy[last] = 0;
+            cache->preloaded_count = last;
+        } else if (how == PRELOAD_REFUSE) {
+            p->state = HL_WASM_PRELOAD_REFUSED;
+            p->module = NULL;
+            p->buf = NULL;
+            p->buf_len = 0;
+            snprintf(p->why, sizeof(p->why), "%s", why ? why : "refused");
+        }
+    }
+    pthread_cond_broadcast(&cache->preload_cond);
+    pthread_mutex_unlock(&cache->pool_mutex);
+}
+
+/* Map one module's AOT bytes (an embedded entry) into the preload table.
+ * No guest code runs: wasm_runtime_load parses, maps and relocates. */
+static int preload_one(HlWasmCache *cache, const char *name,
+                       const uint8_t *data, size_t len, int as_wasm)
+{
+    if (validate_module_name(name) != 0 || len == 0 || len > UINT32_MAX)
+        return 0;
+    pthread_mutex_lock(&cache->pool_mutex);
+    int have = preload_find(cache, name) >= 0 || cache_find(cache, name);
+    int full = cache->preloaded_count >= HL_WASM_CACHE_MAX;
+    pthread_mutex_unlock(&cache->pool_mutex);
+    if (have)
+        return 0;
+    if (full) {
+        log_error("[wasm] too many AOT modules to preload (max %d): '%s' "
+                  "runs its .wasm, if any", HL_WASM_CACHE_MAX, name);
+        return 0;
+    }
+    if (as_wasm ? hl_aot_stamp_check(data, len) != HL_AOT_STAMP_OK
+                : !aot_stamp_usable(name, data, len)) {
+        /* .aot.<arch>: logged, and the module's .wasm runs instead. AOT
+         * saved as compute/<name>.wasm has no bytecode to fall back to. */
+        if (as_wasm)
+            log_error("[wasm] refusing module '%s': compute/%s.wasm holds AOT "
+                      "code without the current Hull wamrc stamp (terminate "
+                      "check and software bounds checks). Ship WebAssembly "
+                      "bytecode as .wasm, and AOT compiled by Hull's wamrc as "
+                      ".aot.<arch>", name, name);
+        pthread_mutex_lock(&cache->pool_mutex);
+        preload_add_locked(cache, name,
+                           as_wasm ? HL_WASM_PRELOAD_REFUSED
+                                   : HL_WASM_PRELOAD_FALLBACK, NULL, NULL, 0,
+                           as_wasm ? "its compute/<name>.wasm holds AOT code "
+                                     "without the current Hull wamrc stamp"
+                                   : NULL);
+        pthread_mutex_unlock(&cache->pool_mutex);
+        return 0;
+    }
+    /* Raw malloc: WAMR borrows the buffer for the module's life. */
+    uint8_t *buf = malloc(len);
+    if (!buf)
+        return 0;
+    memcpy(buf, data, len);
+    char error_buf[256];
+    error_buf[0] = '\0';
+    wasm_module_t module = wasm_runtime_load(buf, (uint32_t)len, error_buf,
+                                             sizeof(error_buf));
+    if (!module) {
+        log_error("[wasm] failed to load AOT module '%s': %s", name,
+                  error_buf);
+        free(buf);
+        char why[128];
+        snprintf(why, sizeof(why), "its AOT code failed to load: %s",
+                 error_buf);
+        pthread_mutex_lock(&cache->pool_mutex);
+        preload_add_locked(cache, name, HL_WASM_PRELOAD_REFUSED, NULL, NULL,
+                           0, why);
+        pthread_mutex_unlock(&cache->pool_mutex);
+        return 0;
+    }
+    pthread_mutex_lock(&cache->pool_mutex);
+    int added = cache->preloaded_count < HL_WASM_CACHE_MAX;
+    if (added)
+        preload_add_locked(cache, name, HL_WASM_PRELOAD_MAPPED, module, buf,
+                           (uint32_t)len, NULL);
+    pthread_mutex_unlock(&cache->pool_mutex);
+    if (!added) {
+        wasm_runtime_unload(module);
+        free(buf);
+        return 0;
+    }
+    return 1;
+}
+
+int hl_cap_wasm_preload_aot(HlWasmCache *cache, const struct HlVfs *app_vfs)
+{
+    if (!cache || !cache->initialized)
+        return 0;
+    const char *arch = wasm_arch_suffix();
+    if (!arch || !app_vfs || !hl_vfs_embedded(app_vfs))
+        return 0;
+
+    char suffix[32];
+    snprintf(suffix, sizeof(suffix), ".aot.%s", arch);
+    const size_t slen = strlen(suffix);
+    const HlEntry *first = NULL;
+    int n = hl_vfs_prefix(app_vfs, "compute/", &first);
+    int loaded = 0;
+    for (int i = 0; i < n; i++) {
+        const HlEntry *e = &first[i];
+        if (!e->name || !e->data || e->len == 0)
+            continue;
+        const char *base = e->name + strlen("compute/");
+        size_t blen = strlen(base);
+        char name[256];
+        if (blen > slen && strcmp(base + blen - slen, suffix) == 0) {
+            /* compute/<name>.aot.<arch> */
+            size_t nlen = blen - slen;
+            if (nlen >= sizeof(name) || memchr(base, '/', nlen))
+                continue;
+            memcpy(name, base, nlen);
+            name[nlen] = '\0';
+        } else if (blen > 5 && strcmp(base + blen - 5, ".wasm") == 0 &&
+                   e->len >= 4 &&
+                   hl_aot_le32((const uint8_t *)e->data) == HL_AOT_FILE_MAGIC) {
+            /* AOT bytes saved as compute/<name>.wasm (embedded only under
+             * --trust-prebuilt-aot); a real .aot.<arch> takes precedence. */
+            size_t nlen = blen - 5;
+            if (nlen >= sizeof(name) || memchr(base, '/', nlen))
+                continue;
+            memcpy(name, base, nlen);
+            name[nlen] = '\0';
+            char aot_name[512];
+            snprintf(aot_name, sizeof(aot_name), "compute/%s%s", name, suffix);
+            if (hl_vfs_find(app_vfs, aot_name))
+                continue;
+        } else {
+            continue;
+        }
+        loaded += preload_one(cache, name, (const uint8_t *)e->data, e->len,
+                              blen > slen && strcmp(base + blen - slen,
+                                                    suffix) == 0 ? 0 : 1);
+    }
+    if (loaded)
+        log_info("[wasm] preloaded %d AOT module%s before the sandbox", loaded,
+                 loaded == 1 ? "" : "s");
+    return loaded;
+}
+
+void hl_cap_wasm_preload_drop(HlWasmCache *cache)
+{
+    if (!cache || !cache->initialized)
+        return;
+    pthread_mutex_lock(&cache->pool_mutex);
+    for (int i = 0; i < cache->preloaded_count; i++) {
+        HlWasmPreloaded *p = &cache->preloaded[i];
+        if (cache->preload_busy[i] || p->state != HL_WASM_PRELOAD_MAPPED ||
+            !p->module)
+            continue;
+        wasm_runtime_unload((wasm_module_t)p->module);
+        free(p->buf);
+        p->module = NULL;
+        p->buf = NULL;
+        p->buf_len = 0;
+        p->state = HL_WASM_PRELOAD_REFUSED;
+        snprintf(p->why, sizeof(p->why), "compute is not declared");
+    }
+    pthread_mutex_unlock(&cache->pool_mutex);
+}
+
 int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
                      const struct HlVfs *app_vfs, const char *app_dir)
 {
@@ -862,31 +1109,65 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
     uint32_t buf_len = 0;
     int is_aot = 0;
     int aot_refused = 0;   /* an AOT artifact was found but lacks the stamp */
+    wasm_module_t module = NULL;
+    int adopted = 0;       /* module + buf came from the preload table */
 
-    /* 1. Try AOT from VFS: compute/<name>.aot.<arch> */
+    /* 0. A module mapped before the sandbox (hl_cap_wasm_preload_aot). A
+     * load of the same name in progress (its probe runs unlocked) holds
+     * the entry: wait for it to finish, put it back, or refuse it. */
+    pthread_mutex_lock(&cache->pool_mutex);
+    for (;;) {
+        if (cache_find(cache, name)) {
+            pthread_mutex_unlock(&cache->pool_mutex);
+            return 0;
+        }
+        int pi = preload_find(cache, name);
+        if (pi < 0)
+            break;
+        HlWasmPreloaded *pe = &cache->preloaded[pi];
+        if (pe->state == HL_WASM_PRELOAD_REFUSED) {
+            char why[128];
+            snprintf(why, sizeof(why), "%s", pe->why);
+            pthread_mutex_unlock(&cache->pool_mutex);
+            log_error("[wasm] module '%s' is unavailable: %s", name, why);
+            return HL_WASM_ERR_LOAD;
+        }
+        if (pe->state == HL_WASM_PRELOAD_FALLBACK) {
+            aot_refused = 1;   /* stamp refused at preload (logged then) */
+            break;
+        }
+        if (!cache->preload_busy[pi]) {
+            cache->preload_busy[pi] = 1;
+            module = (wasm_module_t)pe->module;
+            buf = pe->buf;
+            buf_len = pe->buf_len;
+            is_aot = 1;
+            adopted = 1;
+            break;
+        }
+        pthread_cond_wait(&cache->preload_cond, &cache->pool_mutex);
+    }
+    pthread_mutex_unlock(&cache->pool_mutex);
+
+    /* 1. AOT the preload did not map (compute/<name>.aot.<arch>) is never
+     * mapped here: after the sandbox it killed the process, and a cache
+     * that missed the preload must fail closed, not map. The module runs
+     * its .wasm, or is refused. */
     const char *arch = wasm_arch_suffix();
-    if (arch && app_vfs) {
+    if (!adopted && !aot_refused && arch && app_vfs) {
         char aot_name[512];
         snprintf(aot_name, sizeof(aot_name), "compute/%s.aot.%s", name, arch);
         const HlEntry *e = hl_vfs_find(app_vfs, aot_name);
-        if (e && e->data && e->len > 0 &&
-            !aot_stamp_usable(name, (const uint8_t *)e->data, e->len)) {
+        if (e && e->data && e->len > 0) {
+            log_error("[wasm] module '%s': its AOT code was not mapped before "
+                      "the sandbox (hl_cap_wasm_preload_aot) and is never "
+                      "mapped after it", name);
             aot_refused = 1;
-        } else if (e && e->data && e->len > 0) {
-            /* Raw malloc required: wasm_runtime_load takes ownership and calls free() */
-            buf = malloc(e->len);
-            if (buf) {
-                memcpy(buf, e->data, e->len);
-                buf_len = e->len;
-                is_aot = 1;
-                log_debug("[wasm] loaded AOT module '%s' from VFS (%u bytes)",
-                          name, buf_len);
-            }
         }
     }
 
     /* 2. Try WASM from VFS: compute/<name>.wasm */
-    if (!buf && app_vfs) {
+    if (!adopted && !buf && app_vfs) {
         char wasm_name[512];
         snprintf(wasm_name, sizeof(wasm_name), "compute/%s.wasm", name);
         const HlEntry *e = hl_vfs_find(app_vfs, wasm_name);
@@ -919,7 +1200,7 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
      * which compiles it with its own wamrc. */
 
     /* 3. Filesystem WASM fallback: <app_dir>/compute/<name>.wasm */
-    if (!buf && disk_ok && app_dir) {
+    if (!adopted && !buf && disk_ok && app_dir) {
         /* Opened under the app root (audit 24): a plain fopen followed a
          * symlink anywhere, blocked on a FIFO, and took any file type. The
          * module loaders' containment re-roots a symlink and refuses a
@@ -1013,23 +1294,18 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
      * bytecode to fall back to, so an unstamped one is refused. Only an
      * embedded one gets here (step 3 refuses one read from disk), which a
      * build embeds only under --trust-prebuilt-aot. */
+    /* AOT bytes saved as compute/<name>.wasm that the preload did not map
+     * (stamp refused, or not embedded): never mapped here either. */
     if (!is_aot && buf_len >= 4 && hl_aot_le32(buf) == HL_AOT_FILE_MAGIC) {
-        if (hl_aot_stamp_check(buf, buf_len) != HL_AOT_STAMP_OK) {
-            log_error("[wasm] refusing module '%s': compute/%s.wasm holds AOT "
-                      "code without the current Hull wamrc stamp (terminate "
-                      "check and software bounds checks). Ship "
-                      "WebAssembly bytecode as .wasm, and AOT compiled by "
-                      "Hull's wamrc as .aot.<arch>", name, name);
-            free(buf);
-            return HL_WASM_ERR_LOAD;
-        }
-        is_aot = 1;
+        log_error("[wasm] refusing module '%s': compute/%s.wasm holds AOT "
+                  "code that was not mapped before the sandbox", name, name);
+        free(buf);
+        return HL_WASM_ERR_LOAD;
     }
-
-    /* Load into WAMR */
+    /* Load into WAMR (an adopted preload is loaded already) */
     char error_buf[256];
-    wasm_module_t module = wasm_runtime_load(buf, buf_len,
-                                              error_buf, sizeof(error_buf));
+    if (!adopted)
+        module = wasm_runtime_load(buf, buf_len, error_buf, sizeof(error_buf));
     if (!module) {
         log_error("[wasm] failed to load module '%s': %s", name, error_buf);
         free(buf);
@@ -1072,6 +1348,9 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
                           "use the runtime's app heap; do not export malloc / "
                           "free (or __new / __retain / __release / __pin / "
                           "__unpin)", name, ex.name);
+                if (adopted)
+                    preload_release(cache, name, PRELOAD_REFUSE,
+                                    "it exports its own allocator function");
                 wasm_runtime_unload(module);
                 free(buf);
                 return HL_WASM_ERR_LOAD;
@@ -1096,6 +1375,10 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
         const uint64_t probe_full = hl_wasm_timeout_resolve(0);
         const uint64_t probe_ms = hl_run_deadline_clamp_ms(probe_full);
         if (probe_ms == 0) {
+            if (adopted) {
+                preload_release(cache, name, PRELOAD_PUT_BACK, NULL);
+                return HL_WASM_ERR_TIMEOUT;
+            }
             wasm_runtime_unload(module);
             free(buf);
             return HL_WASM_ERR_TIMEOUT;
@@ -1103,6 +1386,10 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
         const int probe_clamped = probe_ms < probe_full;
         HlWasmWatch watch = {0};
         if (hl_wasm_watch_arm(&watch, (uint32_t)probe_ms, NULL) != 0) {
+            if (adopted) {
+                preload_release(cache, name, PRELOAD_PUT_BACK, NULL);
+                return HL_WASM_ERR_INTERNAL;
+            }
             wasm_runtime_unload(module);
             free(buf);
             return HL_WASM_ERR_INTERNAL;
@@ -1153,6 +1440,10 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
         if (!tmp_inst && probe_clamped && wasm_is_timeout_exception(error_buf)) {
             log_warn("[wasm] module '%s': loading it ran past the run's "
                      "deadline", name);
+            if (adopted) {
+                preload_release(cache, name, PRELOAD_PUT_BACK, NULL);
+                return HL_WASM_ERR_TIMEOUT;
+            }
             wasm_runtime_unload(module);
             free(buf);
             return HL_WASM_ERR_TIMEOUT;
@@ -1162,6 +1453,10 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
         if (!tmp_inst && wasm_is_timeout_exception(error_buf)) {
             log_error("[wasm] module '%s': its start function did not finish "
                       "within the compute timeout", name);
+            if (adopted)
+                preload_release(cache, name, PRELOAD_REFUSE,
+                                "its start function did not finish within "
+                                "the compute timeout");
             wasm_runtime_unload(module);
             free(buf);
             return HL_WASM_ERR_LOAD;
@@ -1178,6 +1473,7 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
         /* WAMR ownership: wasm_runtime_load borrows buf; wasm_runtime_unload
          * releases the module but does NOT free buf - caller retains ownership.
          * Both unload and free are required here. */
+        if (adopted) preload_release(cache, name, PRELOAD_ADOPTED, NULL);
         wasm_runtime_unload(module);
         free(buf);
         return 0;
@@ -1186,6 +1482,8 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
     if (cache->count >= HL_WASM_CACHE_MAX) {
         pthread_mutex_unlock(&cache->pool_mutex);
         log_error("[wasm] module cache full (max %d)", HL_WASM_CACHE_MAX);
+        if (adopted)
+            preload_release(cache, name, PRELOAD_REFUSE, "module cache full");
         wasm_runtime_unload(module);
         free(buf);
         return HL_WASM_ERR_INTERNAL;
@@ -1204,6 +1502,9 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
     if (pthread_mutex_init(&cached->mutex, NULL) != 0) {
         pthread_mutex_unlock(&cache->pool_mutex);
         log_error("[wasm] per-module mutex init failed for '%s'", name);
+        if (adopted)
+            preload_release(cache, name, PRELOAD_REFUSE,
+                            "per-module mutex init failed");
         wasm_runtime_unload(module);
         free(buf);
         return HL_WASM_ERR_INTERNAL;
@@ -1211,6 +1512,8 @@ int hl_cap_wasm_load(HlWasmCache *cache, const char *name,
     cache->count++;
 
     pthread_mutex_unlock(&cache->pool_mutex);
+    if (adopted)
+        preload_release(cache, name, PRELOAD_ADOPTED, NULL);   /* cache owns it */
 
     log_info("[wasm] cached module '%s' (abi=%u, aot=%d, mem64=%d)",
              name, cached->abi_version, is_aot, detected_memory64);
