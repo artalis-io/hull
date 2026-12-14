@@ -146,6 +146,24 @@ typedef struct {
  * WAMR native-symbol table. */
 struct ShSealArena;
 
+/* An embedded AOT module mapped and relocated before the kernel sandbox
+ * (hl_cap_wasm_preload_aot): its code pages exist, nothing of it has run.
+ * The first hl_cap_wasm_load of the name adopts it. */
+typedef enum {
+    HL_WASM_PRELOAD_MAPPED = 0,  /* module mapped, waiting for its first load */
+    HL_WASM_PRELOAD_FALLBACK,    /* AOT unusable (stamp): run the .wasm */
+    HL_WASM_PRELOAD_REFUSED,     /* AOT failed to load, or was refused */
+} HlWasmPreloadState;
+
+typedef struct HlWasmPreloaded {
+    char      name[256];
+    void     *module;     /* wasm_module_t; NULL unless MAPPED */
+    uint8_t  *buf;        /* the bytes WAMR borrows; freed with the module */
+    uint32_t  buf_len;
+    HlWasmPreloadState state;
+    char      why[128];   /* REFUSED: the reason every later load reports */
+} HlWasmPreloaded;
+
 typedef struct HlWasmCache {
     HlWasmModule modules[HL_WASM_CACHE_MAX];
     int          count;
@@ -169,6 +187,16 @@ typedef struct HlWasmCache {
      * (audit 44): kept here, heap handles and mmap borrows included, and
      * retried by hl_cap_wasm_destroy. Guarded by pool_mutex. */
     struct HlWasmRetainedSpans *retained_spans;
+    /* AOT modules preloaded before the sandbox and not yet adopted, and
+     * the names whose AOT the preload or a load refused. AOT is mapped
+     * only by the preload (the Linux sandbox refuses executable mappings;
+     * a load after it killed the process). Guarded by pool_mutex. */
+    HlWasmPreloaded preloaded[HL_WASM_CACHE_MAX];
+    int          preloaded_count;
+    /* preloaded[i] taken by a load in progress (its ABI probe runs
+     * unlocked): another load of the same name waits on preload_cond. */
+    unsigned char preload_busy[HL_WASM_CACHE_MAX];
+    pthread_cond_t preload_cond;
 } HlWasmCache;
 
 /* ── Call options ──────────────────────────────────────────────────── */
@@ -402,7 +430,27 @@ int hl_cap_wasm_init(HlWasmCache *cache);
 void hl_cap_wasm_destroy(HlWasmCache *cache);
 
 /**
- * Pre-load a WASM module by name.
+ * Map and relocate every AOT module a built binary embeds
+ * (compute/<name>.aot.<arch>, and AOT bytes saved as compute/<name>.wasm),
+ * before the kernel sandbox: WAMR's AOT loader maps the code RW, then RX,
+ * and the Linux sandbox refuses executable mappings once applied, killing
+ * the process. Runs no guest code (the ABI probe stays at the first
+ * hl_cap_wasm_load, under the sandbox). AOT is mapped nowhere else: a
+ * module the preload did not map runs its .wasm in the interpreter, or is
+ * refused. A no-op without embedded app files (development never loads
+ * AOT). Call once, before hl_sandbox_apply_pledge.
+ * @return number of modules preloaded, or 0.
+ */
+int hl_cap_wasm_preload_aot(HlWasmCache *cache, const struct HlVfs *app_vfs);
+
+/**
+ * Unload the preloaded AOT modules no load adopted: the app's manifest does
+ * not admit compute, so none ever will.
+ */
+void hl_cap_wasm_preload_drop(HlWasmCache *cache);
+
+/**
+ * Load a WASM module by name (an AOT one only if preloaded).
  * Searches: VFS "compute/<name>.aot.<arch>" -> VFS "compute/<name>.wasm"
  *           -> filesystem fallback.
  * Returns 0 on success, negative on error.

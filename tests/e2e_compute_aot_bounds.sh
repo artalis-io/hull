@@ -70,7 +70,7 @@ else
 fi
 
 PORT=$((20180 + $$ % 300))
-( cd "$TMP/app" && "$BIN" -p "$PORT" --hull-no-sandbox -l debug >"$TMP/srv.log" 2>&1 ) &
+( cd "$TMP/app" && "$BIN" -p "$PORT" -l debug >"$TMP/srv.log" 2>&1 ) &
 PID=$!; sleep 2
 if ! kill -0 $PID 2>/dev/null; then
     fail "app binary failed to start"; cat "$TMP/srv.log"

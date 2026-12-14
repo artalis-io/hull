@@ -24,7 +24,8 @@ release-artifact layout).
   (`secrets`, database passwords, TLS keys, the code-cache key), and nothing kept it out of core
   files or stopped another process of the same user reading its memory. Both runners now set the
   core file size limit to 0 and, on Linux, make the process non-dumpable (`/proc/<pid>/mem` is
-  root's, ptrace attach is refused) before the sandbox applies. `--allow-core-dumps`
+  root's, ptrace attach is refused) before the sandbox applies. A cosmo APE on a Linux kernel gets
+  the core limit only; an APE on Windows has neither to set and does nothing. `--allow-core-dumps`
   (`--hull-allow-core-dumps` in a built binary) keeps both, for debugging.
 
 - **Completing an asynchronous operation never resumes another request inside the caller
@@ -122,6 +123,16 @@ release-artifact layout).
   headroom, and the `app.main` runner's own pool (the poll backend) gives its threads 8 MiB stacks.
   On macOS a server's workers therefore allow less recursion than its main thread until Keel's pool
   can size its threads.
+
+- **AOT compute modules run under the Linux sandbox.** A built binary with an AOT-compiled
+  `compute/` module was killed at its first `compute.call` (`pledge prot_exec for mmap`): WAMR's AOT
+  loader maps code RW then RX, and the sandbox refuses executable memory from its first phase on.
+  A built binary now maps its embedded AOT modules before the sandbox applies (no guest code runs
+  then); the first call adopts the mapped module, and AOT is mapped nowhere else: a module the
+  preload did not map runs its `.wasm`, or is refused, and a module refused once is refused the
+  same way every time. A server whose manifest does not admit compute unloads them. The AOT e2e
+  suites (`e2e_compute_aot_bounds`, `_memory64`, `_aot_shared_heap`, `_memops`, `e2e_spans_example`,
+  `_multi`, `_hugefile`, `e2e_stream_meta`, `e2e_aot_cache`) now run with the sandbox on.
 
 - **`hull deploy systemd` units start Hull.** The generated unit's `SystemCallFilter=@system-service`
   left out `seccomp` and `landlock_*` (systemd's `@sandbox` set), so Hull died with SIGSYS when it

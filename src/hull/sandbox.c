@@ -1302,6 +1302,13 @@ void hl_sandbox_preload_tz(void)
 int hl_sandbox_no_core_dumps(void)
 {
     int rc = 0;
+#if defined(__COSMOPOLITAN__)
+    /* Windows has no core files of this kind (crash dumps are Windows
+     * Error Reporting's) and no RLIMIT_CORE: nothing to set, and a WARN
+     * on every start of an APE there said only that. */
+    if (IsWindows())
+        return 0;
+#endif
     struct rlimit none = { 0, 0 };
     if (setrlimit(RLIMIT_CORE, &none) != 0) {
         log_warn("[sandbox] could not set the core file size limit to 0");
@@ -1313,6 +1320,8 @@ int hl_sandbox_no_core_dumps(void)
         rc = -1;
     }
 #endif
+    /* A cosmo APE on a Linux kernel gets only the core limit: cosmo's
+     * libc does not declare prctl in this build mode. */
     return rc;
 }
 
