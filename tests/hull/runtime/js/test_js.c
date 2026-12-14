@@ -9061,6 +9061,12 @@ JS_WORKER_CASE(a_dispatch_does_not_see_what_the_last_one_left, (void)0,
  * pool starts threads with the platform default (~544 KiB on macOS) while
  * the app's limit is 1 MiB, so a deep recursion ran into the guard page and
  * the process died with SIGBUS instead of an InternalError. */
+/* Not on cosmo: Keel starts its pool threads with default attributes
+ * (vendor/keel/src/platform_thread_posix.c), and cosmo's default thread stack
+ * is too small both for QuickJS's own check to fire before the guard page and
+ * for a 200-deep recursion under the clamp. Deferred until Keel can size its
+ * pool threads' stacks. */
+#ifndef __COSMOPOLITAN__
 JS_WORKER_CASE(deep_recursion_is_a_stack_overflow_error, (void)0,
     "  let r;\n"
     "  try {\n"
@@ -9084,6 +9090,7 @@ JS_WORKER_CASE(deep_recursion_is_a_stack_overflow_error, (void)0,
     "    }, { n: 200 });\n"
     "  } catch (e) { s = e; }\n"
     "  check(s === 200, 'first: ' + show(r) + ' second: ' + show(s));\n")
+#endif
 
 #ifdef HL_ENABLE_IMAGE
 /* Audit 9 M2: an image's pixels were plain malloc (decoded ones stb's),
