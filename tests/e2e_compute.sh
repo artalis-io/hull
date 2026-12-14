@@ -285,10 +285,12 @@ if [ -x "$WAMRC" ]; then
         head -c 200 "$AOTDIR/compute/echo.aot.$ARCH" > "$AOTDIR/compute/echo.aot.tmp"
         mv "$AOTDIR/compute/echo.aot.tmp" "$AOTDIR/compute/echo.aot.$ARCH"
         cat > "$AOTDIR/app.lua" << 'EOF'
+app.manifest({ modules = { "hull/http-server@1", "hull/compute@1" } })
 app.get("/health", function(req, res) res:json({ ok = true }) end)
 EOF
         mkdir -p "$AOTDIR/tests"
         cat > "$AOTDIR/tests/test_aot.lua" << 'EOF'
+local compute = require("hull.compute")
 test("compute.call echo ignores the committed AOT", function()
     local out, err = compute.call("echo", "aot test")
     assert(not err, "err: " .. tostring(err))
