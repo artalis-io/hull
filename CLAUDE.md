@@ -1571,7 +1571,7 @@ All vendored. No external dependencies:
 | SQLite | `vendor/sqlite/` | Embedded database |
 | mbedTLS | `vendor/mbedtls/` | TLS client |
 | TweetNaCl | `vendor/tweetnacl/` | Ed25519 + NaCl crypto |
-| pledge/unveil | `vendor/pledge/` | Linux kernel sandbox polyfill. **Patched in tree** (seven fixes, marked `HULL PATCH NNNN`: rseq allowed, TRUNCATE a file right, seccomp filters + the Landlock domain applied to every thread - audit 42, the termios2 ioctls glibc 2.42 uses under `tty`, no TCP bind after the seal - #1226, and no delete outside `c` grants nor TCP connect without declared outbound network - 0007); see [docs/pledge_patches.md](docs/pledge_patches.md) |
+| pledge/unveil | `vendor/pledge/` | Linux kernel sandbox polyfill. **Patched in tree** (eight fixes, marked `HULL PATCH NNNN`: rseq allowed, TRUNCATE a file right, seccomp filters + the Landlock domain applied to every thread - audit 42, the termios2 ioctls glibc 2.42 uses under `tty`, no TCP bind after the seal - #1226, and no delete outside `c` grants nor TCP connect without declared outbound network - 0007, and `PR_SET_MDWE` under `stdio` - 0008, which `hl_sandbox_apply` sets in phase 2 on native Linux so the kernel refuses any exec gain); see [docs/pledge_patches.md](docs/pledge_patches.md) |
 | log.c | `vendor/log.c/` | Logging |
 | sh_arena | `vendor/sh_arena/` | Arena allocator |
 | sh_json | `vendor/sh_json/` | Streaming JSON writer + arena-based parser |

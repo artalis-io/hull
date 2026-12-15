@@ -206,3 +206,20 @@ INFO) reports `connect: refused`, `allowed` (outbound declared) or `kernel`
 (Landlock below ABI 4). Gates: the "Landlock TCP connect refusal" and
 "Landlock delete confinement" cases in `tests/sandbox_violation.c` (Test 6)
 and the `connect:` checks in `tests/e2e_sandbox.sh` Tests 1 and 3.
+
+## Patch 0008 - PR_SET_MDWE under stdio
+
+`AllowPrctlStdio` admits `PR_SET_MDWE` (65) and `PR_GET_MDWE` (66), with two
+more jumps in the fragment (every offset re-derived; the comment lists the
+lines). Memory-deny-write-execute can only be set, never cleared - the
+kernel refuses to clear `PR_MDWE_REFUSE_EXEC_GAIN` once set - so admitting it
+grants no authority. It lets `hl_sandbox_apply` set it in phase 2, under the
+phase-1 filter, once the manifest is known: from then on the kernel refuses
+any mapping that is or becomes both writable and executable and any
+`mprotect` that adds `PROT_EXEC`, independently of the seccomp filter.
+Every legitimate executable mapping (the AOT preload, GPU device init)
+happens before phase 1. Kernels before 6.3 return `EINVAL` and the applied
+line says `mdwe: unsupported`. `tests/sandbox_violation.c` `test_mdwe`:
+under `pledge("stdio prot_exec")`, which lets seccomp pass the `mprotect`,
+the `prctl` succeeds and a write-then-exec `mprotect` fails `EACCES`; a
+control child without MDWE succeeds.
