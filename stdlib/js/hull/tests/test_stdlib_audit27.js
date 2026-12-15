@@ -89,12 +89,24 @@ await test("jobs.cleanup: fractional before / olderThan are accepted", async () 
     assertEq(jobs.get(id).status, "done", "ran");
     // A later job: cleanup keeps the newest row as a high-water mark (audit 44).
     jobs.enqueue("a27clean", {}, { queue: "a27later" });
-    assertEq(jobs.cleanup({ queue: "a27clean", olderThan: 0.5 }), 0, "young row kept");
-    assertEq(jobs.cleanup({ queue: "a27clean", olderThan: 0 }), 0, "olderThan 0 accepted");
     // Relative to the row's own updated_at (whole seconds): against time.now()
     // the row was deleted whenever a second ticked between the job finishing
-    // and this line, so the case failed now and then.
+    // and these lines, so the cases failed now and then (slow runners, ASan).
     const at = jobs.get(id).updatedAt;
+    // A fractional olderThan longer than the row's age: kept.
+    assertEq(jobs.cleanup({ queue: "a27clean", olderThan: time.now() - at + 2.5 }), 0,
+             "fractional olderThan accepted, young row kept");
+    // olderThan 0 is zero seconds, not unset (seven days; audit 27): the row
+    // goes once the clock is past its updated_at. Exact whenever no second
+    // ticks during the call; else only accepted.
+    {
+        const t0 = time.now();
+        const n = jobs.cleanup({ queue: "a27clean", olderThan: 0 });
+        const t1 = time.now();
+        if (t0 === t1) assertEq(n, t0 > at ? 1 : 0, "olderThan 0 is zero seconds");
+        else assertEq(n === 0 || n === 1, true, "olderThan 0 accepted");
+        if (n === 1) return;     /* deleted: the before cases below need the row */
+    }
     assertEq(jobs.cleanup({ queue: "a27clean", before: at - 0.5 }), 0,
              "before rounds up, row kept");
     assertEq(jobs.cleanup({ queue: "a27clean", before: time.now() + 1.5 }), 1,
