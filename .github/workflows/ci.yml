@@ -1217,8 +1217,9 @@ jobs:
           if grep -qE '\bSKIP\b' aotbounds.log; then
             echo "::error::AOT bounds e2e skipped (no embedded hull / no wamrc)"; exit 1
           fi
-          grep -qE "compute-aot-bounds: 6 passed, 0 failed" aotbounds.log \
-            || { echo "::error::AOT bounds e2e did not run its 6 checks to pass"; exit 1; }
+          # 7: the six AOT checks plus mdwe: on alongside them (Linux 6.3+).
+          grep -qE "compute-aot-bounds: 7 passed, 0 failed" aotbounds.log \
+            || { echo "::error::AOT bounds e2e did not run its 7 checks to pass"; exit 1; }
 
       - name: hull build of a Memory64 compute plugin E2E (#336, must NOT skip)
         timeout-minutes: 12
