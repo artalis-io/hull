@@ -105,7 +105,10 @@ assert "build wrote the binary"        [ -f "$BIN" ]
 if [ -f "$BIN" ]; then
     # Must be a static x86_64 ELF (cross-produced from the glibc host).
     assert "is an ELF x86-64 binary"   sh -c "file '$BIN' | grep -q 'ELF 64-bit.*x86-64'"
-    assert "is statically linked"      sh -c "file '$BIN' | grep -q 'statically linked'"
+    # Static either way: zig links a static PIE now that the app link asks for
+    # -pie on ELF (H5), which file(1) reports as "static-pie linked".
+    assert "is statically linked"      sh -c "file '$BIN' | grep -qE 'statically linked|static-pie linked'"
+    assert "is position-independent"   sh -c "file '$BIN' | grep -q 'static-pie linked'"
 
     # 4. RUN it inside Alpine (musl). --no-sandbox: an unprivileged container
     #    has no landlock, so pledge/unveil sealing fails (a container limit, not
