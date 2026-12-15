@@ -4,6 +4,10 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+# CI's umask (022): the scratch homes and caches below must not come out
+# group-writable, which Hull refuses as caches / a build result store (a
+# host whose umask is 0002 failed these checks; #1294).
+umask 022
 set -e
 
 HULL="${HULL:-build/hull}"

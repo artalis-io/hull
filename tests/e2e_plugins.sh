@@ -15,6 +15,10 @@
 #     the app's `hull test` leave the plugin out;
 #   - `hull test` of the plugin runs its transform against a stub host
 #     (test.run_transform / test.runTransform).
+# CI's umask (022): the scratch homes and caches below must not come out
+# group-writable, which Hull refuses as caches / a build result store (a
+# host whose umask is 0002 failed these checks; #1294).
+umask 022
 set -eu
 
 HULL=${HULL:-build/hull}
