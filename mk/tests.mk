@@ -1965,6 +1965,11 @@ e2e-sign-in-events: $(BUILDDIR)/hull
 e2e-sandbox: $(BUILDDIR)/hull
 	sh tests/e2e_sandbox.sh
 
+# Q1: Hull's real Seatbelt profile, probed with sandbox_check() against a live
+# server (macOS only; skips elsewhere).
+e2e-seatbelt: $(BUILDDIR)/hull
+	sh tests/e2e_seatbelt.sh
+
 e2e-examples: $(BUILDDIR)/hull
 	RUNTIME=$(RUNTIME) sh tests/e2e_examples.sh
 
