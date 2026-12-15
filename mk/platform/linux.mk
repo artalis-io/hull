@@ -19,6 +19,8 @@ PLEDGE_CFLAGS := -std=c11 $(HL_OPT) -w -D_GNU_SOURCE -I$(PLEDGE_DIR) $(DEPFLAGS)
 ifneq ($(findstring musl,$(shell $(CC) -dumpmachine 2>/dev/null)),)
 PLEDGE_CFLAGS += -D__O_TMPFILE=020000000
 endif
+# H4: hardened like every other vendored tree (VENDOR_HARDEN, Makefile).
+PLEDGE_CFLAGS += $(VENDOR_HARDEN)
 
 PLEDGE_SRCS := \
 	$(PLEDGE_DIR)/libc/calls/pledge.c \

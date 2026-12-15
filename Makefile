@@ -448,8 +448,31 @@ SH_JSON_CFLAGS   += $(DEPFLAGS)
 TWEETNACL_CFLAGS += $(DEPFLAGS)
 STB_CFLAGS       += $(DEPFLAGS)
 
+# ── Harden every vendored translation unit (H4) ──────────────────────
+# Vendored code was built `$(HL_OPT) -w` only: no stack protector, no
+# FORTIFY, none of the probed flags Hull's own code gets - and most of the
+# binary's text (QuickJS, Lua, SQLite, mbedTLS, WAMR) is vendored. The same
+# policy as Hull's: baseline stack protector + PIE, FORTIFY in release builds
+# only (DEBUG's sanitizers intercept the same calls), and the probed
+# HARDEN_CFLAGS (mk/hardening.mk); none of it under cosmo or
+# HULL_DISABLE_HARDENING=1. MSan reassigns the vendored flags (mk/tests.mk).
+VENDOR_HARDEN := $(if $(or $(HULL_DISABLE_HARDENING),$(COSMO)),,-fstack-protector-strong -fPIE) \
+                 $(if $(or $(HULL_DISABLE_HARDENING),$(COSMO),$(DEBUG)),,-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3) \
+                 $(HARDEN_CFLAGS)
+QJS_CFLAGS       += $(VENDOR_HARDEN)
+LUA_CFLAGS       += $(VENDOR_HARDEN)
+MBEDTLS_CFLAGS   += $(VENDOR_HARDEN)
+SQLITE_CFLAGS    += $(VENDOR_HARDEN)
+LOG_CFLAGS       += $(VENDOR_HARDEN)
+SH_ARENA_CFLAGS  += $(VENDOR_HARDEN)
+SH_JSON_CFLAGS   += $(VENDOR_HARDEN)
+TWEETNACL_CFLAGS += $(VENDOR_HARDEN)
+STB_CFLAGS       += $(VENDOR_HARDEN)
+BCRYPT_CFLAGS    += $(VENDOR_HARDEN)
+
 # WASM/WAMR vendored runtime -> mk/vendor/wamr.mk
 include mk/vendor/wamr.mk
+WAMR_CFLAGS      += $(VENDOR_HARDEN)
 
 # ── Link-Time Optimisation (LTO) ─────────────────────────────────────
 #
@@ -2439,7 +2462,7 @@ endif
 
 # ── Targets ─────────────────────────────────────────────────────────
 
-.PHONY: all clean test debug msan tsan tsan-shared-heap fuzz fuzz-run e2e e2e-build e2e-postgres e2e-mysql e2e-valkey e2e-feature-valkey e2e-http e2e-sandbox e2e-examples e2e-cli e2e-migrate e2e-templates e2e-agent e2e-context e2e-mcp e2e-agent-api e2e-compute e2e-stream-meta e2e-compute-async-trap e2e-sync-spans e2e-compute-aot-shared-heap e2e-compute-memory64 e2e-compute-headers e2e-spans-example e2e-spans-multi e2e-spans-hugefile e2e-compute-dev e2e-aot-cache e2e-cache e2e-cache-concurrent e2e-cache-cosmo e2e-named-connections e2e-dynamic-connections e2e-db-internal e2e-internal-db e2e-http-redirect e2e-http-timeout e2e-http-stream e2e-refusal-codes e2e-timers e2e-js-runs e2e-manifest-isolation e2e-compiler-free e2e-linker e2e-linker-zig e2e-cross-build e2e-musl e2e-musl-cross floor-musl e2e-build-flavor e2e-install e2e-ca-bundle e2e-update e2e-tools e2e-multipart e2e-ssh-tunnel e2e-ssh-parity e2e-ssh-key-passphrase e2e-attachment e2e-text-storage e2e-blob e2e-test-harness e2e-test-cli e2e-jobs e2e-hypermedia-photos-upload e2e-jwt-asym e2e-path-parity hull-test-examples self-build check analyze cppcheck bench bench-template bench-wasm bench-mapped-span bench-gpu bench-bytecode-cache wamrc wamrc-configure coverage lint-lua lint-js lint check-sdk-headers check-sdk-headers-selftest check-wamr-msan-annotation check-docs-integrity check-docs-integrity-selftest check-no-emdash check-no-emdash-selftest check-no-milestone-narration check-no-milestone-narration-selftest check-module-deps check-module-deps-selftest check-keel-flags check-keel-flags-selftest check-site-consistency check-site-consistency-selftest check-cosmo-fat-repair check-dry-run-inert platform platform-cosmo hardening check-hardening
+.PHONY: all clean test debug msan tsan tsan-shared-heap fuzz fuzz-run e2e e2e-build e2e-postgres e2e-mysql e2e-valkey e2e-feature-valkey e2e-http e2e-sandbox e2e-examples e2e-cli e2e-migrate e2e-templates e2e-agent e2e-context e2e-mcp e2e-agent-api e2e-compute e2e-stream-meta e2e-compute-async-trap e2e-sync-spans e2e-compute-aot-shared-heap e2e-compute-memory64 e2e-compute-headers e2e-spans-example e2e-spans-multi e2e-spans-hugefile e2e-compute-dev e2e-aot-cache e2e-cache e2e-cache-concurrent e2e-cache-cosmo e2e-named-connections e2e-dynamic-connections e2e-db-internal e2e-internal-db e2e-http-redirect e2e-http-timeout e2e-http-stream e2e-refusal-codes e2e-timers e2e-js-runs e2e-manifest-isolation e2e-compiler-free e2e-linker e2e-linker-zig e2e-cross-build e2e-musl e2e-musl-cross floor-musl e2e-build-flavor e2e-install e2e-ca-bundle e2e-update e2e-tools e2e-multipart e2e-ssh-tunnel e2e-ssh-parity e2e-ssh-key-passphrase e2e-attachment e2e-text-storage e2e-blob e2e-test-harness e2e-test-cli e2e-jobs e2e-hypermedia-photos-upload e2e-jwt-asym e2e-path-parity hull-test-examples self-build check analyze cppcheck bench bench-template bench-wasm bench-mapped-span bench-gpu bench-bytecode-cache wamrc wamrc-configure coverage lint-lua lint-js lint check-sdk-headers check-sdk-headers-selftest check-wamr-msan-annotation check-docs-integrity check-docs-integrity-selftest check-no-emdash check-no-emdash-selftest check-no-milestone-narration check-no-milestone-narration-selftest check-module-deps check-module-deps-selftest check-keel-flags check-keel-flags-selftest check-vendor-hardening check-site-consistency check-site-consistency-selftest check-cosmo-fat-repair check-dry-run-inert platform platform-cosmo hardening check-hardening
 
 all: $(BUILDDIR)/hull
 
@@ -3147,11 +3170,9 @@ $(COMPRESS_OBJ): $(SRCDIR)/hull/utils/compress.c | $(BUILDDIR)
 # and HULL_DISABLE_HARDENING=1.  FORTIFY adds an extra release-only
 # gate so DEBUG builds (ASan/MSan) don't fight with FORTIFY's
 # string/mem intercepts.
-MINIZ_HARDEN := $(if $(or $(HULL_DISABLE_HARDENING),$(COSMO)),,-fstack-protector-strong -fPIE)
-MINIZ_FORTIFY := $(if $(or $(HULL_DISABLE_HARDENING),$(COSMO),$(DEBUG)),,-D_FORTIFY_SOURCE=3)
 $(MINIZ_OBJ): $(MINIZ_DIR)/miniz.c | $(BUILDDIR)
 	$(CC) -std=c11 $(HL_OPT) -I$(MINIZ_DIR) -DMINIZ_NO_ARCHIVE_APIS -DMINIZ_NO_STDIO \
-	    $(MINIZ_HARDEN) $(MINIZ_FORTIFY) $(HARDEN_CFLAGS) \
+	    $(VENDOR_HARDEN) \
 	    -w $(DEPFLAGS) -c -o $@ $<
 
 # Worker DB (runtime-agnostic per-worker SQLite connections)
@@ -3861,6 +3882,10 @@ check-no-milestone-narration-selftest:
 check-keel-flags:
 	sh tests/check_keel_flag_propagation.sh
 
+# H4: every vendored compile line carries the stack protector and FORTIFY.
+check-vendor-hardening:
+	sh tests/check_vendor_hardening.sh
+
 check-keel-flags-selftest:
 	sh tests/check_keel_flag_propagation_selftest.sh
 
@@ -3919,7 +3944,7 @@ check-invariants-selftest:                  ## prove each invariant rule bites o
 check-tla:                                  ## model-check docs/design/tla (models clean, mutants caught)
 	@sh scripts/check_tla.sh
 
-lint: lint-lua lint-js check-sdk-headers check-docs-integrity check-no-emdash check-no-milestone-narration check-site-consistency check-keel-flags check-cosmo-fat-repair check-dry-run-inert check-module-deps check-invariants
+lint: lint-lua lint-js check-sdk-headers check-docs-integrity check-no-emdash check-no-milestone-narration check-site-consistency check-keel-flags check-vendor-hardening check-cosmo-fat-repair check-dry-run-inert check-module-deps check-invariants
 
 # ── API documentation (two-tier: source comments + generated HTML) ──
 #
