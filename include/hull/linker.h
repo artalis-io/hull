@@ -18,6 +18,7 @@
 #define HL_LINKER_H
 
 #include <stdlib.h>
+#include <string.h>   /* strstr (hl_linker_elf_hardening) */
 
 #include "hull/obj_emit.h"   /* HlObjFormat */
 
@@ -34,6 +35,28 @@ typedef struct {
      * ignore it. Not owned. */
     const char *triple;
 } HlLinkTarget;
+
+/* H5 (hardware security assessment): whether a link gets the ELF hardening
+ * flags (PIE, RELRO, BIND_NOW, non-executable stack) asked for explicitly
+ * rather than left to the toolchain's defaults, which vary by distribution.
+ * Yes for an ELF target - the native host when tgt is NULL; never for a
+ * Mach-O or PE target (ld64 is PIE + NX by default; no RELRO there) and never
+ * when the driver is cosmocc (an APE is not PIE). */
+static inline int hl_linker_elf_hardening(const HlLinkTarget *tgt,
+                                          const char *driver)
+{
+    if (driver && strstr(driver, "cosmocc")) return 0;
+    if (tgt) return tgt->format == HL_OBJ_ELF;
+#if defined(__APPLE__) || defined(_WIN32) || defined(__COSMOPOLITAN__)
+    return 0;
+#else
+    return 1;
+#endif
+}
+/* The cc-driver spelling of those flags (system cc, cc + lld, zig cc). */
+#define HL_LINKER_ELF_HARDENING_CC \
+    "-pie", "-Wl,-z,relro", "-Wl,-z,now", "-Wl,-z,noexecstack"
+#define HL_LINKER_ELF_HARDENING_CC_N 4
 
 typedef struct {
     /* Short name: "cc", "ld", "lld", "mold". Never NULL, never freed. */

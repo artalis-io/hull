@@ -326,6 +326,18 @@ static const char *const safe_linker_flags[] = {
     NULL
 };
 
+/* The keywords "-z" may take after -Wl, (the hardening the linker backends
+ * ask for on ELF, H5): each only tightens the image. A "-z" that could loosen
+ * it (execstack, norelro, lazy) or do anything else is refused. */
+static const char *const safe_z_keywords[] = { "relro", "now", "noexecstack", NULL };
+
+static int safe_z_keyword(const char *f, size_t n)
+{
+    for (const char *const *k = safe_z_keywords; *k; k++)
+        if (n == strlen(*k) && strncmp(f, *k, n) == 0) return 1;
+    return 0;
+}
+
 static int safe_linker_flag(const char *f, size_t n)
 {
     for (const char *const *sf = safe_linker_flags; *sf; sf++) {
@@ -341,17 +353,23 @@ static int safe_linker_flag(const char *f, size_t n)
 
 /* Every comma-separated piece of a -Wl, argument is its own linker argument,
  * so every piece is checked. Only the first used to be, by prefix:
- * -Wl,--export=x,--plugin=/tmp/evil.so passed on its "--export=". The one
- * piece that is not a flag is the archive after -force_load. */
+ * -Wl,--export=x,--plugin=/tmp/evil.so passed on its "--export=". The pieces
+ * that are not flags are the archive after -force_load and the keyword after
+ * -z (one of safe_z_keywords). */
 static int check_wl(const char *wl)
 {
-    int want_path = 0;
+    int want_path = 0, want_z = 0;
     for (const char *p = wl;;) {
         const char *comma = strchr(p, ',');
         size_t n = comma ? (size_t)(comma - p) : strlen(p);
         if (want_path) {
             if (n == 0 || p[0] == '-') return -1;
             want_path = 0;
+        } else if (want_z) {
+            if (!safe_z_keyword(p, n)) return -1;
+            want_z = 0;
+        } else if (n == 2 && strncmp(p, "-z", 2) == 0) {
+            want_z = 1;
         } else {
             if (!safe_linker_flag(p, n)) return -1;
             if (n == 11 && strncmp(p, "-force_load", 11) == 0) want_path = 1;
@@ -359,7 +377,7 @@ static int check_wl(const char *wl)
         if (!comma) break;
         p = comma + 1;
     }
-    return want_path ? -1 : 0;
+    return want_path || want_z ? -1 : 0;
 }
 
 /* A linker's own plugin options - for ld / ld.lld / ld64.lld spawned
