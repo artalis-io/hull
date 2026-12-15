@@ -1069,6 +1069,14 @@ HL_EXEC_TEST_HOOKS ?= 0
 ifeq ($(HL_EXEC_TEST_HOOKS),1)
   CFLAGS += -DHL_EXEC_TEST_HOOKS
 endif
+# The sandbox release gates' probe (hull._test_sandbox, runtime/lua/async.c):
+# from inside a running app, reads PR_GET_MDWE and attempts an exec gain.
+# Only with `make HL_SANDBOX_TEST_HOOKS=1` (tests/e2e_sandbox_gates.sh);
+# never in a release.
+HL_SANDBOX_TEST_HOOKS ?= 0
+ifeq ($(HL_SANDBOX_TEST_HOOKS),1)
+  CFLAGS += -DHL_SANDBOX_TEST_HOOKS
+endif
 # host_match is a domain-free leaf util (src/hull/utils/host_match.c) shared by
 # the db / http / smtp host allowlists. Its link footprint is coextensive with
 # the cap layer that calls it, so it rides in CAP_OBJS (which also feeds
@@ -2274,6 +2282,7 @@ BUILD_FINGERPRINT := \
   GPU=$(HL_ENABLE_GPU)|\
   GPU_HELPER_HOOKS=$(HL_GPU_HELPER_TEST_HOOKS)|\
   EXEC_HOOKS=$(HL_EXEC_TEST_HOOKS)|\
+  SANDBOX_HOOKS=$(HL_SANDBOX_TEST_HOOKS)|\
   TUI=$(HL_ENABLE_TUI)|\
   TUI_TC=$(HL_TUI_TOOLCHAIN)|\
   IMAGE=$(HL_ENABLE_IMAGE)|\

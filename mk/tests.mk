@@ -1969,6 +1969,11 @@ e2e-sandbox: $(BUILDDIR)/hull
 # server (macOS only; skips elsewhere).
 e2e-seatbelt: $(BUILDDIR)/hull
 	sh tests/e2e_seatbelt.sh
+# M1 release gates (Linux): --require-kernel-sandbox refuses without Landlock,
+# MDWE on after phase 2 and an exec gain refused (the probe needs
+# `make HL_SANDBOX_TEST_HOOKS=1`; skipped without it).
+e2e-sandbox-gates: $(BUILDDIR)/hull
+	sh tests/e2e_sandbox_gates.sh
 
 e2e-examples: $(BUILDDIR)/hull
 	RUNTIME=$(RUNTIME) sh tests/e2e_examples.sh

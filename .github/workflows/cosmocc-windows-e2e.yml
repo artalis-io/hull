@@ -448,6 +448,25 @@ jobs:
           if (Test-Path custom_name.com) { Write-Host "PASS explicit -o honoured" }
           else { Write-Host "FAIL explicit -o was not honoured"; $fail = 1 }
 
+          # 8. A host with no kernel sandbox (an APE on Windows): a required
+          #    kernel sandbox refuses to start, before main runs (M1 release
+          #    gate). Asserted on the printed output: the exit status of an APE
+          #    is unreliable here (see "Exit codes on Windows").
+          Push-Location firstrun
+          $req = & .\app.com --require-kernel-sandbox 2>&1 | Out-String
+          $global:LASTEXITCODE = 0
+          $env:HULL_REQUIRE_SANDBOX = '1'
+          $reqenv = & .\app.com 2>&1 | Out-String
+          Remove-Item Env:HULL_REQUIRE_SANDBOX
+          $global:LASTEXITCODE = 0
+          Pop-Location
+          if ($req -match 'has no kernel sandbox' -and $req -notmatch 'FIRSTRUN-OK') {
+            Write-Host "PASS --require-kernel-sandbox refuses to start (no kernel sandbox)"
+          } else { Write-Host "FAIL --require-kernel-sandbox did not refuse: [$req]"; $fail = 1 }
+          if ($reqenv -match 'has no kernel sandbox' -and $reqenv -notmatch 'FIRSTRUN-OK') {
+            Write-Host "PASS HULL_REQUIRE_SANDBOX=1 refuses to start (no kernel sandbox)"
+          } else { Write-Host "FAIL HULL_REQUIRE_SANDBOX=1 did not refuse: [$reqenv]"; $fail = 1 }
+
           if ($fail -ne 0) { Write-Host "FIRST-RUN ACCEPTANCE FAIL"; exit 1 }
           Write-Host "FIRST-RUN ACCEPTANCE PASS: default hull build on Windows produces a directly runnable app.com"
 

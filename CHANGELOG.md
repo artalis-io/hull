@@ -59,6 +59,16 @@ release-artifact layout).
   declared. A `--no-sandbox` control must answer "allow" to the same probes. Before, the Seatbelt
   tests applied a hand-written profile.
 
+- **Release gates for the kernel sandbox.** `make e2e-sandbox-gates` (CI job `sandbox-gates`,
+  Linux): with the `landlock_*` syscalls failing as on a kernel without Landlock
+  (`tests/no_landlock.c`), `--require-kernel-sandbox` refuses to start before main runs, the
+  default refuses and `--allow-degraded-sandbox` runs DEGRADED; in a test build
+  (`make HL_SANDBOX_TEST_HOOKS=1`, never a release) a running app reads MDWE as on and its attempt
+  to make written memory executable ends the process with pledge's `mprotect` refusal, while a
+  `--no-sandbox` control succeeds. On Windows (no kernel sandbox) the first-run check now requires
+  `--require-kernel-sandbox` and `HULL_REQUIRE_SANDBOX=1` to refuse. `e2e_compute_aot_bounds`
+  requires `mdwe: on` alongside the AOT module running.
+
 ### Added
 
 - **Absolute, read-only `fs.read` grants.** An `fs.read` entry may now be an absolute path

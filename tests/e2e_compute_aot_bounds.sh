@@ -82,6 +82,17 @@ else
     alive=0; kill -0 $PID 2>/dev/null && alive=1
     kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
 
+    # The AOT path under memory-deny-write-execute (M1 release gate): on a
+    # native Linux 6.3+ the sandbox sets MDWE in phase 2, after the AOT
+    # preload, and the module above still runs as AOT.
+    if [ "$(uname -s)" = Linux ]; then
+        KREL=$(uname -r | awk -F. '{ printf "%d", $1 * 100 + $2 }')
+        if grep -q "mdwe: on" "$TMP/srv.log"; then
+            pass "AOT runs with MDWE on (the applied line reports mdwe: on)"
+        elif [ "$KREL" -ge 603 ] && ! "$HULL" version 2>/dev/null | grep -q cosmo; then
+            fail "MDWE not on under the sandbox on kernel $(uname -r)"
+        fi
+    fi
     if grep -qE "cached module 'oob' \(abi=[0-9]+, aot=1" "$TMP/srv.log"; then
         pass "oob loaded as AOT (aot=1: the stamp records bounds checks)"
     else
