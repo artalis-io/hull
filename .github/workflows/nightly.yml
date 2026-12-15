@@ -386,6 +386,82 @@ jobs:
   # -- fail-closed gate (amendment 3): mirrors ci-success. `needs` EVERY nightly
   #    job; a failure / cancellation / missing result / unexpected skip fails it.
   #    check_gate_completeness.py (parameterized) asserts this `needs` is complete.
+  # Q5 (hardware security assessment): AddressSanitizer in the VENDORED code
+  # too (QuickJS, Lua, SQLite, mbedTLS, WAMR - make DEBUG=1 ASAN_VENDOR=1), and
+  # the server e2e suites under it, not only the unit tests the per-push ASan
+  # job runs. Too slow for every push. ASAN_OPTIONS: ASan's fake stacks put
+  # locals on the heap, which WAMR's native-stack bound check reads as an
+  # overflow, so the unit run turns them off; the hull binary sets that and
+  # detect_leaks=0 (LeakSanitizer cannot run under the sandbox) as its own
+  # defaults (src/hull/entry.c), which reach the hull processes it spawns.
+  nightly-asan-vendor:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    name: Nightly ASan (vendored code, unit + e2e)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Build with vendored ASan
+        run: make -j"$(nproc)" DEBUG=1 ASAN_VENDOR=1
+      # Canary: the vendored objects really are instrumented (a flag that is
+      # passed and silently dropped would make the whole job meaningless).
+      - name: Vendored objects are instrumented
+        run: |
+          set -e
+          for o in build/lua_lapi.o build/sqlite3.o build/qjs_quickjs.o build/mbed_ssl_tls.o \
+                   build/wamr_core/iwasm/interpreter/wasm_interp_fast.o; do
+            n=$(nm "$o" | grep -c __asan_report || true)
+            echo "$o: $n __asan_report references"
+            [ "$n" -gt 0 ] || { echo "::error::$o is not instrumented"; exit 1; }
+          done
+      - name: Unit tests (vendored ASan)
+        env:
+          ASAN_OPTIONS: detect_stack_use_after_return=0
+        run: make -j"$(nproc)" DEBUG=1 ASAN_VENDOR=1 test
+      - name: E2E suites (vendored ASan)
+        env:
+          ASAN_OPTIONS: detect_stack_use_after_return=0:detect_leaks=0
+        run: |
+          set -e
+          for t in e2e e2e-http e2e-examples e2e-sandbox e2e-compute e2e-templates e2e-jobs \
+                   e2e-multipart e2e-teardown e2e-cli e2e-tui e2e-vm-thread e2e-exec e2e-migrate \
+                   e2e-blob e2e-db-internal e2e-auth-flows; do
+            echo "== $t =="
+            make DEBUG=1 ASAN_VENDOR=1 "$t" 2>&1 | tee "asan-$t.log"
+            if grep -q "ERROR: AddressSanitizer" "asan-$t.log"; then
+              echo "::error::AddressSanitizer report in $t"; exit 1
+            fi
+          done
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: nightly-asan-vendor-logs
+          path: asan-*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Q5: the unit suite under ASan on arm64 (the per-push ASan job is x86-64).
+  nightly-asan-arm64:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    name: Nightly ASan (arm64 unit tests)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Unit tests (ASan + UBSan, arm64)
+        env:
+          ASAN_OPTIONS: detect_stack_use_after_return=0
+        run: |
+          make clean
+          make -j"$(nproc)" DEBUG=1 test
+
   nightly-success:
     if: always()
     name: Nightly success (fail-closed gate)
@@ -400,6 +476,8 @@ jobs:
       - nightly-rare-configs
       - nightly-compat-llvm
       - nightly-compat-db
+      - nightly-asan-vendor
+      - nightly-asan-arm64
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
         with:

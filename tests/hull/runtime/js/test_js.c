@@ -9116,7 +9116,10 @@ UTEST(js_runtime, image_pixels_count_against_the_heap_limit)
 
     size_t base = js_test_malloc_size();
     ASSERT_EQ(eval_int("globalThis.img = image.new(1024, 1024, 'r8', px); 1"), 1);
-    EXPECT_GE(js_test_malloc_size(), base + (1u << 20));
+    /* The 1 MiB of pixels is counted (it was ~0 before audit 9 M2), less a
+     * little slack: a sanitizer allocator reports other blocks freed in the
+     * same step to the byte, so an exact +1 MiB missed by ~1.5 KiB. */
+    EXPECT_GE(js_test_malloc_size(), base + (1u << 20) - (64u << 10));
     ASSERT_EQ(eval_int("img.close(); globalThis.img = null; 1"), 1);
     EXPECT_LT(js_test_malloc_size(), base + (512u << 10));
 
