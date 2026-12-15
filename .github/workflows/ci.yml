@@ -473,6 +473,12 @@ jobs:
         timeout-minutes: 2
         run: make e2e-sandbox
 
+      # macOS only (skips elsewhere): Hull's real Seatbelt profile probed with
+      # sandbox_check() against a live server, with a --no-sandbox control.
+      - name: Seatbelt profile behaviour
+        timeout-minutes: 2
+        run: make e2e-seatbelt
+
       - name: Example E2E tests
         timeout-minutes: 5
         run: make e2e-examples

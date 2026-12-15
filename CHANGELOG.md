@@ -44,6 +44,14 @@ release-artifact layout).
   is now reserved when the operation starts waiting, so completing it needs no memory.
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
+### Tests
+- **Hull's real Seatbelt profile is tested on macOS** (`make e2e-seatbelt`). A live server is
+  probed with `sandbox_check()`: granted reads and writes allowed (creating a file is checked by
+  doing it); `.hull`, files outside the app, the home directory, writes under a read-only grant,
+  fork, exec, bind after startup and outbound with no host refused; outbound allowed once a host is
+  declared. A `--no-sandbox` control must answer "allow" to the same probes. Before, the Seatbelt
+  tests applied a hand-written profile.
+
 ### Added
 
 - **Absolute, read-only `fs.read` grants.** An `fs.read` entry may now be an absolute path
