@@ -347,6 +347,9 @@ Grouped by purpose. Run `hull <cmd> --help` for full per-command flags.
                      enforcement when the kernel has no Landlock support
 --allow-core-dumps   Keep core dumps and debugger attach (debug only; the
                      process memory holds the app's secrets)
+--require-kernel-sandbox
+                     Refuse to start unless a kernel sandbox applies with
+                     nothing DEGRADED (also HULL_REQUIRE_SANDBOX=1)
 --audit              Enable capability audit JSON logging
 --max-instructions N Override instruction limit (default 100m)
 --max-connections N  Max concurrent connections (default 256)

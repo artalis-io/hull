@@ -297,7 +297,7 @@ app WITHOUT HTTP runs on the `app.main` runner, which takes `--no-sandbox`,
 `--allow-degraded-sandbox`, `--allow-core-dumps`, `--no-ca-bundle` / `--skip-ca-bundle`,
 `--ca-bundle`, `--no-verify-platform`, `--max-instructions`, `--max-run-ms`, `-d` and (when
 WASM is compiled in) the six `--wasm-*` compute ceilings - all reserved as
-above - plus `--verify-sig`, `--no-migrate` and `--audit`. It has no server,
+above - plus `--verify-sig`, `--no-migrate`, `--require-kernel-sandbox` and `--audit`. It has no server,
 TLS-listener or body options, so `-s`, `-m`, `-M`, `-b`, `-p`, `-l`,
 `--tls-cert`, `--tls-key`, `--body-max-size`, `--max-connections`,
 `--read-timeout`, `--workers`, `--queue-capacity`, `--drain-timeout`, `--agent`

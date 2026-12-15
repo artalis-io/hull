@@ -970,6 +970,49 @@ EOF
     done
 fi
 
+echo ""
+echo "=== Test 12: --require-kernel-sandbox / HULL_REQUIRE_SANDBOX (H6) ==="
+cat > "$WORKDIR/req.lua" <<'EOF'
+app.manifest({})
+app.main(function() return 7 end)
+EOF
+# The top level fails loudly if it ever runs: a refusal must come first.
+cat > "$WORKDIR/req_top.lua" <<'EOF'
+error("TOPLEVEL-RAN")
+EOF
+if [ "$UNAME_S" = "Linux" ] || [ "$UNAME_S" = "Darwin" ] || [ "$UNAME_S" = "OpenBSD" ]; then
+    "$HULL" "$WORKDIR/req.lua" --require-kernel-sandbox > "$WORKDIR/req.log" 2>&1
+    rc=$?
+    [ "$rc" = 7 ] && pass "--require-kernel-sandbox runs where a full sandbox applies" \
+        || fail "--require-kernel-sandbox: exit $rc ($(tail -2 "$WORKDIR/req.log"))"
+    HULL_REQUIRE_SANDBOX=1 "$HULL" "$WORKDIR/req.lua" > "$WORKDIR/req.log" 2>&1
+    rc=$?
+    [ "$rc" = 7 ] && pass "HULL_REQUIRE_SANDBOX=1 runs where a full sandbox applies" \
+        || fail "HULL_REQUIRE_SANDBOX=1: exit $rc ($(tail -2 "$WORKDIR/req.log"))"
+fi
+for conflict in --no-sandbox --allow-degraded-sandbox; do
+    "$HULL" "$WORKDIR/req_top.lua" --require-kernel-sandbox $conflict > "$WORKDIR/req.log" 2>&1
+    rc=$?
+    if [ "$rc" != 0 ] && grep -q "contradicts $conflict" "$WORKDIR/req.log" \
+       && ! grep -q TOPLEVEL-RAN "$WORKDIR/req.log"; then
+        pass "--require-kernel-sandbox refuses $conflict before the app loads"
+    else
+        fail "--require-kernel-sandbox $conflict: exit $rc ($(tail -2 "$WORKDIR/req.log"))"
+    fi
+done
+HULL_REQUIRE_SANDBOX=1 "$HULL" "$WORKDIR/req_top.lua" --no-sandbox > "$WORKDIR/req.log" 2>&1
+rc=$?
+if [ "$rc" != 0 ] && grep -q "HULL_REQUIRE_SANDBOX contradicts --no-sandbox" "$WORKDIR/req.log" \
+   && ! grep -q TOPLEVEL-RAN "$WORKDIR/req.log"; then
+    pass "HULL_REQUIRE_SANDBOX=1 refuses --no-sandbox before the app loads"
+else
+    fail "HULL_REQUIRE_SANDBOX=1 --no-sandbox: exit $rc ($(tail -2 "$WORKDIR/req.log"))"
+fi
+HULL_REQUIRE_SANDBOX=0 "$HULL" "$WORKDIR/req.lua" --no-sandbox > "$WORKDIR/req.log" 2>&1
+rc=$?
+[ "$rc" = 7 ] && pass "HULL_REQUIRE_SANDBOX=0 requires nothing" \
+    || fail "HULL_REQUIRE_SANDBOX=0: exit $rc"
+
 # ── Summary ──────────────────────────────────────────────────────────
 
 echo ""

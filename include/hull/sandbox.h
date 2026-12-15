@@ -127,6 +127,12 @@ typedef struct HlSandboxPolicy {
      * must not be able to downgrade its own kernel confinement. */
     int allow_degraded;
 
+    /* --require-kernel-sandbox / HULL_REQUIRE_SANDBOX=1 (operator policy, as
+     * allow_degraded): refuse to start unless a kernel sandbox applies with
+     * nothing reported DEGRADED. Resolved by hl_sandbox_require_resolve,
+     * which also forces allow_degraded to 0. */
+    int require_kernel;
+
     /* 1 when the default (-d) database is a DuckDB file (a duckdb:// DSN).
      * Set by hl_sandbox_policy_add_default_dsn. DuckDB's sidecars are not
      * SQLite's: <db>.wal (unlinked at every checkpoint and recreated by the
@@ -358,6 +364,14 @@ int hl_tool_path_too_broad(const char *path);
  * is the only boundary.
  */
 int hl_sandbox_kernel_available(void);
+
+/* Resolve --require-kernel-sandbox (@p flag) and HULL_REQUIRE_SANDBOX against
+ * the runner's other sandbox options, before any app code loads. Required:
+ * --no-sandbox and --allow-degraded-sandbox are errors, and so is a host with
+ * no kernel sandbox backend. Returns 0 (and *@p out_required 0 / 1) or -1
+ * after logging why the process must not start. */
+int hl_sandbox_require_resolve(int flag, int no_sandbox, int allow_degraded,
+                               int *out_required);
 
 /*
  * The absolute path the kernel grant for a manifest fs.read (@p for_write 0)
