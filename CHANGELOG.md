@@ -62,6 +62,14 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **AddressSanitizer reaches the vendored code, nightly.** `make DEBUG=1 ASAN_VENDOR=1` instruments
+  QuickJS, Lua, SQLite, mbedTLS, WAMR and the smaller vendored libraries too (DEBUG instrumented
+  Hull's own code only). The nightly `nightly-asan-vendor` job builds that, checks the vendored
+  objects are instrumented, and runs the unit suite and 17 server e2e suites under it;
+  `nightly-asan-arm64` runs the unit suite under ASan on arm64. A sanitizer build of `hull` sets
+  `detect_leaks=0:detect_stack_use_after_return=0` as its own defaults (`src/hull/entry.c`):
+  LeakSanitizer cannot run in a sandboxed, non-dumpable process, and ASan's fake stacks made every
+  WASM call fail WAMR's native-stack check.
 - **Hull's real Seatbelt profile is tested on macOS** (`make e2e-seatbelt`). A live server is
   probed with `sandbox_check()`: granted reads and writes allowed (creating a file is checked by
   doing it); `.hull`, files outside the app, the home directory, writes under a read-only grant,
