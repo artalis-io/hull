@@ -9,6 +9,13 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **Memory-deny-write-execute on Linux.** On native Linux 6.3+, phase 2 sets
+  `PR_SET_MDWE(PR_MDWE_REFUSE_EXEC_GAIN)`, so the kernel itself refuses any writable-and-executable
+  mapping and any `mprotect` that adds `PROT_EXEC` for the rest of the process's life, whatever the
+  seccomp filter allows. Every legitimate executable mapping (the AOT preload, GPU device init) is made
+  before phase 1. pledge HULL PATCH 0008 admits the `prctl` under the phase-1 filter (MDWE can only
+  be set, never cleared). The `[sandbox] applied` line reports `mdwe: on` or `unsupported`.
+
 - **`--require-kernel-sandbox` (and `HULL_REQUIRE_SANDBOX=1`): refuse to start without a
   complete kernel sandbox.** A host with no kernel sandbox backend (Windows, macOS or the other
   BSDs under a cosmo APE) is refused before any app code loads; an incomplete backend (Linux

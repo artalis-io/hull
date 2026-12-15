@@ -41,6 +41,15 @@
 #if defined(__linux__) && !defined(__COSMOPOLITAN__)
 #include <sys/prctl.h>      /* PR_SET_DUMPABLE */
 #endif
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+#ifndef PR_SET_MDWE
+#define PR_SET_MDWE 65
+#define PR_GET_MDWE 66
+#endif
+#ifndef PR_MDWE_REFUSE_EXEC_GAIN
+#define PR_MDWE_REFUSE_EXEC_GAIN (1UL << 0)
+#endif
+#endif
 #include <time.h>      /* tzset (hl_sandbox_preload_tz) */
 #include <unistd.h>    /* isatty / STDIN_FILENO (controlling-terminal probe) */
 
@@ -2153,6 +2162,19 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
         }
     }
 
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+    /* N3: memory-deny-write-execute. The kernel refuses, for the rest of the
+     * process's life, any mapping that is or becomes both writable and
+     * executable and any mprotect that adds PROT_EXEC - independent of the
+     * seccomp filter below. Every legitimate executable mapping (the AOT
+     * preload, GPU device init) happened before phase 1, and an app that
+     * asked for dynamic code was refused above. pledge HULL PATCH 0008 admits
+     * the prctl under the phase-1 filter. Kernels before 6.3 return EINVAL. */
+    const char *mdwe = "unsupported";
+    if (prctl(PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN, 0L, 0L, 0L) == 0
+        && prctl(PR_GET_MDWE, 0L, 0L, 0L, 0L) == PR_MDWE_REFUSE_EXEC_GAIN)
+        mdwe = "on";
+#endif
     if (pledge(promises, NULL) != 0) {
         log_error("[sandbox] pledge failed");
         return -1;
@@ -2208,7 +2230,8 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
          * TCP connect, "allowed" when the app declares outbound network
          * (HULL PATCH 0007). Logged at INFO: the effective posture. */
         log_info("[sandbox] applied (landlock: abi %d; unveil: %d read, %d "
-                 "write; pledge: %s; threads: %s; bind: %s; connect: %s)",
+                 "write; pledge: %s; threads: %s; bind: %s; connect: %s; "
+                 "mdwe: %s)",
                  landlock_abi, policy->fs_read_count, policy->fs_write_count,
                  promises,
                  hull_unveil_sync_mode == 1 ? "tsync"
@@ -2216,7 +2239,8 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
                  hull_unveil_net_bind_handled ? "refused"
                  : policy->allow_bind ? "allowed" : "kernel",
                  hull_unveil_net_connect_handled ? "refused"
-                 : policy->network_outbound ? "allowed" : "kernel");
+                 : policy->network_outbound ? "allowed" : "kernel",
+                 mdwe);
 #else
         log_info("[sandbox] applied (unveil: %d read, %d write; pledge: %s)",
                  policy->fs_read_count, policy->fs_write_count, promises);
