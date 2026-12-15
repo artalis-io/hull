@@ -526,6 +526,15 @@ else
             # audit 43: on the signal path a send that fails for any reason
             # but ESRCH (here EAGAIN, RLIMIT_SIGPENDING at 0) leaves a missed
             # thread, and the round cap ending the loop is a failure.
+            # HULL PATCH 0009: on the per-thread path every thread restricted
+            # itself; with the signal scope set they must still reach each
+            # other (a Landlock-scope release gate).
+            if printf '%s\n' "$OUT2" | grep -q "PASS: a thread that existed at the seal can still be signalled" \
+               || printf '%s\n' "$OUT2" | grep -q "scopes SKIPPED"; then
+                pass "scopes: threads still signal each other on the per-thread path (no TSYNC)"
+            else
+                fail "scopes: a thread that existed at the seal could not be signalled (no TSYNC)"
+            fi
             for t43 in sigpending_exhausted round_cap_fails; do
                 if printf '%s\n' "$OUT2" | grep -q "PASS: sandbox_audit43.$t43\$"; then
                     pass "sandbox_audit43.$t43 (no TSYNC)"
@@ -1012,6 +1021,30 @@ HULL_REQUIRE_SANDBOX=0 "$HULL" "$WORKDIR/req.lua" --no-sandbox > "$WORKDIR/req.l
 rc=$?
 [ "$rc" = 7 ] && pass "HULL_REQUIRE_SANDBOX=0 requires nothing" \
     || fail "HULL_REQUIRE_SANDBOX=0: exit $rc"
+
+echo ""
+echo "=== Test 13: Landlock scopes apply where the kernel has them (HULL PATCH 0009) ==="
+if [ "$UNAME_S" != "Linux" ] || [ "${PLATFORM_CC#*cosmocc}" != "${PLATFORM_CC:-}" ]; then
+    skip "Landlock scopes checked on native Linux only"
+else
+    cat > "$WORKDIR/scope.lua" <<'EOF'
+app.manifest({})
+app.main(function() return 0 end)
+EOF
+    "$HULL" "$WORKDIR/scope.lua" -l debug > "$WORKDIR/scope.log" 2>&1
+    ABI=$(sed -n 's/.*landlock: abi \([0-9]*\).*/\1/p' "$WORKDIR/scope.log" | head -1)
+    if [ -z "$ABI" ]; then
+        fail "no applied line with the Landlock ABI ($(tail -2 "$WORKDIR/scope.log"))"
+    elif [ "$ABI" -ge 6 ]; then
+        grep -q "scopes: unix+signal" "$WORKDIR/scope.log" \
+            && pass "Landlock ABI $ABI: both scopes applied (scopes: unix+signal)" \
+            || fail "Landlock ABI $ABI: scopes not applied ($(grep -o 'scopes: [a-z+]*' "$WORKDIR/scope.log"))"
+    else
+        grep -q "scopes: none" "$WORKDIR/scope.log" \
+            && pass "Landlock ABI $ABI (before 6): reported scopes: none" \
+            || fail "Landlock ABI $ABI: scopes not reported as none"
+    fi
+fi
 
 # ── Summary ──────────────────────────────────────────────────────────
 

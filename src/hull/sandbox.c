@@ -399,6 +399,10 @@ extern int hull_unveil_net_bind_handled;
 /* vendor/pledge HULL PATCH 0007: the same for TCP connect, set when the
  * process makes no outbound connection. */
 extern int hull_unveil_handle_net_connect;
+extern int hull_unveil_scope_abstract_unix;
+extern int hull_unveil_scope_signal;
+extern int hull_unveil_scope_abstract_unix_handled;
+extern int hull_unveil_scope_signal_handled;
 extern int hull_unveil_net_connect_handled;
 extern int landlock_create_ruleset(const void *attr, size_t size,
                                     unsigned int flags);
@@ -1718,6 +1722,14 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
      * database / KV / SSH) connects to nothing over TCP: the kernel refuses
      * it too (HULL PATCH 0007). The prebound listener needs no connect. */
     hull_unveil_handle_net_connect = !policy->network_outbound;
+    /* Landlock scopes (ABI 6+, HULL PATCH 0009). Abstract unix sockets: the
+     * server uses none (its unix sockets are pathnames, which the filesystem
+     * rules cover), and with outbound declared the unix promise would
+     * otherwise let it connect to any abstract one (an X11 or D-Bus socket).
+     * Signals: the server signals only itself; the command broker and the
+     * GPU helper are outside its domain and are never signalled by it. */
+    hull_unveil_scope_abstract_unix = 1;
+    hull_unveil_scope_signal = 1;
 #endif
 
     /* App directory: readable (templates, static assets, source) - unless
@@ -2231,7 +2243,7 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
          * (HULL PATCH 0007). Logged at INFO: the effective posture. */
         log_info("[sandbox] applied (landlock: abi %d; unveil: %d read, %d "
                  "write; pledge: %s; threads: %s; bind: %s; connect: %s; "
-                 "mdwe: %s)",
+                 "mdwe: %s; scopes: %s)",
                  landlock_abi, policy->fs_read_count, policy->fs_write_count,
                  promises,
                  hull_unveil_sync_mode == 1 ? "tsync"
@@ -2240,7 +2252,10 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
                  : policy->allow_bind ? "allowed" : "kernel",
                  hull_unveil_net_connect_handled ? "refused"
                  : policy->network_outbound ? "allowed" : "kernel",
-                 mdwe);
+                 mdwe,
+                 hull_unveil_scope_abstract_unix_handled
+                     ? (hull_unveil_scope_signal_handled ? "unix+signal" : "unix")
+                     : hull_unveil_scope_signal_handled ? "signal" : "none");
 #else
         log_info("[sandbox] applied (unveil: %d read, %d write; pledge: %s)",
                  policy->fs_read_count, policy->fs_write_count, promises);

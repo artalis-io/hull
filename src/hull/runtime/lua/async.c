@@ -1946,8 +1946,17 @@ static int lua_hull_test_native_sleep(lua_State *L)
  *   "mdwe"      -> prctl(PR_GET_MDWE) (-1 where there is none)
  *   "exec_gain" -> map a page writable, write it, mprotect it executable:
  *                  0 when the kernel let it, else errno (a seccomp KILL
- *                  penalty ends the process instead). The page is never run. */
+ *                  penalty ends the process instead). The page is never run.
+ *   "abstract_connect", NAME -> connect to the abstract unix socket NAME:
+ *                  0 when allowed, else errno (EPERM under the Landlock scope).
+ *   "signal", PID  -> kill(PID, SIGCONT): 0 when allowed, else errno; a signal
+ *                  to another process ends a sandboxed one (pledge allows
+ *                  kill of itself only). */
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <signal.h>
+#include <stddef.h>
 #if defined(__linux__) && !defined(__COSMOPOLITAN__)
 #include <sys/prctl.h>
 #ifndef PR_GET_MDWE
@@ -1977,6 +1986,33 @@ static int lua_hull_test_sandbox(lua_State *L)
         int e = errno;
         munmap(p, len);
         lua_pushinteger(L, rc == 0 ? 0 : e);
+        return 1;
+    }
+    /* Landlock scopes (HULL PATCH 0009): connect to an abstract-namespace
+     * unix socket by name, and signal a process, both outside the sandbox. */
+    if (strcmp(kind, "abstract_connect") == 0) {
+        size_t nlen = 0;
+        const char *name = luaL_checklstring(L, 2, &nlen);
+        struct sockaddr_un a;
+        memset(&a, 0, sizeof a);
+        a.sun_family = AF_UNIX;
+        if (nlen == 0 || nlen > sizeof a.sun_path - 1)
+            return luaL_error(L, "hull._test_sandbox: bad socket name");
+        memcpy(a.sun_path + 1, name, nlen);   /* sun_path[0] = 0: abstract */
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) { lua_pushinteger(L, errno); return 1; }
+        int rc = connect(fd, (struct sockaddr *)&a,
+                         (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + nlen));
+        int e = errno;
+        close(fd);
+        lua_pushinteger(L, rc == 0 ? 0 : e);
+        return 1;
+    }
+    if (strcmp(kind, "signal") == 0) {
+        lua_Integer pid = luaL_checkinteger(L, 2);
+        if (pid <= 1) return luaL_error(L, "hull._test_sandbox: bad pid");
+        int rc = kill((pid_t)pid, SIGCONT);
+        lua_pushinteger(L, rc == 0 ? 0 : errno);
         return 1;
     }
     return luaL_error(L, "hull._test_sandbox: unknown kind");
