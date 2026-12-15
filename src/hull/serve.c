@@ -325,6 +325,9 @@ static void usage(const char *prog)
             "                       Landlock filesystem confinement is unavailable\n"
             "  --allow-core-dumps   Keep core dumps and debugger attach (the process\n"
             "                       memory holds the app's secrets; debug only)\n"
+            "  --require-kernel-sandbox\n"
+            "                       Refuse to start unless a kernel sandbox applies\n"
+            "                       with nothing DEGRADED (or HULL_REQUIRE_SANDBOX=1)\n"
             "  --no-sandbox         Disable kernel sandbox (dev/debug only)\n"
             "\n", prog);
     /* Two strings: one literal would pass the 4095 bytes C11 guarantees. */
@@ -389,6 +392,7 @@ typedef struct {
     int no_sandbox;
     int allow_degraded_sandbox;
     int allow_core_dumps;       /* --allow-core-dumps (a downgrade) */
+    int require_sandbox;        /* --require-kernel-sandbox / HULL_REQUIRE_SANDBOX */
     int no_db;
     int no_compress;
     int no_verify_platform;  /* skip gethull platform-sig check on --verify-sig */
@@ -523,6 +527,8 @@ static int hl_parse_serve_args(int argc, char **argv, HlServeConfig *cfg)
             cfg->allow_degraded_sandbox = 1;
         } else if (strcmp(argv[i], "--allow-core-dumps") == 0) {
             cfg->allow_core_dumps = 1;
+        } else if (strcmp(argv[i], "--require-kernel-sandbox") == 0) {
+            cfg->require_sandbox = 1;
         } else if (strcmp(argv[i], "--no-verify-platform") == 0) {
             cfg->no_verify_platform = 1;
         } else if (strcmp(argv[i], "--no-db") == 0) {
@@ -987,6 +993,12 @@ static int hl_serve_parse_args(HlServerState *s, int argc, char **argv)
     s->cfg = (HlServeConfig)HL_SERVE_CONFIG_DEFAULT;
     int rc = hl_parse_serve_args(argc, argv, &s->cfg);
     if (rc != 0) return rc;
+    /* Before any app code loads: a host with no kernel sandbox, or a flag
+     * that contradicts the requirement, stops here. */
+    if (hl_sandbox_require_resolve(s->cfg.require_sandbox, s->cfg.no_sandbox,
+                                   s->cfg.allow_degraded_sandbox,
+                                   &s->cfg.require_sandbox) != 0)
+        return -1;
 #ifdef HL_ENABLE_DB
     /* Resolve the default DB path at RUNTIME: when the user gave no -d, default
      * to the persistent SQLite file ONLY if a scheme-less DSN actually has a
@@ -2734,6 +2746,7 @@ static int hl_serve_apply_sandbox(HlServerState *s)
         HlSandboxPolicy sandbox_policy;
         hl_sandbox_policy_from_manifest(&sandbox_policy, &s->manifest);
         sandbox_policy.allow_degraded = s->cfg.allow_degraded_sandbox;
+        sandbox_policy.require_kernel = s->cfg.require_sandbox;
 
         /* The `-d` default DSN lives in cfg, not the manifest, so
          * hl_sandbox_policy_from_manifest can't see it. A `-d postgres://...`

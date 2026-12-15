@@ -614,6 +614,20 @@ without offering an actionable decision. A backend that EXISTS but is
 incomplete is the opposite case and still fails closed - Linux without Landlock
 refuses unless `--allow-degraded-sandbox`.
 
+An operator who needs the kernel layer can say so: `--require-kernel-sandbox`
+(or `HULL_REQUIRE_SANDBOX=1`) refuses to start unless a kernel sandbox applies
+with nothing reported DEGRADED. A host with no backend is refused at startup,
+before any app code loads; an incomplete backend (no Landlock, threads the
+domain could not reach, a cosmo build with more than one thread) is refused at
+phase 2 even where `--allow-degraded-sandbox` would have allowed it; and a
+native Linux kernel whose Landlock is below ABI 4, so cannot refuse TCP bind or
+connect, is refused as well (without the flag that case now logs a `DEGRADED`
+line instead of only `bind: kernel` / `connect: kernel`). The flag contradicts
+`--no-sandbox` and `--allow-degraded-sandbox`, and either combination is an
+error. It is not a downgrade, so a built binary takes it bare. It does not
+change what a complete backend enforces: on OpenBSD and a cosmo APE on Linux,
+`bind(2)` stays under the `inet` promise as described above.
+
 On those hosts the **C capability layer is the boundary**: the manifest's
 fs/env/hosts gates, checked in C before every operation, exactly as on any
 platform with no kernel backend. That is a real boundary against the app's own

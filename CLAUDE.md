@@ -2810,7 +2810,14 @@ and no setting that would produce one (an INCOMPLETE backend, such as Linux
 without Landlock, is the opposite case and still fails closed unless
 `--allow-degraded-sandbox`). Note the cosmo branch is selected before the
 `__APPLE__` one, so an APE on macOS does not reach Seatbelt - giving it one is a
-tracked follow-up, and would add protection rather than only honesty.
+tracked follow-up, and would add protection rather than only honesty. An operator
+who needs the kernel layer passes `--require-kernel-sandbox` (or
+`HULL_REQUIRE_SANDBOX=1`; `hl_sandbox_require_resolve`, called by both runners right
+after argument parsing): no backend is refused before the app loads, an incomplete one
+at phase 2 whatever `--allow-degraded-sandbox` says (the flag contradicts it and
+`--no-sandbox`), and so is native Linux below Landlock ABI 4 (no TCP bind / connect
+refusal - without the flag now a `DEGRADED` WARN). Covered by `tests/e2e_sandbox.sh`
+Test 12.
 
 **No thread may exist when phase 2 applies (audit 43).** The kernel attaches a
 seccomp filter and a Landlock domain per thread. The native Linux build reaches
