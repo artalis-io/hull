@@ -16,6 +16,16 @@ release-artifact layout).
   before phase 1. pledge HULL PATCH 0008 admits the `prctl` under the phase-1 filter (MDWE can only
   be set, never cleared). The `[sandbox] applied` line reports `mdwe: on` or `unsupported`.
 
+- **Landlock scopes on Linux.** On Landlock ABI 6+ (Linux 6.12+) the sandbox now scopes abstract
+  unix sockets and signals (pledge HULL PATCH 0009): the process can neither connect to an
+  abstract-namespace socket created outside its domain nor signal a process outside it. With
+  outbound network declared, pledge's `unix` promise had let a compromised process reach any
+  abstract socket (an X11 or D-Bus one). The server signals only itself, and the command broker
+  and GPU helper are outside its domain, so nothing Hull does changes. The applied line reports
+  `scopes: unix+signal` (or `none`, which `--require-kernel-sandbox` accepts). Release CI requires both
+  scopes wherever the kernel has them: `e2e_sandbox`, and `e2e_sandbox_gates` Gate 3, where a running
+  app is refused (`EPERM`) connecting to an outside abstract socket and ended by the kernel when it
+  signals an outside process, a `--no-sandbox` control doing both.
 - **`--require-kernel-sandbox` (and `HULL_REQUIRE_SANDBOX=1`): refuse to start without a
   complete kernel sandbox.** A host with no kernel sandbox backend (Windows, macOS or the other
   BSDs under a cosmo APE) is refused before any app code loads; an incomplete backend (Linux

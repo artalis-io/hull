@@ -1412,6 +1412,120 @@ static void test_mdwe(void)
 }
 #endif /* HAS_PLEDGE_MODE */
 
+/* ── HULL PATCH 0009: Landlock scopes ─────────────────────────────── */
+
+#if HAS_PLEDGE_MODE
+#include <sys/un.h>
+extern int hull_unveil_scope_abstract_unix;
+extern int hull_unveil_scope_signal;
+extern int hull_unveil_scope_abstract_unix_handled;
+extern int hull_unveil_scope_signal_handled;
+
+static int seal_with_scopes(int unix_scope, int signal_scope)
+{
+    hull_unveil_scope_abstract_unix = unix_scope;
+    hull_unveil_scope_signal = signal_scope;
+    if (unveil("/tmp", "r") != 0) return errno == ENOSYS ? 77 : 4;
+    if (unveil(NULL, NULL) != 0) return 5;
+    if ((unix_scope && !hull_unveil_scope_abstract_unix_handled) ||
+        (signal_scope && !hull_unveil_scope_signal_handled))
+        return 77;                       /* Landlock below ABI 6 */
+    return 0;
+}
+
+/* Exit: 0 connect refused (scoped) / allowed (control), 1 the opposite,
+ * 77 no scopes on this kernel, >= 2 setup failure. */
+static int test_scope_unix_child(int scope)
+{
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    int n = snprintf(a.sun_path + 1, sizeof a.sun_path - 1, "hull-scope-%d", (int)getpid());
+    socklen_t len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + (size_t)n);
+    int l = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (l < 0 || bind(l, (struct sockaddr *)&a, len) != 0 || listen(l, 2) != 0) return 2;
+    int r = seal_with_scopes(scope, 0);
+    if (r) return r;
+    int c = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (c < 0) return 3;
+    int rc = connect(c, (struct sockaddr *)&a, len);
+    int e = errno;
+    if (scope) return rc != 0 && e == EPERM ? 0 : 1;
+    return rc == 0 ? 0 : 1;
+}
+
+static int test_scope_signal_child(int scope)
+{
+    pid_t sleeper = fork();
+    if (sleeper == 0) {
+        /* Outlives a scoped child, which cannot kill it: hold no inherited
+         * output (the test runner reads to EOF) and end on its own. */
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+        alarm(2);
+        pause();
+        _exit(0);
+    }
+    if (sleeper < 0) return 2;
+    int r = seal_with_scopes(0, scope);
+    if (r) { kill(sleeper, SIGKILL); return r; }
+    int rc = kill(sleeper, SIGCONT);
+    int e = errno;
+    int self = raise(SIGCONT);           /* signalling itself stays allowed */
+    if (scope) {
+        /* the sealed child cannot kill the sleeper; the parent reaps it */
+        return rc != 0 && e == EPERM && self == 0 ? 0 : 1;
+    }
+    kill(sleeper, SIGKILL);
+    return rc == 0 && self == 0 ? 0 : 1;
+}
+
+/* A thread that existed when the domain applied: with TSYNC it shares the
+ * domain; on the per-thread path (-DHULL_UNVEIL_TEST_NO_TSYNC=1) it
+ * restricted itself. Either way, can the main thread still signal it?
+ * Exit 0 delivered, 1 refused, 77 no scopes. */
+static volatile sig_atomic_t g_scope_hit;
+static void scope_hit(int s) { (void)s; g_scope_hit = 1; }
+static void *scope_thread(void *arg) { (void)arg; for (;;) pause(); return NULL; }
+static int test_scope_thread_child(int unused)
+{
+    (void)unused;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = scope_hit;
+    sigaction(SIGUSR2, &sa, NULL);
+    pthread_t t;
+    if (pthread_create(&t, NULL, scope_thread, NULL) != 0) return 2;
+    int r = seal_with_scopes(0, 1);
+    if (r) return r;
+    if (pthread_kill(t, SIGUSR2) != 0) return 1;
+    for (int i = 0; i < 200 && !g_scope_hit; i++) usleep(5000);
+    return g_scope_hit ? 0 : 1;
+}
+
+static void test_scopes(void)
+{
+    printf("\n=== Landlock scopes (HULL PATCH 0009) ===\n");
+    struct { int (*fn)(int); int arg; int want; const char *what; } c[] = {
+        { test_scope_unix_child, 1, 0, "connect to an abstract unix socket made outside the domain is refused" },
+        { test_scope_unix_child, 0, 0, "control: without the scope the connect works" },
+        { test_scope_signal_child, 1, 0, "a signal to a process outside the domain is refused; to itself allowed" },
+        { test_scope_signal_child, 0, 0, "control: without the scope the signal is delivered" },
+        { test_scope_thread_child, 0, 0, "a thread that existed at the seal can still be signalled" },
+    };
+    for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+        int code = run_child(c[i].fn, c[i].arg);
+        if (code == c[i].want) pass(c[i].what);
+        else if (code == 77) pass("scopes SKIPPED - Landlock below ABI 6");
+        else {
+            char buf[160];
+            snprintf(buf, sizeof buf, "%s: child exited %d", c[i].what, code);
+            fail(buf);
+        }
+    }
+}
+#endif /* HAS_PLEDGE_MODE */
+
 int main(void)
 {
 #if HAS_SEATBELT
@@ -1434,6 +1548,7 @@ int main(void)
     test_connect_refused();
     test_remove_confined();
     test_mdwe();
+    test_scopes();
 #endif
 #ifdef HL_HAVE_TTY_TERMIOS2_TEST
     test_tty_termios2();

@@ -213,6 +213,16 @@ int hull_unveil_net_bind_handled;
  * outbound connection (Landlock ABI 4+). */
 int hull_unveil_handle_net_connect;
 int hull_unveil_net_connect_handled;
+/* HULL PATCH 0009: Landlock scopes (ABI 6+). Input: set before the first
+ * unveil() to scope abstract unix sockets (no connect to one created outside
+ * the domain) and signals (none to a process outside the domain). Output:
+ * which the ruleset applied. */
+int hull_unveil_scope_abstract_unix;
+int hull_unveil_scope_signal;
+int hull_unveil_scope_abstract_unix_handled;
+int hull_unveil_scope_signal_handled;
+#define HULL_LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET (1ULL << 0)
+#define HULL_LANDLOCK_SCOPE_SIGNAL (1ULL << 1)
 #define HULL_LANDLOCK_ACCESS_NET_CONNECT_TCP (1ULL << 1)
 int hull_unveil_unsynced_threads;
 int hull_unveil_sync_mode;
@@ -457,29 +467,47 @@ static int unveil_init(void) {
   struct hull_landlock_ruleset_attr {
     uint64_t handled_access_fs;
     uint64_t handled_access_net;
+    uint64_t scoped;               /* HULL PATCH 0009, ABI 6+ */
   } attr = {
       .handled_access_fs = State.fs_mask,
   };
+  const size_t attr_net_size = offsetof(struct hull_landlock_ruleset_attr, scoped);
   size_t attr_size = sizeof(attr.handled_access_fs);
   hull_unveil_net_bind_handled = 0;
   hull_unveil_net_connect_handled = 0;
+  hull_unveil_scope_abstract_unix_handled = 0;
+  hull_unveil_scope_signal_handled = 0;
   if (hull_unveil_handle_net_bind && landlock_abi_version >= 4) {
     attr.handled_access_net = HULL_LANDLOCK_ACCESS_NET_BIND_TCP;
-    attr_size = sizeof(attr);
+    attr_size = attr_net_size;
   }
   /* HULL PATCH 0007: and TCP connect, with no rule granting it. */
   if (hull_unveil_handle_net_connect && landlock_abi_version >= 4) {
     attr.handled_access_net |= HULL_LANDLOCK_ACCESS_NET_CONNECT_TCP;
-    attr_size = sizeof(attr);
+    attr_size = attr_net_size;
+  }
+  /* HULL PATCH 0009: the scopes. The struct grows by `scoped`; a kernel
+   * before ABI 6 refuses the larger size, so it is passed only there. A zero
+   * handled_access_net is valid. */
+  if (landlock_abi_version >= 6) {
+    if (hull_unveil_scope_abstract_unix)
+      attr.scoped |= HULL_LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET;
+    if (hull_unveil_scope_signal)
+      attr.scoped |= HULL_LANDLOCK_SCOPE_SIGNAL;
+    if (attr.scoped) attr_size = sizeof(attr);
   }
   // [undocumented] landlock_create_ruleset() always returns o_cloexec
   //                assert(__sys_fcntl(rc, F_GETFD, 0) == FD_CLOEXEC);
   if ((rc = landlock_create_ruleset((const void *)&attr, attr_size, 0)) < 0)
     return -1;
-  hull_unveil_net_bind_handled = attr_size == sizeof(attr) &&
+  hull_unveil_net_bind_handled = attr_size >= attr_net_size &&
       (attr.handled_access_net & HULL_LANDLOCK_ACCESS_NET_BIND_TCP);
-  hull_unveil_net_connect_handled = attr_size == sizeof(attr) &&
+  hull_unveil_net_connect_handled = attr_size >= attr_net_size &&
       (attr.handled_access_net & HULL_LANDLOCK_ACCESS_NET_CONNECT_TCP);
+  hull_unveil_scope_abstract_unix_handled = attr_size == sizeof(attr) &&
+      (attr.scoped & HULL_LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET);
+  hull_unveil_scope_signal_handled = attr_size == sizeof(attr) &&
+      (attr.scoped & HULL_LANDLOCK_SCOPE_SIGNAL);
   // grant file descriptor a higher number that's less likely to interfere
   if ((fd = fcntl(rc, F_DUPFD_CLOEXEC, 100)) == -1) {
     return err_close(-1, rc);

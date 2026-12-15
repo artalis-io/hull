@@ -223,3 +223,33 @@ line says `mdwe: unsupported`. `tests/sandbox_violation.c` `test_mdwe`:
 under `pledge("stdio prot_exec")`, which lets seccomp pass the `mprotect`,
 the `prctl` succeeds and a write-then-exec `mprotect` fails `EACCES`; a
 control child without MDWE succeeds.
+## Patch 0009 - Landlock scopes: abstract unix sockets and signals
+
+Inputs `hull_unveil_scope_abstract_unix` / `hull_unveil_scope_signal`, set
+before the first `unveil()`; outputs `..._handled`. With Landlock ABI 6 or
+later the ruleset attribute grows by its `scoped` field (a kernel before ABI
+6 refuses the larger size, so it is passed only there; a zero
+`handled_access_net` is valid) and carries
+`LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` and `LANDLOCK_SCOPE_SIGNAL`: after
+`unveil(NULL, NULL)` the process can neither connect to an abstract-namespace
+unix socket created outside its domain nor signal a process outside it.
+Patches 0006 / 0007's `..._handled` results now compare against the net-only
+struct size. `hl_sandbox_apply` sets both; the applied line reports
+`scopes: unix+signal` (or `none` before ABI 6).
+
+Compatibility, checked before enabling them. The server signals only itself
+(`raise`, including pledge's violation abort); the command broker and the GPU
+compile helper are started before its sandbox, outside its domain, and it
+never signals them (pledge already allows `kill` of itself only). Threads
+started after phase 2 inherit one domain; on the per-thread path (patch 0004,
+no TSYNC) the main thread signals the others before it restricts itself, and
+`tests/sandbox_violation.c` checks that a thread that existed at the seal can
+still be signalled afterwards. WAMR's blocking-op wakeup (`pthread_kill`) is
+reached only from a WASI call, which Hull's guests have none of. Hull uses no
+abstract-namespace sockets (its unix sockets are pathnames, which the
+filesystem rules cover); with outbound declared, pledge's `unix` promise
+otherwise let the server connect to any abstract one (an X11 or D-Bus socket).
+Suites run with both scopes on: e2e_sandbox (both builds), the command broker's
+test-hook suites, e2e-teardown, e2e-cli-interrupt, e2e-vm-thread,
+e2e-read-secret, e2e-tui, e2e-exec, e2e-http, e2e-examples and the unit tests.
+

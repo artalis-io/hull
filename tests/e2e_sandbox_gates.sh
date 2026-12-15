@@ -126,6 +126,81 @@ if [ -n "$SPID" ]; then
     fi
 fi
 
+echo "=== Gate 3: Landlock scopes, across the sandbox boundary (HULL PATCH 0009) ==="
+# An outside peer, started before the server so it is outside its domain:
+# it listens on an abstract unix socket and is the signal probe's target.
+# The app declares an outbound host so pledge grants `unix` (the connect then
+# reaches the Landlock scope, not the seccomp filter).
+cat > "$W/scope.lua" <<'L'
+app.manifest({ modules = { "hull/http-server@1", "hull/http-client@1" },
+               hosts = { "example.com" } })
+app.get("/h", function(req, res) res:text("ok") end)
+app.get("/has", function(req, res) res:text(tostring(hull._test_sandbox ~= nil)) end)
+app.get("/conn", function(req, res) res:text(tostring(hull._test_sandbox("abstract_connect", PEER_NAME))) end)
+app.get("/sig", function(req, res) res:text(tostring(hull._test_sandbox("signal", PEER_PID))) end)
+L
+PEER="$W/scope_peer"; PNAME="hull-gate-$$"
+if ! cc -o "$PEER" "$SRCDIR/tests/scope_peer.c" 2>"$W/cc3.log"; then
+    fail "scope_peer.c did not build: $(head -2 "$W/cc3.log")"
+else
+    "$PEER" "$PNAME" > "$W/peer.out" 2>&1 &
+    PPID_=$!
+    for _i in $(seq 1 20); do grep -q ready "$W/peer.out" && break; sleep 0.1; done
+    sed -i "s/PEER_NAME/\"$PNAME\"/; s/PEER_PID/$PPID_/" "$W/scope.lua"
+    sstart() {  # sstart PORT [flags...]
+        _p="$1"; shift
+        "$HULL" "$W/scope.lua" -p "$_p" -l debug "$@" > "$W/scope.$_p.log" 2>&1 &
+        SPID=$!
+        for _i in $(seq 1 40); do
+            curl -s "http://127.0.0.1:$_p/h" >/dev/null 2>&1 && return 0
+            sleep 0.25
+        done
+        return 1
+    }
+    P3=$((PORT + 10))
+    if ! sstart "$P3"; then
+        fail "scope server did not start: $(tail -3 "$W/scope.$P3.log")"; SPID=""
+    elif [ "$(curl -s "http://127.0.0.1:$P3/has")" != true ]; then
+        kill "$SPID" 2>/dev/null; SPID=""
+        skip "scope probes need make HL_SANDBOX_TEST_HOOKS=1"
+    else
+        ABI=$(sed -n 's/.*landlock: abi \([0-9]*\).*/\1/p' "$W/scope.$P3.log" | head -1)
+        if [ -z "$ABI" ] || [ "$ABI" -lt 6 ]; then
+            grep -q "scopes: none" "$W/scope.$P3.log" \
+                && skip "Landlock ABI ${ABI:-?} (before 6): no scopes, reported scopes: none" \
+                || fail "Landlock ABI ${ABI:-?}: scopes not reported as none"
+            kill "$SPID" 2>/dev/null; SPID=""
+        else
+            grep -q "scopes: unix+signal" "$W/scope.$P3.log" \
+                && pass "Landlock ABI $ABI: the applied line reports scopes: unix+signal" \
+                || fail "Landlock ABI $ABI: applied line $(grep -o 'scopes: [a-z+]*' "$W/scope.$P3.log")"
+            got=$(curl -s "http://127.0.0.1:$P3/conn")
+            [ "$got" = 1 ] && pass "connect to an outside abstract unix socket is refused (EPERM, the scope)" \
+                || fail "abstract connect from the sandboxed app returned $got (want 1, EPERM)"
+            curl -s -m 5 "http://127.0.0.1:$P3/sig" > /dev/null 2>&1
+            sleep 0.5
+            if ! kill -0 "$SPID" 2>/dev/null && grep -q "pledge.* for kill" "$W/scope.$P3.log"; then
+                pass "a signal to an outside process is refused by the kernel (seccomp ends the process, kill)"
+            else
+                fail "a signal to an outside process was not refused ($(tail -2 "$W/scope.$P3.log"))"
+                kill "$SPID" 2>/dev/null
+            fi
+            SPID=""
+            kill -0 "$PPID_" 2>/dev/null && pass "the outside peer was not signalled away" \
+                || fail "the outside peer is gone"
+            if sstart $((P3 + 1)) --no-sandbox; then
+                c=$(curl -s "http://127.0.0.1:$((P3 + 1))/conn"); g=$(curl -s "http://127.0.0.1:$((P3 + 1))/sig")
+                [ "$c" = 0 ] && [ "$g" = 0 ] && pass "control: without the sandbox the connect and the signal succeed" \
+                    || fail "control: connect $c, signal $g (want 0, 0)"
+                kill "$SPID" 2>/dev/null; SPID=""
+            else
+                fail "control server did not start"
+            fi
+        fi
+    fi
+    kill "$PPID_" 2>/dev/null
+fi
+
 echo ""
 echo "e2e_sandbox_gates: $PASS passed, $FAIL failed, $SKIP skipped"
 [ "$FAIL" = 0 ]

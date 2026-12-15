@@ -1571,7 +1571,7 @@ All vendored. No external dependencies:
 | SQLite | `vendor/sqlite/` | Embedded database |
 | mbedTLS | `vendor/mbedtls/` | TLS client |
 | TweetNaCl | `vendor/tweetnacl/` | Ed25519 + NaCl crypto |
-| pledge/unveil | `vendor/pledge/` | Linux kernel sandbox polyfill. **Patched in tree** (eight fixes, marked `HULL PATCH NNNN`: rseq allowed, TRUNCATE a file right, seccomp filters + the Landlock domain applied to every thread - audit 42, the termios2 ioctls glibc 2.42 uses under `tty`, no TCP bind after the seal - #1226, and no delete outside `c` grants nor TCP connect without declared outbound network - 0007, and `PR_SET_MDWE` under `stdio` - 0008, which `hl_sandbox_apply` sets in phase 2 on native Linux so the kernel refuses any exec gain); see [docs/pledge_patches.md](docs/pledge_patches.md) |
+| pledge/unveil | `vendor/pledge/` | Linux kernel sandbox polyfill. **Patched in tree** (nine fixes, marked `HULL PATCH NNNN`: rseq allowed, TRUNCATE a file right, seccomp filters + the Landlock domain applied to every thread - audit 42, the termios2 ioctls glibc 2.42 uses under `tty`, no TCP bind after the seal - #1226, and no delete outside `c` grants nor TCP connect without declared outbound network - 0007, and `PR_SET_MDWE` under `stdio` - 0008, which `hl_sandbox_apply` sets in phase 2 on native Linux so the kernel refuses any exec gain, and the Landlock scopes - 0009: no connect to an abstract unix socket or signal to a process outside the domain, ABI 6+, reported `scopes: unix+signal`); see [docs/pledge_patches.md](docs/pledge_patches.md) |
 | log.c | `vendor/log.c/` | Logging |
 | sh_arena | `vendor/sh_arena/` | Arena allocator |
 | sh_json | `vendor/sh_json/` | Streaming JSON writer + arena-based parser |
@@ -2824,7 +2824,12 @@ default refuse and `--allow-degraded-sandbox` run DEGRADED; and in a `make
 HL_SANDBOX_TEST_HOOKS=1` build, `hull._test_sandbox("mdwe")` must read REFUSE_EXEC_GAIN in a
 running app and `("exec_gain")` must end the process with pledge's `mprotect` refusal, a
 `--no-sandbox` control succeeding (the probe's PROT_EXEC is INV-18-allowlisted; it never
-ships). The Windows APE (no backend) is gated in `cosmocc-windows-e2e.yml` (first-run check
+ships). Gate 3 (Landlock ABI 6+): `tests/scope_peer.c`, started outside the sandbox, listens on
+an abstract unix socket; the sandboxed app (outbound declared, so pledge grants `unix`) must
+log `scopes: unix+signal`, get `EPERM` connecting to it (the scope) and end with pledge's `kill`
+refusal signalling it (seccomp refuses before the scope; the scope alone is
+`sandbox_violation.c` `test_scopes`), a `--no-sandbox` control doing both; below ABI 6 the line
+must read `scopes: none`. The Windows APE (no backend) is gated in `cosmocc-windows-e2e.yml` (first-run check
 8), the AOT path under MDWE by `tests/e2e_compute_aot_bounds.sh`, the Seatbelt profile by
 `tests/e2e_seatbelt.sh`.
 
