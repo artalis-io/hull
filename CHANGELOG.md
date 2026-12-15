@@ -17,6 +17,16 @@ release-artifact layout).
   now preprocesses those `.s` files, whose `#if` lines were being read as comments. `app_registry.o`
   declares the features (it holds data only). On x86-64 Linux `hull` and a built app now read
   `x86 feature: IBT, SHSTK`.
+
+- **`hull build` apps are PIE with full RELRO and a non-executable stack on every Linux
+  toolchain.** The app link now asks for them (`-pie -z relro -z now -z noexecstack`, and `-fPIE`
+  on the compile step) on the system cc, `--linker=lld` and `--linker=zig`; `--linker=lld-static`
+  gets full RELRO and a non-executable stack. Before, an app inherited the distribution cc's
+  defaults: on a toolchain that does not default to them it came out non-PIE, partially RELRO and
+  with an executable stack - and aborted at start, the sandbox refusing the stack's `PROT_EXEC`.
+  macOS, Windows and cosmocc links are unchanged. `make e2e-app-link-hardening` links through a cc
+  that defaults the other way and requires all four. The build's spawn allowlist admits
+  `-Wl,-z,relro|now|noexecstack` and no other `-z` keyword.
 - **Memory-deny-write-execute on Linux.** On native Linux 6.3+, phase 2 sets
   `PR_SET_MDWE(PR_MDWE_REFUSE_EXEC_GAIN)`, so the kernel itself refuses any writable-and-executable
   mapping and any `mprotect` that adds `PROT_EXEC` for the rest of the process's life, whatever the
@@ -70,6 +80,14 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **AddressSanitizer reaches the vendored code, nightly.** `make DEBUG=1 ASAN_VENDOR=1` instruments
+  QuickJS, Lua, SQLite, mbedTLS, WAMR and the smaller vendored libraries too (DEBUG instrumented
+  Hull's own code only). The nightly `nightly-asan-vendor` job builds that, checks the vendored
+  objects are instrumented, and runs the unit suite and 17 server e2e suites under it;
+  `nightly-asan-arm64` runs the unit suite under ASan on arm64. A sanitizer build of `hull` sets
+  `detect_leaks=0:detect_stack_use_after_return=0` as its own defaults (`src/hull/entry.c`):
+  LeakSanitizer cannot run in a sandboxed, non-dumpable process, and ASan's fake stacks made every
+  WASM call fail WAMR's native-stack check.
 - **Hull's real Seatbelt profile is tested on macOS** (`make e2e-seatbelt`). A live server is
   probed with `sandbox_check()`: granted reads and writes allowed (creating a file is checked by
   doing it); `.hull`, files outside the app, the home directory, writes under a read-only grant,

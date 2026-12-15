@@ -2373,6 +2373,11 @@ e2e-cache-cosmo:
 e2e-compiler-free: $(BUILDDIR)/hull $(BUILDDIR)/libhull_platform.a
 	sh tests/e2e_compiler_free.sh
 
+# H5: a hull build app is PIE / full RELRO / NX stack on a cc that defaults to
+# none of them (Linux; skipped elsewhere).
+e2e-app-link-hardening: $(BUILDDIR)/hull $(BUILDDIR)/libhull_platform.a
+	sh tests/e2e_app_link_hardening.sh
+
 e2e-linker: $(BUILDDIR)/hull $(BUILDDIR)/libhull_platform.a
 	sh tests/e2e_linker.sh
 

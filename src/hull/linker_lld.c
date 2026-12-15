@@ -88,6 +88,11 @@ static int lld_link(HlLinker *l, const char *output,
          * only from dead code would fail the link - the exact hazard the zig
          * backend guards against for the same reason (linker_zig.c). */
         argv[n++] = "--gc-sections";
+        /* H5: full RELRO and a non-executable stack. Still a static non-PIE
+         * image: a static PIE needs the floor's rcrt1.o (follow-up). */
+        argv[n++] = "-z"; argv[n++] = "relro";
+        argv[n++] = "-z"; argv[n++] = "now";
+        argv[n++] = "-z"; argv[n++] = "noexecstack";
         argv[n++] = "-o"; argv[n++] = output;
         argv[n++] = ctx->crt1;
         argv[n++] = ctx->crti;
@@ -135,6 +140,12 @@ static int lld_link(HlLinker *l, const char *output,
     argv[n++] = ctx->cc;
     argv[n++] = ctx->bprefix;       /* -B<lld_dir>: cc finds ld.lld here */
     argv[n++] = "-fuse-ld=lld";
+    /* H5: PIE / RELRO / BIND_NOW / NX stack, not the cc's defaults. */
+    if (hl_linker_elf_hardening(tgt, ctx->cc)) {
+        static const char *const hard[] = { HL_LINKER_ELF_HARDENING_CC };
+        for (int i = 0; i < HL_LINKER_ELF_HARDENING_CC_N; i++)
+            argv[n++] = hard[i];
+    }
     argv[n++] = "-o"; argv[n++] = output;
     int oi = 0, li = 0;
     for (; objs && objs[oi] && n < HL_LINKER_MAX_ARGS - 2; oi++)
