@@ -1939,6 +1939,50 @@ static int lua_hull_test_native_sleep(lua_State *L)
     return 0;
 }
 
+#ifdef HL_SANDBOX_TEST_HOOKS
+/* hull._test_sandbox(kind): the sandbox release gates' probe
+ * (tests/e2e_sandbox_gates.sh), compiled only with HL_SANDBOX_TEST_HOOKS -
+ * never in a release.
+ *   "mdwe"      -> prctl(PR_GET_MDWE) (-1 where there is none)
+ *   "exec_gain" -> map a page writable, write it, mprotect it executable:
+ *                  0 when the kernel let it, else errno (a seccomp KILL
+ *                  penalty ends the process instead). The page is never run. */
+#include <sys/mman.h>
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+#include <sys/prctl.h>
+#ifndef PR_GET_MDWE
+#define PR_GET_MDWE 66
+#endif
+#endif
+static int lua_hull_test_sandbox(lua_State *L)
+{
+    const char *kind = luaL_checkstring(L, 1);
+    if (strcmp(kind, "mdwe") == 0) {
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+        lua_pushinteger(L, prctl(PR_GET_MDWE, 0L, 0L, 0L, 0L));
+#else
+        lua_pushinteger(L, -1);
+#endif
+        return 1;
+    }
+    if (strcmp(kind, "exec_gain") == 0) {
+        long pg = sysconf(_SC_PAGESIZE);
+        size_t len = pg > 0 ? (size_t)pg : 4096;
+        void *p = mmap(NULL, len, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED)
+            return luaL_error(L, "hull._test_sandbox: mmap failed");
+        ((volatile unsigned char *)p)[0] = 0xc3;
+        int rc = mprotect(p, len, PROT_READ | PROT_EXEC);
+        int e = errno;
+        munmap(p, len);
+        lua_pushinteger(L, rc == 0 ? 0 : e);
+        return 1;
+    }
+    return luaL_error(L, "hull._test_sandbox: unknown kind");
+}
+#endif
+
 /* ── Module registration ──────────────────────────────────────────── */
 
 static const luaL_Reg hull_funcs[] = {
@@ -1990,6 +2034,10 @@ int luaopen_hull_hull(lua_State *L)
         hl_lua_pushcfunction(L, lua_hull_test_native_sleep);
         lua_setfield(L, -2, "_test_native_sleep");
     }
+#ifdef HL_SANDBOX_TEST_HOOKS
+    hl_lua_pushcfunction(L, lua_hull_test_sandbox);
+    lua_setfield(L, -2, "_test_sandbox");
+#endif
     lua_newtable(L);
     lua_pushcfunction(L, lua_hull_index);
     lua_setfield(L, -2, "__index");

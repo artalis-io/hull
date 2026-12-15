@@ -2960,6 +2960,26 @@ jobs:
           HULL_FUZZ_HULL=build/hull ./fuzz/fuzz_exec_frames fuzz/corpus_exec_frames/ \
               -max_total_time=60 -timeout=60
 
+  sandbox-gates:
+    needs: [classify]
+    if: needs.classify.outputs.run_core_common == 'true'
+    name: Sandbox release gates (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+        with:
+          persist-credentials: false
+          submodules: true
+      # hull._test_sandbox (HL_SANDBOX_TEST_HOOKS) probes MDWE and an exec gain
+      # from inside a running app; a release build never has it.
+      - name: Build with the sandbox probe
+        run: make -j"$(nproc)" HL_SANDBOX_TEST_HOOKS=1
+      # A required kernel sandbox refuses to start without Landlock; MDWE is on
+      # after phase 2 and an exec gain there is refused; a --no-sandbox control.
+      - name: Sandbox release gates
+        timeout-minutes: 5
+        run: make e2e-sandbox-gates
+
   exec-broker-macos:
     needs: [classify]
     if: needs.classify.outputs.run_core_common == 'true'
@@ -3464,6 +3484,7 @@ jobs:
       - tui-feature
       - exec-broker
       - exec-broker-macos
+      - sandbox-gates
       - postgres-feature
       - mysql-feature
       - db-shared-feature

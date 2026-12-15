@@ -2817,7 +2817,16 @@ after argument parsing): no backend is refused before the app loads, an incomple
 at phase 2 whatever `--allow-degraded-sandbox` says (the flag contradicts it and
 `--no-sandbox`), and so is native Linux below Landlock ABI 4 (no TCP bind / connect
 refusal - without the flag now a `DEGRADED` WARN). Covered by `tests/e2e_sandbox.sh`
-Test 12.
+Test 12. **Release gates** (`make e2e-sandbox-gates`, CI job `sandbox-gates`, Linux):
+`tests/no_landlock.c` runs hull with the `landlock_*` syscalls failing `ENOSYS` (a kernel
+without Landlock), under which `--require-kernel-sandbox` must refuse before main runs, the
+default refuse and `--allow-degraded-sandbox` run DEGRADED; and in a `make
+HL_SANDBOX_TEST_HOOKS=1` build, `hull._test_sandbox("mdwe")` must read REFUSE_EXEC_GAIN in a
+running app and `("exec_gain")` must end the process with pledge's `mprotect` refusal, a
+`--no-sandbox` control succeeding (the probe's PROT_EXEC is INV-18-allowlisted; it never
+ships). The Windows APE (no backend) is gated in `cosmocc-windows-e2e.yml` (first-run check
+8), the AOT path under MDWE by `tests/e2e_compute_aot_bounds.sh`, the Seatbelt profile by
+`tests/e2e_seatbelt.sh`.
 
 **No thread may exist when phase 2 applies (audit 43).** The kernel attaches a
 seccomp filter and a Landlock domain per thread. The native Linux build reaches

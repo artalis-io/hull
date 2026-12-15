@@ -160,3 +160,4 @@ INV-11  src/hull/cap/tool.c:tool_canonical_path  # tool-mode unveil check of the
 
 # INV-13: GPU device mutex
 INV-13  src/hull/cap/gpu.c:hl_cap_gpu_compile_async_finish  # runs on a pool thread, which has no run: dev_lock is tried first and fails only for a thread with a run, so the plain lock is the no-run fallback (a gpu.async job waits as before)
+INV-18  src/hull/runtime/lua/async.c:lua_hull_test_sandbox  # the sandbox release gates' probe (tests/e2e_sandbox_gates.sh), compiled only with HL_SANDBOX_TEST_HOOKS, never in a release: it ASKS for PROT_EXEC to prove the kernel refuses it after phase 2; it maps no code and runs nothing
