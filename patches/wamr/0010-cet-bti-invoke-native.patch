@@ -1,0 +1,90 @@
+--- a/core/iwasm/common/arch/invokeNative_em64_simd.s
++++ b/core/iwasm/common/arch/invokeNative_em64_simd.s
+@@ -8,6 +8,11 @@
+ .globl invokeNative
+     .type    invokeNative, @function
+ invokeNative:
++#if defined(__CET__) && (__CET__ & 1)
++    /* Hull ext (0010): an IBT landing pad. The C caller reaches invokeNative
++     * by a direct call; the pad keeps an indirect one legal too. */
++    endbr64
++#endif
+ #else
+ .globl _invokeNative
+ _invokeNative:
+@@ -65,3 +70,21 @@
+ #if defined(__linux__) && defined(__ELF__)
+ .section .note.GNU-stack,"",%progbits
+ #endif
++
++/* Hull ext (0010): mark the object CET-compatible (IBT / SHSTK) when the build
++ * asks for it (-fcf-protection sets __CET__). The linker ANDs the property over
++ * every input object, so one assembly object without it dropped the whole
++ * binary's CET note. invokeNative is compatible: ordinary call / ret only, and
++ * an endbr64 at its entry. */
++#if defined(__ELF__) && defined(__CET__)
++    .section .note.gnu.property,"a"
++    .p2align 3
++    .long 4                     /* name size */
++    .long 16                    /* descriptor size */
++    .long 5                     /* NT_GNU_PROPERTY_TYPE_0 */
++    .asciz "GNU"
++    .long 0xc0000002            /* GNU_PROPERTY_X86_FEATURE_1_AND */
++    .long 4                     /* data size */
++    .long __CET__               /* 1 = IBT, 2 = SHSTK */
++    .p2align 3
++#endif
+--- a/core/iwasm/common/arch/invokeNative_aarch64_simd.s
++++ b/core/iwasm/common/arch/invokeNative_aarch64_simd.s
+@@ -8,6 +8,16 @@
+         .globl invokeNative
+         .type  invokeNative, function
+ invokeNative:
++#if defined(__ARM_FEATURE_BTI_DEFAULT)
++        /* Hull ext (0010): a BTI landing pad (bti c). */
++        hint    #34
++#endif
++#if defined(__ARM_FEATURE_PAC_DEFAULT)
++        /* Hull ext (0010): sign the return address (paciasp, SP as modifier);
++         * x30 is saved to x20 and restored before the autiasp below, and SP is
++         * back to its entry value there. */
++        hint    #25
++#endif
+ #else
+         .globl _invokeNative
+ _invokeNative:
+@@ -75,8 +85,34 @@
+         ldp     x21, x22, [sp, #0x10]
+         ldp     x23, x24, [sp, #0x0]
+         add     sp, sp, #0x30          /* restore sp */
++#if defined(__ARM_FEATURE_PAC_DEFAULT) && !defined(BH_PLATFORM_DARWIN)
++        hint    #29                    /* autiasp (Hull ext 0010) */
++#endif
+         ret
+ 
+ #if defined(__linux__) && defined(__ELF__)
+ .section .note.GNU-stack,"",%progbits
+ #endif
++
++/* Hull ext (0010): mark the object BTI / PAC-compatible when the build asks for
++ * it (-mbranch-protection=standard). The linker ANDs the property over every
++ * input object, so one assembly object without it dropped the whole binary's
++ * BTI note. */
++#if defined(__ELF__) && (defined(__ARM_FEATURE_BTI_DEFAULT) || defined(__ARM_FEATURE_PAC_DEFAULT))
++        .section .note.gnu.property,"a"
++        .p2align 3
++        .long 4                        /* name size */
++        .long 16                       /* descriptor size */
++        .long 5                        /* NT_GNU_PROPERTY_TYPE_0 */
++        .asciz "GNU"
++        .long 0xc0000000               /* GNU_PROPERTY_AARCH64_FEATURE_1_AND */
++        .long 4                        /* data size */
++#if defined(__ARM_FEATURE_BTI_DEFAULT) && defined(__ARM_FEATURE_PAC_DEFAULT)
++        .long 3                        /* BTI | PAC */
++#elif defined(__ARM_FEATURE_BTI_DEFAULT)
++        .long 1                        /* BTI */
++#else
++        .long 2                        /* PAC */
++#endif
++        .p2align 3
++#endif

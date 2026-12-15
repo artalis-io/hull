@@ -188,9 +188,27 @@ static int emit_elf(const HlObjTarget *tgt, const Plan *pl,
      * PROT_EXEC (a thread started after the pledge is killed for it) and
      * the app loses non-executable stacks. Empty, no flags = not executable. */
     uint32_t nm_gnustk = strtab_add(&shstr, ".note.GNU-stack");
+    /* The linker ANDs the GNU property note over every input object, so an
+     * object without it drops the whole app's CET (x86-64: IBT + SHSTK) or
+     * BTI / PAC (aarch64) marking (H1). This object holds data only - no code
+     * to be incompatible - so it always declares them; the app keeps them
+     * exactly when every other object does too. */
+    uint32_t nm_prop   = strtab_add(&shstr, ".note.gnu.property");
+    Buf prop = {0};
+    buf_u32(&prop, 4);                      /* n_namesz: "GNU\0" */
+    buf_u32(&prop, 16);                     /* n_descsz: one 8-byte-aligned property */
+    buf_u32(&prop, 5);                      /* NT_GNU_PROPERTY_TYPE_0 */
+    buf_u8(&prop, 'G'); buf_u8(&prop, 'N'); buf_u8(&prop, 'U'); buf_u8(&prop, 0);
+    buf_u32(&prop, (tgt->arch == HL_OBJ_AARCH64)
+                       ? 0xc0000000u        /* GNU_PROPERTY_AARCH64_FEATURE_1_AND */
+                       : 0xc0000002u);      /* GNU_PROPERTY_X86_FEATURE_1_AND */
+    buf_u32(&prop, 4);                      /* pr_datasz */
+    buf_u32(&prop, 3);                      /* x86: IBT | SHSTK; aarch64: BTI | PAC */
+    buf_u32(&prop, 0);                      /* pad to 8 */
 
-    if (rela.oom || strtab.oom || symtab.oom || shstr.oom) {
-        free(rela.p); free(strtab.p); free(symtab.p); free(shstr.p); return -1;
+    if (rela.oom || strtab.oom || symtab.oom || shstr.oom || prop.oom) {
+        free(rela.p); free(strtab.p); free(symtab.p); free(shstr.p); free(prop.p);
+        return -1;
     }
 
     Buf o = {0};
@@ -203,14 +221,15 @@ static int emit_elf(const HlObjTarget *tgt, const Plan *pl,
     size_t shoff_field = o.len; buf_u64(&o, 0 /*e_shoff patched*/);
     buf_u32(&o, tgt->elf_flags);
     buf_u16(&o, 64); buf_u16(&o, 0); buf_u16(&o, 0);
-    buf_u16(&o, 64); buf_u16(&o, 7); buf_u16(&o, 5);
+    buf_u16(&o, 64); buf_u16(&o, 8); buf_u16(&o, 5);
 
-    uint64_t off_sec, off_rela, off_symtab, off_strtab, off_shstr, off_shdrs;
+    uint64_t off_sec, off_rela, off_symtab, off_strtab, off_shstr, off_prop, off_shdrs;
     buf_pad(&o, 8); off_sec = o.len; buf_put(&o, pl->sec.p, pl->sec.len);
     buf_pad(&o, 8); off_rela   = o.len; buf_put(&o, rela.p, rela.len);
     buf_pad(&o, 8); off_symtab = o.len; buf_put(&o, symtab.p, symtab.len);
     off_strtab = o.len; buf_put(&o, strtab.p, strtab.len);
     off_shstr  = o.len; buf_put(&o, shstr.p, shstr.len);
+    buf_pad(&o, 8); off_prop = o.len; buf_put(&o, prop.p, prop.len);
     buf_pad(&o, 8); off_shdrs = o.len;
 
     /* Elf64_Shdr: name,type,flags,addr,offset,size,link,info,align,entsize */
@@ -225,9 +244,10 @@ static int emit_elf(const HlObjTarget *tgt, const Plan *pl,
     SHDR(nm_strtab, 3 /*STRTAB*/, 0, off_strtab, strtab.len, 0,0, 1, 0);
     SHDR(nm_shstr, 3 /*STRTAB*/, 0, off_shstr, shstr.len, 0,0, 1, 0);
     SHDR(nm_gnustk, 1 /*PROGBITS*/, 0, off_shdrs, 0, 0,0, 1, 0);
+    SHDR(nm_prop, 7 /*NOTE*/, 0x2 /*ALLOC*/, off_prop, prop.len, 0,0, 8, 0);
     #undef SHDR
 
-    free(rela.p); free(strtab.p); free(symtab.p); free(shstr.p);
+    free(rela.p); free(strtab.p); free(symtab.p); free(shstr.p); free(prop.p);
     if (o.oom) { free(o.p); return -1; }
     buf_patch64(&o, shoff_field, off_shdrs);
     *out = o.p; *out_len = o.len; return 0;

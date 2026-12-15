@@ -9,6 +9,14 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **Hull and `hull build` apps carry the CET / BTI markings on Linux.** The linker ANDs the GNU
+  property note over every object it links, and two objects lacked it: WAMR's hand-written
+  `invokeNative` assembly and the `app_registry.o` Hull writes itself - so no shipped Linux binary
+  was marked IBT + SHSTK (x86-64) or BTI / PAC (arm64). WAMR patch 0010 adds an `endbr64` (x86-64),
+  or `bti c` and return-address signing (arm64), and the note when the build asks for it; Hull
+  now preprocesses those `.s` files, whose `#if` lines were being read as comments. `app_registry.o`
+  declares the features (it holds data only). On x86-64 Linux `hull` and a built app now read
+  `x86 feature: IBT, SHSTK`.
 - **Memory-deny-write-execute on Linux.** On native Linux 6.3+, phase 2 sets
   `PR_SET_MDWE(PR_MDWE_REFUSE_EXEC_GAIN)`, so the kernel itself refuses any writable-and-executable
   mapping and any `mprotect` that adds `PROT_EXEC` for the rest of the process's life, whatever the
