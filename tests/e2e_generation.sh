@@ -14,6 +14,10 @@
 #     pipeline first, a failed pipeline stops the app, and `hull dev` hands
 #     each (re)spawn its generation, reloads on an edit and keeps the running
 #     app on its last good build when the pipeline fails.
+# CI's umask (022): the scratch homes and caches below must not come out
+# group-writable, which Hull refuses as caches / a build result store (a
+# host whose umask is 0002 failed these checks; #1294).
+umask 022
 set -eu
 
 HULL=${HULL:-build/hull}

@@ -8,6 +8,10 @@
 # Then `hull modules analyze`'s own reading, case by case: the `app` methods a
 # module adds, a module that is not intrinsic, a dependency the resolver
 # admits, a hyphenated name, an erased `import type`, a comment.
+# CI's umask (022): the scratch homes and caches below must not come out
+# group-writable, which Hull refuses as caches / a build result store (a
+# host whose umask is 0002 failed these checks; #1294).
+umask 022
 set -eu
 
 HULL=${HULL:-build/hull}

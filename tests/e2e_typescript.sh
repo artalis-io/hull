@@ -24,6 +24,10 @@
 #     sources, the declarations and a tsconfig.json, and pass hull test.
 #   - `hull init --runtime ts` (server, --cli, --profile htmx) likewise, and
 #     it refuses a TypeScript entry beside another one.
+# CI's umask (022): the scratch homes and caches below must not come out
+# group-writable, which Hull refuses as caches / a build result store (a
+# host whose umask is 0002 failed these checks; #1294).
+umask 022
 set -eu
 
 HULL=${HULL:-build/hull}
