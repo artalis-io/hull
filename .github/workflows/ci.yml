@@ -1711,6 +1711,9 @@ jobs:
             flags: HL_ENABLE_LTO=1
           - name: LTO + CFI (clang)
             flags: CC=clang HL_ENABLE_CFI=1
+            # The whole unit suite under CFI, test_cfi's death test included
+            # (Q3): an indirect call through a mismatched type anywhere traps.
+            unit_tests: true
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
         with:

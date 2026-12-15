@@ -62,6 +62,11 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **The CFI build flavor runs the whole unit suite.** CI's `LTO + CFI (clang)` flavor only built;
+  now it runs `make test` too, `test_cfi`'s wrong-typed-call death test included: an indirect call
+  through a mismatched function type anywhere in Hull or its vendored code traps. 41 test link rules
+  omitted `$(LDFLAGS)`, which carries CFI's `-fuse-ld=lld`, so under CFI + LTO they linked with GNU
+  ld and failed; they now link like the product does.
 - **Hull's real Seatbelt profile is tested on macOS** (`make e2e-seatbelt`). A live server is
   probed with `sandbox_check()`: granted reads and writes allowed (creating a file is checked by
   doing it); `.hull`, files outside the app, the home directory, writes under a read-only grant,
