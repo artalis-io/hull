@@ -41,6 +41,15 @@
 #if defined(__linux__) && !defined(__COSMOPOLITAN__)
 #include <sys/prctl.h>      /* PR_SET_DUMPABLE */
 #endif
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+#ifndef PR_SET_MDWE
+#define PR_SET_MDWE 65
+#define PR_GET_MDWE 66
+#endif
+#ifndef PR_MDWE_REFUSE_EXEC_GAIN
+#define PR_MDWE_REFUSE_EXEC_GAIN (1UL << 0)
+#endif
+#endif
 #include <time.h>      /* tzset (hl_sandbox_preload_tz) */
 #include <unistd.h>    /* isatty / STDIN_FILENO (controlling-terminal probe) */
 
@@ -1094,6 +1103,34 @@ static int sb_supported(void) { return 0; }
 
 int hl_sandbox_kernel_available(void) { return sb_supported(); }
 
+int hl_sandbox_require_resolve(int flag, int no_sandbox, int allow_degraded,
+                               int *out_required)
+{
+    const char *env = getenv("HULL_REQUIRE_SANDBOX");
+    int required = flag || (env && env[0] && strcmp(env, "0") != 0 &&
+                            strcasecmp(env, "false") != 0);
+    *out_required = required;
+    if (!required)
+        return 0;
+    const char *why = flag ? "--require-kernel-sandbox"
+                           : "HULL_REQUIRE_SANDBOX";
+    if (no_sandbox) {
+        log_error("[sandbox] %s contradicts --no-sandbox", why);
+        return -1;
+    }
+    if (allow_degraded) {
+        log_error("[sandbox] %s contradicts --allow-degraded-sandbox", why);
+        return -1;
+    }
+    if (!sb_supported()) {
+        log_error("[sandbox] %s: this host has no kernel sandbox (Hull's "
+                  "capability layer would be the only boundary) - refusing "
+                  "to start. See docs/security.md.", why);
+        return -1;
+    }
+    return 0;
+}
+
 int hl_sandbox_tty_path_ok(const char *path)
 {
     static const char prefix[] = "/dev/tty";
@@ -1494,6 +1531,11 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
          * checked in C - with nothing underneath it. Saying "applied" here,
          * which is what this code used to do on every cosmo host, told the
          * reader the opposite of the truth. */
+        if (policy->require_kernel) {
+            log_error("[sandbox] no kernel sandbox on this host, and one is "
+                      "required (--require-kernel-sandbox) - refusing to start");
+            return -1;
+        }
         log_warn("[sandbox] NO kernel sandbox on this host: syscall and "
                  "filesystem confinement%s are not enforced. Hull's "
                  "capability layer (manifest fs / env / hosts) is the only "
@@ -2120,6 +2162,19 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
         }
     }
 
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+    /* N3: memory-deny-write-execute. The kernel refuses, for the rest of the
+     * process's life, any mapping that is or becomes both writable and
+     * executable and any mprotect that adds PROT_EXEC - independent of the
+     * seccomp filter below. Every legitimate executable mapping (the AOT
+     * preload, GPU device init) happened before phase 1, and an app that
+     * asked for dynamic code was refused above. pledge HULL PATCH 0008 admits
+     * the prctl under the phase-1 filter. Kernels before 6.3 return EINVAL. */
+    const char *mdwe = "unsupported";
+    if (prctl(PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN, 0L, 0L, 0L) == 0
+        && prctl(PR_GET_MDWE, 0L, 0L, 0L, 0L) == PR_MDWE_REFUSE_EXEC_GAIN)
+        mdwe = "on";
+#endif
     if (pledge(promises, NULL) != 0) {
         log_error("[sandbox] pledge failed");
         return -1;
@@ -2129,6 +2184,35 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
      * through SQLite's fchown (db_fchown in cap/db.c; audit 30). */
     g_pledged = 1;
 
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+    /* A kernel whose Landlock cannot refuse TCP bind / connect (ABI < 4) left
+     * the inet promise's bind and connect open: a gap the applied line
+     * reported only as "kernel". It is DEGRADED, and refused when a full
+     * sandbox is required (H6). */
+    if (landlock_abi >= 1) {
+        int bind_gap = !policy->allow_bind && !hull_unveil_net_bind_handled;
+        int conn_gap = !policy->network_outbound
+                       && !hull_unveil_net_connect_handled;
+        if (bind_gap || conn_gap) {
+            if (policy->require_kernel) {
+                log_error("[sandbox] this kernel's Landlock (ABI %d) cannot "
+                          "refuse TCP %s%s%s, and a full sandbox is required "
+                          "(--require-kernel-sandbox) - refusing to start; "
+                          "Landlock ABI 4+ is needed", landlock_abi,
+                          bind_gap ? "bind" : "", bind_gap && conn_gap
+                          ? " / " : "", conn_gap ? "connect" : "");
+                return -1;
+            }
+            log_warn("[sandbox] DEGRADED: this kernel's Landlock (ABI %d) "
+                     "cannot refuse TCP %s%s%s; the process may %s%s%s any "
+                     "address (Landlock ABI 4+ is needed)", landlock_abi,
+                     bind_gap ? "bind" : "", bind_gap && conn_gap ? " / " : "",
+                     conn_gap ? "connect" : "",
+                     bind_gap ? "bind" : "", bind_gap && conn_gap ? " or " : "",
+                     conn_gap ? "connect to" : "");
+        }
+    }
+#endif
 #if defined(__linux__)
     if (landlock_abi < 1) {
         log_warn("[sandbox] applied DEGRADED (filesystem: capability layer; "
@@ -2146,7 +2230,8 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
          * TCP connect, "allowed" when the app declares outbound network
          * (HULL PATCH 0007). Logged at INFO: the effective posture. */
         log_info("[sandbox] applied (landlock: abi %d; unveil: %d read, %d "
-                 "write; pledge: %s; threads: %s; bind: %s; connect: %s)",
+                 "write; pledge: %s; threads: %s; bind: %s; connect: %s; "
+                 "mdwe: %s)",
                  landlock_abi, policy->fs_read_count, policy->fs_write_count,
                  promises,
                  hull_unveil_sync_mode == 1 ? "tsync"
@@ -2154,7 +2239,8 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
                  hull_unveil_net_bind_handled ? "refused"
                  : policy->allow_bind ? "allowed" : "kernel",
                  hull_unveil_net_connect_handled ? "refused"
-                 : policy->network_outbound ? "allowed" : "kernel");
+                 : policy->network_outbound ? "allowed" : "kernel",
+                 mdwe);
 #else
         log_info("[sandbox] applied (unveil: %d read, %d write; pledge: %s)",
                  policy->fs_read_count, policy->fs_write_count, promises);
@@ -2367,4 +2453,5 @@ void hl_sandbox_policy_from_manifest(HlSandboxPolicy *policy,
     policy->allow_dynamic_code      = manifest->allow_dynamic_code;
     policy->allow_dynamic_libraries = manifest->allow_dynamic_libraries;
     policy->allow_degraded = 0;
+    policy->require_kernel = 0;
 }

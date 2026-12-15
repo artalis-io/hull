@@ -94,11 +94,13 @@ test("jobs.cleanup: fractional before / older_than are accepted", function()
     assert_eq(jobs.get(id).status, "done", "ran")
     -- A later job: cleanup keeps the newest row as a high-water mark (audit 44).
     jobs.enqueue("a27clean", {}, { queue = "a27later" })
-    assert_eq(jobs.cleanup({ queue = "a27clean", older_than = 0.5 }), 0, "young row kept")
     -- Relative to the row's own updated_at (whole seconds): against time.now()
     -- the row was deleted whenever a second ticked between the job finishing
-    -- and this line, so the case failed now and then.
+    -- and these lines, so the cases failed now and then (slow runners, ASan).
     local at = jobs.get(id).updated_at
+    -- A fractional older_than longer than the row's age: kept.
+    assert_eq(jobs.cleanup({ queue = "a27clean", older_than = time.now() - at + 2.5 }), 0,
+              "fractional older_than accepted, young row kept")
     assert_eq(jobs.cleanup({ queue = "a27clean", before = at - 0.5 }), 0,
               "before rounds up, row kept")
     assert_eq(jobs.cleanup({ queue = "a27clean", before = time.now() + 1.5 }), 1,

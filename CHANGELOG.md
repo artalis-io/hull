@@ -9,6 +9,22 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **Memory-deny-write-execute on Linux.** On native Linux 6.3+, phase 2 sets
+  `PR_SET_MDWE(PR_MDWE_REFUSE_EXEC_GAIN)`, so the kernel itself refuses any writable-and-executable
+  mapping and any `mprotect` that adds `PROT_EXEC` for the rest of the process's life, whatever the
+  seccomp filter allows. Every legitimate executable mapping (the AOT preload, GPU device init) is made
+  before phase 1. pledge HULL PATCH 0008 admits the `prctl` under the phase-1 filter (MDWE can only
+  be set, never cleared). The `[sandbox] applied` line reports `mdwe: on` or `unsupported`.
+
+- **`--require-kernel-sandbox` (and `HULL_REQUIRE_SANDBOX=1`): refuse to start without a
+  complete kernel sandbox.** A host with no kernel sandbox backend (Windows, macOS or the other
+  BSDs under a cosmo APE) is refused before any app code loads; an incomplete backend (Linux
+  without Landlock, threads the Landlock domain could not reach, a cosmo build with more than one
+  thread) is refused at phase 2 even where `--allow-degraded-sandbox` would have allowed it; and a
+  native Linux kernel whose Landlock is below ABI 4 (no TCP bind / connect refusal) is refused too.
+  Combining it with `--no-sandbox` or `--allow-degraded-sandbox` is an error. Without the flag, that
+  last case is now reported as a `DEGRADED` warning rather than only `bind: kernel` in the applied
+  line. A built binary takes the flag bare (it only tightens).
 
 - **Linux sandbox: no deleting outside create grants, no TCP connect without declared outbound
   network.** Landlock handled neither deletion nor TCP connect, so after the sandbox a process could
@@ -34,6 +50,14 @@ release-artifact layout).
   on a closed `hull.ssh` connection could be freed while a timer still referred to it. The timer
   is now reserved when the operation starts waiting, so completing it needs no memory.
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
+
+### Tests
+- **Hull's real Seatbelt profile is tested on macOS** (`make e2e-seatbelt`). A live server is
+  probed with `sandbox_check()`: granted reads and writes allowed (creating a file is checked by
+  doing it); `.hull`, files outside the app, the home directory, writes under a read-only grant,
+  fork, exec, bind after startup and outbound with no host refused; outbound allowed once a host is
+  declared. A `--no-sandbox` control must answer "allow" to the same probes. Before, the Seatbelt
+  tests applied a hand-written profile.
 
 ### Added
 

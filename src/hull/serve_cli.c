@@ -121,6 +121,7 @@ typedef struct {
     int         no_verify_platform;  /* --no-verify-platform */
     int         keep_internal;       /* --keep-internal-in-app-db */
     int         allow_core_dumps;    /* --allow-core-dumps (a downgrade) */
+    int         require_sandbox;     /* --require-kernel-sandbox / HULL_REQUIRE_SANDBOX */
     long        instruction_limit;   /* --max-instructions N (0 = default) */
     int         interrupt_grace_ms;  /* --interrupt-grace-ms N (gap 7) */
     int         verbose;             /* --verbose under hull: DEBUG records */
@@ -217,6 +218,10 @@ static int cli_parse_args(int argc, char **argv,
         }
         if (strcmp(argv[i], "--allow-core-dumps") == 0) {
             x->allow_core_dumps = 1;
+            continue;
+        }
+        if (strcmp(argv[i], "--require-kernel-sandbox") == 0) {
+            x->require_sandbox = 1;
             continue;
         }
         if (strcmp(argv[i], "--audit") == 0) {
@@ -476,6 +481,11 @@ int hull_serve(int argc, char **argv)
                                     &allow_degraded_sandbox, &db_path,
                                     &skip_ca_bundle, &ca_bundle_override, &xo);
     if (entry_idx == -2) return 1;
+    /* Before any app code loads (as serve.c). */
+    if (hl_sandbox_require_resolve(xo.require_sandbox, no_sandbox,
+                                   allow_degraded_sandbox,
+                                   &xo.require_sandbox) != 0)
+        return 1;
     /* --verify-sig loads no code from the shared cache (serve.c; audit 31). */
     if (xo.verify_sig) hl_runtime_cache_code_off(1);
     if (!db_path) db_path = getenv("HULL_DB");
@@ -1047,6 +1057,7 @@ int hull_serve(int argc, char **argv)
         HlSandboxPolicy sandbox_policy;
         hl_sandbox_policy_from_manifest(&sandbox_policy, &manifest);
         sandbox_policy.allow_degraded = allow_degraded_sandbox;
+        sandbox_policy.require_kernel = xo.require_sandbox;
         /* CLI mode → no inbound network. */
         sandbox_policy.network_inbound = 0;
         /* A built tool that keeps everything under its state directory needs

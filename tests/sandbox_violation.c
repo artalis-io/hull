@@ -107,6 +107,7 @@ extern int sandbox_init_with_parameters(const char *profile,
 #include <unistd.h>
 #if defined(__linux__) && !defined(__COSMOPOLITAN__)
 #include <sys/syscall.h>
+#include <sys/prctl.h>
 #endif
 
 static int pass_count;
@@ -1349,6 +1350,68 @@ static void test_remove_confined(void)
 
 /* ── Main ─────────────────────────────────────────────────────────── */
 
+/* ── HULL PATCH 0008 / N3: memory-deny-write-execute ───────────────── */
+
+#if HAS_PLEDGE_MODE
+
+#ifndef PR_SET_MDWE
+#define PR_SET_MDWE 65
+#define PR_GET_MDWE 66
+#endif
+#ifndef PR_MDWE_REFUSE_EXEC_GAIN
+#define PR_MDWE_REFUSE_EXEC_GAIN 1UL
+#endif
+
+/* Exit: 0 refused with EACCES (MDWE) / allowed (control), 1 the opposite,
+ * 77 the kernel has no MDWE, >= 2 setup failure. pledge("stdio prot_exec")
+ * lets mprotect add PROT_EXEC, so a refusal is MDWE's, not seccomp's; the
+ * prctl itself runs under the filter (patch 0008 admits it). */
+static int test_mdwe_child(int set)
+{
+    __pledge_mode = PLEDGE_PENALTY_RETURN_EPERM;
+    if (pledge("stdio prot_exec", NULL) != 0) return errno == ENOSYS ? 77 : 2;
+    if (set) {
+        if (prctl(PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN, 0L, 0L, 0L) != 0)
+            return errno == EINVAL ? 77 : 3;
+        if (prctl(PR_GET_MDWE, 0L, 0L, 0L, 0L) != (int)PR_MDWE_REFUSE_EXEC_GAIN)
+            return 4;
+    }
+    void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return 5;
+    ((volatile unsigned char *)p)[0] = 0xc3;
+    int rc = mprotect(p, 4096, PROT_READ | PROT_EXEC);
+    int e = errno;
+    if (set) return rc != 0 && e == EACCES ? 0 : 1;
+    return rc == 0 ? 0 : 1;
+}
+
+static void test_mdwe(void)
+{
+    printf("\n=== MDWE: no exec gain once set (HULL PATCH 0008) ===\n");
+    int code = run_child(test_mdwe_child, 1);
+    if (code == 0)
+        pass("with MDWE set under the filter, mprotect(PROT_EXEC) of written memory is refused (EACCES)");
+    else if (code == 77)
+        pass("MDWE SKIPPED - kernel before 6.3");
+    else if (code == 3)
+        fail("prctl(PR_SET_MDWE) refused under the pledge filter (patch 0008 missing)");
+    else {
+        char buf[96];
+        snprintf(buf, sizeof buf, "MDWE child exited %d", code);
+        fail(buf);
+    }
+    code = run_child(test_mdwe_child, 0);
+    if (code == 0 || code == 77)
+        pass("without MDWE the same mprotect is allowed (the refusal above is MDWE's)");
+    else {
+        char buf[96];
+        snprintf(buf, sizeof buf, "MDWE control child exited %d", code);
+        fail(buf);
+    }
+}
+#endif /* HAS_PLEDGE_MODE */
+
 int main(void)
 {
 #if HAS_SEATBELT
@@ -1370,6 +1433,7 @@ int main(void)
     test_bind_refused();
     test_connect_refused();
     test_remove_confined();
+    test_mdwe();
 #endif
 #ifdef HL_HAVE_TTY_TERMIOS2_TEST
     test_tty_termios2();

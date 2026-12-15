@@ -227,7 +227,7 @@ This is the primary threat model. Hull exists to make it possible to trust apps 
   - **Lua VM:** `package`, `package.loadlib`, `package.cpath`, `debug`, `os`, `io`, `load`, `loadfile`, `dofile` are absent from the sandbox. The Lua interpreter has no JIT.
   - **JS VM:** `eval` and `Function` are removed from the global; the `std`/`os` QuickJS modules are never registered; module resolution is whitelist-only. QuickJS has no JIT.
   - **WASM:** WAMR is compiled without `WASM_ENABLE_JIT` and `WASM_ENABLE_FAST_JIT` (the C source carries `#error` directives so the policy fails at build time if either is re-enabled). Modules run via the fast interpreter or as AOT artifacts produced at `hull build` time and embedded in the VFS. Never JIT-compiled at runtime. `init_args.running_mode = Mode_Interp` is set explicitly in `hl_cap_wasm_init`.
-  - **Kernel (Linux/Cosmopolitan):** seccomp-bpf via the jart/pledge polyfill denies `mmap` with `PROT_WRITE|PROT_EXEC`, denies `mprotect` adding `PROT_EXEC` (including `pkey_mprotect`), returns `ENOSYS` from `memfd_create`, and kills the process on `execve`/`execveat`/`ptrace`/`process_vm_readv`/`process_vm_writev`. None of those promises are granted in the phase-2 promise set.
+  - **Kernel (Linux/Cosmopolitan):** seccomp-bpf via the jart/pledge polyfill denies `mmap` with `PROT_WRITE|PROT_EXEC`, denies `mprotect` adding `PROT_EXEC` (including `pkey_mprotect`), returns `ENOSYS` from `memfd_create`, and kills the process on `execve`/`execveat`/`ptrace`/`process_vm_readv`/`process_vm_writev`. None of those promises are granted in the phase-2 promise set. On native Linux 6.3+, phase 2 also sets memory-deny-write-execute (`PR_SET_MDWE(PR_MDWE_REFUSE_EXEC_GAIN)`, pledge HULL PATCH 0008): the kernel itself then refuses any writable-and-executable mapping and any `mprotect` adding `PROT_EXEC` for the rest of the process's life, whatever the seccomp filter allows. Every legitimate executable mapping (the AOT preload, GPU device init) is made before phase 1. The `[sandbox] applied` line reports `mdwe: on` or `unsupported`.
   - **Kernel (macOS):** not implemented. Released macOS binaries (`hull-darwin-arm64`) and apps built with `hull build` are ad-hoc linker-signed only: no Hardened Runtime, no TeamIdentifier, no entitlements, not notarized (the release workflow has no codesign or notary step). The kernel therefore does not refuse RWX mappings on Hull's behalf. `src/hull/sandbox.c` has a `csops(CS_OPS_STATUS)` check that refuses to start without Hardened Runtime when `HL_RELEASE_BUILD` is defined, but no build defines it, so a missing Hardened Runtime is only a DEBUG log line. Enabling Hardened Runtime would need the `com.apple.security.cs.allow-jit` entitlement (or a WAMR change): WAMR's `os_mmap` adds `MAP_JIT` to every mapping on macOS arm64 (`posix_memmap.c`), not only code, and writes AOT code by toggling `pthread_jit_write_protect_np`; without the entitlement `MAP_JIT` fails with `EINVAL`. Seatbelt deliberately does not add `(deny dynamic-code-generation)` for the same reason. On macOS, W^X rests on the VM layers above (no JIT in WAMR, Lua or QuickJS).
 - **Remaining risk:** Apps that explicitly opt in via `app.manifest({ allow_dynamic_code = true })` or `allow_dynamic_libraries = true` are rejected by the sandbox unless the operator additionally passes `--no-sandbox` (development only). There is no second downgrade flag and no silent fallback. Documented downgrade is the existing `--no-sandbox` flag.
 
@@ -613,6 +613,20 @@ that would produce one, so demanding a flag on every run would add friction
 without offering an actionable decision. A backend that EXISTS but is
 incomplete is the opposite case and still fails closed - Linux without Landlock
 refuses unless `--allow-degraded-sandbox`.
+
+An operator who needs the kernel layer can say so: `--require-kernel-sandbox`
+(or `HULL_REQUIRE_SANDBOX=1`) refuses to start unless a kernel sandbox applies
+with nothing reported DEGRADED. A host with no backend is refused at startup,
+before any app code loads; an incomplete backend (no Landlock, threads the
+domain could not reach, a cosmo build with more than one thread) is refused at
+phase 2 even where `--allow-degraded-sandbox` would have allowed it; and a
+native Linux kernel whose Landlock is below ABI 4, so cannot refuse TCP bind or
+connect, is refused as well (without the flag that case now logs a `DEGRADED`
+line instead of only `bind: kernel` / `connect: kernel`). The flag contradicts
+`--no-sandbox` and `--allow-degraded-sandbox`, and either combination is an
+error. It is not a downgrade, so a built binary takes it bare. It does not
+change what a complete backend enforces: on OpenBSD and a cosmo APE on Linux,
+`bind(2)` stays under the `inet` promise as described above.
 
 On those hosts the **C capability layer is the boundary**: the manifest's
 fs/env/hosts gates, checked in C before every operation, exactly as on any
