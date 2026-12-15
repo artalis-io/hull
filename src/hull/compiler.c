@@ -90,7 +90,19 @@ static int sys_compile(HlCompiler *c, const char *src, const char *obj,
     /* H5: position-independent code, which the linker backends' -pie needs:
      * a toolchain that does not default to PIE would otherwise compile an
      * object the PIE link refuses. Same rule as the link (ELF, not cosmocc). */
-    if (hl_linker_elf_hardening(NULL, ctx->cc)) argv[n++] = "-fPIE";
+    if (hl_linker_elf_hardening(NULL, ctx->cc)) {
+        argv[n++] = "-fPIE";
+        /* H1: the linker ANDs the GNU property note over every input, so one
+         * object without the CET (x86-64) / BTI + PAC (aarch64) marking drops
+         * it from the whole app. hull itself and the platform archive carry
+         * it; mark the app's own object the same way. The compile targets the
+         * host, which is hull's own architecture. */
+#if defined(__x86_64__)
+        argv[n++] = "-fcf-protection=full";
+#elif defined(__aarch64__)
+        argv[n++] = "-mbranch-protection=standard";
+#endif
+    }
     if (map_buf[0]) argv[n++] = map_buf;
     argv[n++] = "-c";
     if (include_dir) { argv[n++] = "-I"; argv[n++] = include_dir; }

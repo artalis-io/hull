@@ -9,6 +9,14 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **The app's own objects carry the CET / BTI marking.** The linker ANDs the GNU property note
+  over every input, so with the platform archive marked (CET on x86-64, BTI + PAC on aarch64) one
+  unmarked object dropped the note from the whole app. `hull build --compiler=system` now compiles
+  `app_registry.c` with `-fcf-protection=full` (x86-64) / `-mbranch-protection=standard`
+  (aarch64), and the zig cross path its `app_main.o` / `app_feature_registry.o` the same way for
+  the target arch; the default compiler-free path already emits the note (`obj_emit`).
+  `tests/e2e_app_link_hardening.sh` now builds through a `cc` that does not mark by default and
+  checks the app's note matches hull's.
 - **`hull build` apps are PIE with full RELRO and a non-executable stack on every Linux
   toolchain.** The app link now asks for them (`-pie -z relro -z now -z noexecstack`, and `-fPIE`
   on the compile step) on the system cc, `--linker=lld` and `--linker=zig`; `--linker=lld-static`

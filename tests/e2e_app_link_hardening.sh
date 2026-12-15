@@ -33,10 +33,16 @@ app.manifest({})
 app.main(function() return 0 end)
 L
 # A cc whose defaults are the weak ones; Hull's explicit flags come later on
-# the command line and must win.
+# the command line and must win. That includes no CET / BTI marking (Ubuntu's
+# gcc marks by default, most toolchains do not).
+case "$(uname -m)" in
+    x86_64)        NOMARK="-fcf-protection=none" ;;
+    aarch64|arm64) NOMARK="-mbranch-protection=none" ;;
+    *)             NOMARK="" ;;
+esac
 cat > "$W/bin/cc" <<C
 #!/bin/sh
-exec "$REAL_CC" -no-pie -fno-PIE -Wl,-z,norelro -Wl,-z,lazy -Wl,-z,execstack "\$@"
+exec "$REAL_CC" -no-pie -fno-PIE -Wl,-z,norelro -Wl,-z,lazy -Wl,-z,execstack $NOMARK "\$@"
 C
 chmod +x "$W/bin/cc"
 
@@ -58,6 +64,27 @@ else
             fail "$p: $(grep -F "$p" "$W/check.log" | head -1)"
         fi
     done
+fi
+
+# H1: the app's own object (compiled by the system cc here) carries the CET /
+# BTI marking, so an app whose platform archive is marked keeps the note. Only
+# meaningful where hull itself has it (a toolchain and a tree that mark).
+note() { readelf -n "$1" 2>/dev/null | grep -E 'x86 feature:|AArch64 feature:' | head -1; }
+HULL_NOTE=$(note "$HULL")
+if command -v readelf >/dev/null 2>&1 && [ -n "$HULL_NOTE" ]; then
+    echo ""
+    echo "=== CET / BTI marking through --compiler=system ==="
+    if ! PATH="$W/bin:$PATH" "$HULL" build "$W/app" -o "$W/app/out2" --compiler=system --no-verify-platform \
+            > "$W/build2.log" 2>&1; then
+        fail "hull build --compiler=system failed: $(tail -3 "$W/build2.log")"
+    else
+        APP_NOTE=$(note "$W/app/out2")
+        if [ "$APP_NOTE" = "$HULL_NOTE" ]; then
+            pass "the app carries hull's marking ($APP_NOTE)"
+        else
+            fail "the app's marking '$APP_NOTE' differs from hull's '$HULL_NOTE'"
+        fi
+    fi
 fi
 
 echo ""

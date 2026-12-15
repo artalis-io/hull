@@ -598,6 +598,16 @@ local function collect_app_entries(app_dir, files)
     return entries
 end
 
+-- H1: the CET (x86-64) / BTI + PAC (aarch64) marking for an object compiled
+-- for an ELF target. The linker ANDs the GNU property note over every input, so
+-- one unmarked object drops it from the whole app.
+local function cf_protection_flag(ts)
+    if not ts or ts.fmt ~= "elf" then return nil end
+    if ts.arch == "x86_64" then return "-fcf-protection=full" end
+    if ts.arch == "aarch64" then return "-mbranch-protection=standard" end
+    return nil
+end
+
 -- Resolve the build target into { arch, fmt, os, triple } from --target
 -- (docs/toolchain_free_build.md). --target accepts an ARCH ("x86_64" /
 -- "aarch64", native OS) or a full zig cross triple "<arch>-<os>-<abi>"
@@ -1385,9 +1395,14 @@ local function compose_features(opts, tmpdir, platform_lib, is_cosmo, compute_fi
                 local triple = target_spec(opts).triple
                 local zcache = { ZIG_GLOBAL_CACHE_DIR = tmpdir .. "/zig-cache",
                                  ZIG_LOCAL_CACHE_DIR = tmpdir .. "/zig-cache" }
-                local ok_fr = tool.spawn({ zig, "cc", "--target=" .. triple, "-O2",
-                    "-c", tmpdir .. "/app_feature_registry.c",
-                    "-o", tmpdir .. "/app_feature_registry.o" }, zcache)
+                local fr_argv = { zig, "cc", "--target=" .. triple, "-O2" }
+                local cfp = cf_protection_flag(target_spec(opts))
+                if cfp then fr_argv[#fr_argv + 1] = cfp end
+                for _, x in ipairs({ "-c", tmpdir .. "/app_feature_registry.c",
+                                     "-o", tmpdir .. "/app_feature_registry.o" }) do
+                    fr_argv[#fr_argv + 1] = x
+                end
+                local ok_fr = tool.spawn(fr_argv, zcache)
                 if not ok_fr then
                     tool.stderr("hull build: failed to cross-compile "
                         .. "app_feature_registry.o for " .. triple .. " with zig\n")
@@ -3012,8 +3027,14 @@ int main(int argc, char **argv) { return hl_app_run(argc, argv); }
             -- build sandbox fails AccessDenied without this. (#4c)
             local zcache = { ZIG_GLOBAL_CACHE_DIR = tmpdir .. "/zig-cache",
                              ZIG_LOCAL_CACHE_DIR = tmpdir .. "/zig-cache" }
-            local ok_am = tool.spawn({ zig, "cc", "--target=" .. triple, "-O2",
-                "-c", tmpdir .. "/app_main.c", "-o", tmpdir .. "/app_main.o" }, zcache)
+            local am_argv = { zig, "cc", "--target=" .. triple, "-O2" }
+            local cfp = cf_protection_flag(target_spec(opts))
+            if cfp then am_argv[#am_argv + 1] = cfp end
+            for _, x in ipairs({ "-c", tmpdir .. "/app_main.c",
+                                 "-o", tmpdir .. "/app_main.o" }) do
+                am_argv[#am_argv + 1] = x
+            end
+            local ok_am = tool.spawn(am_argv, zcache)
             if not ok_am then
                 tool.stderr("hull build: failed to cross-compile app_main.o for "
                     .. triple .. " with zig\n")
