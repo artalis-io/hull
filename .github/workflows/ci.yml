@@ -2028,11 +2028,15 @@ jobs:
           persist-credentials: false
           submodules: true
 
+      # -j: the build was serial and took about half of the step (~230 s of
+      # ~450 s on a 4-vCPU runner), against a 10-minute limit some runners
+      # crossed. The suites still run one at a time (the test recipe is one
+      # shell loop).
       - name: Build and test with sanitizers
         timeout-minutes: 10
         run: |
           make clean
-          make DEBUG=1 test
+          make -j"$(nproc)" DEBUG=1 test
 
   msan:
     needs: [classify]
