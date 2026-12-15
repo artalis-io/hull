@@ -5,6 +5,7 @@
  */
 
 #include "hull/compiler.h"
+#include "hull/linker.h"   /* hl_linker_elf_hardening */
 #include "hull/cap/tool.h"
 #include "hull/shared/host.h"
 
@@ -86,6 +87,10 @@ static int sys_compile(HlCompiler *c, const char *src, const char *obj,
 
     argv[n++] = ctx->cc;
     argv[n++] = "-std=c11"; argv[n++] = "-O2"; argv[n++] = "-w";
+    /* H5: position-independent code, which the linker backends' -pie needs:
+     * a toolchain that does not default to PIE would otherwise compile an
+     * object the PIE link refuses. Same rule as the link (ELF, not cosmocc). */
+    if (hl_linker_elf_hardening(NULL, ctx->cc)) argv[n++] = "-fPIE";
     if (map_buf[0]) argv[n++] = map_buf;
     argv[n++] = "-c";
     if (include_dir) { argv[n++] = "-I"; argv[n++] = include_dir; }

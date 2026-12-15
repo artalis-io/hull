@@ -309,6 +309,32 @@ UTEST(tool, validate_wl_checks_every_piece)
     ASSERT_EQ(hl_tool_validate_args(ok), 0);
 }
 
+/* H5: the ELF hardening the linker backends pass (-Wl,-z,relro / now /
+ * noexecstack) is admitted; any other -z keyword - one that loosens the
+ * image, or anything else - is not, nor a bare -z. */
+UTEST(tool, validate_wl_z_only_hardening_keywords)
+{
+    const char *ok[] = { "cc", "-pie", "-Wl,-z,relro", "-Wl,-z,now",
+                         "-Wl,-z,noexecstack", "-Wl,-z,relro,-z,now", NULL };
+    ASSERT_EQ(hl_tool_validate_args(ok), 0);
+    const char *execstack[] = { "cc", "-Wl,-z,execstack", NULL };
+    ASSERT_NE(hl_tool_validate_args(execstack), 0);
+    const char *norelro[] = { "cc", "-Wl,-z,norelro", NULL };
+    ASSERT_NE(hl_tool_validate_args(norelro), 0);
+    const char *lazy[] = { "cc", "-Wl,-z,lazy", NULL };
+    ASSERT_NE(hl_tool_validate_args(lazy), 0);
+    const char *other[] = { "cc", "-Wl,-z,defs", NULL };
+    ASSERT_NE(hl_tool_validate_args(other), 0);
+    const char *bare[] = { "cc", "-Wl,-z", NULL };
+    ASSERT_NE(hl_tool_validate_args(bare), 0);
+    const char *smuggled[] = { "cc", "-Wl,-z,relro,--plugin=/tmp/e.so", NULL };
+    ASSERT_NE(hl_tool_validate_args(smuggled), 0);
+    /* Exactly what the backends now pass. */
+    const char *backend[] = { "cc", "-pie", "-Wl,-z,relro", "-Wl,-z,now",
+                              "-Wl,-z,noexecstack", "-o", "app", "a.o", NULL };
+    ASSERT_EQ(hl_tool_validate_args(backend), 0);
+}
+
 UTEST(tool, validate_reject_driver_program_flags)
 {
     const char *wrapper[] = { "cc", "-wrapper", "/tmp/x", NULL };

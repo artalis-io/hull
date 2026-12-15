@@ -67,6 +67,13 @@ static int zig_link(HlLinker *l, const char *output,
         argv[n++] = "-Wl,-dead_strip";
     else
         argv[n++] = "-Wl,--gc-sections";
+    /* H5: PIE / RELRO / BIND_NOW / NX stack on an ELF target (zig cc takes
+     * the cc spellings). */
+    if (hl_linker_elf_hardening(tgt, NULL)) {
+        static const char *const hard[] = { HL_LINKER_ELF_HARDENING_CC };
+        for (int i = 0; i < HL_LINKER_ELF_HARDENING_CC_N; i++)
+            argv[n++] = hard[i];
+    }
     argv[n++] = "-o"; argv[n++] = output;
     for (int i = 0; objs && objs[i] && n < HL_LINKER_MAX_ARGS - 2; i++)
         argv[n++] = objs[i];

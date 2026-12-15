@@ -567,8 +567,8 @@ coarse, and it is stated here exactly because it is easy to overstate:
 | The app declares | Kernel-enforced (survives a compromise of native code in the Hull process) | Capability layer only (holds while Hull's own code is intact) |
 |---|---|---|
 | No outbound network: no `hosts`, no network database / KV DSN, no `ssh` grants | Every outbound TCP `connect` is refused (`EACCES`; Landlock `NET_CONNECT_TCP` handled with no rule, ABI 4+, Linux 6.7+). The process has `inet` only to accept on its prebound listener. On an older kernel the `[sandbox] applied` line says `connect: kernel` and nothing is refused at the kernel. | - |
-| Any outbound destination | Nothing destination-specific: the process may `connect` to any IPv4 / IPv6 address and port, and send UDP anywhere (`inet` promise). With outbound declared it also holds `unix` / `dns` / `netlink`, so it can reach any AF_UNIX socket its user can (pathname sockets are not mediated by Landlock; abstract ones are not scoped). | The `hosts` allowlist: which host names and IP literals `http.fetch`, `ws.connect`, SMTP, `db.open` / `kv.open` and SSH may reach. It matches the NAME, before DNS resolution; the resolved address is not checked again, so a name that resolves to a loopback, link-local or private address is reached. |
-| Any app | UDP sockets and UDP / AF_UNIX `bind` are not refused by Landlock (it has no rights for them); TCP `bind` after the prebound listener is refused (ABI 4+). | - |
+| Any outbound destination | Nothing destination-specific: the process may `connect` to any IPv4 / IPv6 address and port, and send UDP anywhere (`inet` promise). With outbound declared it also holds `unix` / `dns` / `netlink`, so it can reach any pathname AF_UNIX socket its user can (Landlock does not mediate them). Abstract-namespace sockets created outside the process's domain are refused on Landlock ABI 6+ (`scopes: unix+signal`, HULL PATCH 0009); before ABI 6 they are reachable too. | The `hosts` allowlist: which host names and IP literals `http.fetch`, `ws.connect`, SMTP, `db.open` / `kv.open` and SSH may reach. It matches the NAME, before DNS resolution; the resolved address is not checked again, so a name that resolves to a loopback, link-local or private address is reached. |
+| Any app | UDP sockets and UDP / AF_UNIX `bind` are not refused by Landlock (it has no rights for them); TCP `bind` after the prebound listener is refused (ABI 4+). No signal to a process outside the domain (ABI 6+; pledge already limits `kill` to the process itself). | - |
 
 So declaring one outbound destination is not kernel-enforced destination-level
 isolation: a memory-corruption exploit inside the process can connect anywhere
@@ -1117,6 +1117,22 @@ Verified properties:
 - **Hardened Runtime** (macOS): `codesign -dv` runtime flag. Released
   and `hull build` binaries are ad-hoc signed without it, so this
   reports a warning.
+
+**Apps built with `hull build`.** The link of an app asks for PIE, full
+RELRO (`-z relro -z now`) and a non-executable stack itself on every ELF
+target (`hl_linker_elf_hardening`, `include/hull/linker.h`): the system cc
+and `--linker=lld` get `-pie -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack`,
+`--linker=zig` the same through `zig cc`, and the compile step `-fPIE`.
+`--linker=lld-static` gets `-z relro -z now -z noexecstack` and stays a
+static non-PIE image (a static PIE needs the musl floor's `rcrt1.o`;
+follow-up). Mach-O (ld64 is PIE and NX by default), PE and cosmocc (an APE
+is not PIE) get none of them. Before, the app inherited the distribution
+cc's defaults: on a cc that defaults to `-no-pie -z norelro -z lazy -z
+execstack` the app was non-PIE, partially RELRO, and aborted at start (the
+sandbox refuses the executable stack's `PROT_EXEC`).
+`tests/e2e_app_link_hardening.sh` links through such a cc and requires the
+four properties and a clean run. The tool spawn allowlist (`cap/tool.c`)
+admits `-Wl,-z,` followed by `relro`, `now` or `noexecstack` only.
 
 ### What's intentionally NOT added (yet)
 

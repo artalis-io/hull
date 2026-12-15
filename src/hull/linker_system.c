@@ -55,11 +55,16 @@ static int sys_link(HlLinker *l, const char *output,
     int n = 0;
     argv[n++] = ctx->cc;
     argv[n++] = "-o"; argv[n++] = output;
-    /* The system cc infers format/arch from the objects natively; tgt is
-     * reserved for cross / embedded-linker backends. Reproducibility of the
-     * Build-ID is handled by GNU ld's content-addressed default (see the
+    /* The system cc infers format/arch from the objects natively. On an ELF
+     * target ask for PIE / RELRO / BIND_NOW / NX stack explicitly (H5): a
+     * distribution's cc decides those defaults otherwise. Reproducibility of
+     * the Build-ID is handled by GNU ld's content-addressed default (see the
      * matching note in compiler.c::sys_link). */
-    (void)tgt;
+    if (hl_linker_elf_hardening(tgt, ctx->cc)) {
+        static const char *const hard[] = { HL_LINKER_ELF_HARDENING_CC };
+        for (int i = 0; i < HL_LINKER_ELF_HARDENING_CC_N; i++)
+            argv[n++] = hard[i];
+    }
     int oi = 0, li = 0;
     for (; objs && objs[oi] && n < HL_LINKER_MAX_ARGS - 2; oi++)
         argv[n++] = objs[oi];
