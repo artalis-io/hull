@@ -147,6 +147,7 @@ static inline const HlRuntimeFlag *hl_runtime_flags(void)
         { "--keep-internal-in-app-db", HL_RF_SERVE | HL_RF_CLI | HL_RF_DOWNGRADE },
         { "--no-sandbox",             HL_RF_SERVE | HL_RF_CLI | HL_RF_DOWNGRADE },
         { "--allow-degraded-sandbox", HL_RF_SERVE | HL_RF_CLI | HL_RF_DOWNGRADE },
+        { "--require-kernel-sandbox", HL_RF_SERVE | HL_RF_CLI },
         /* Keeps core dumps and ptrace attach (the process is dumpable): its
          * memory holds the app's secrets, so a downgrade. */
         { "--allow-core-dumps",       HL_RF_SERVE | HL_RF_CLI | HL_RF_DOWNGRADE },

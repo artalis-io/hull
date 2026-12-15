@@ -9,6 +9,15 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **`--require-kernel-sandbox` (and `HULL_REQUIRE_SANDBOX=1`): refuse to start without a
+  complete kernel sandbox.** A host with no kernel sandbox backend (Windows, macOS or the other
+  BSDs under a cosmo APE) is refused before any app code loads; an incomplete backend (Linux
+  without Landlock, threads the Landlock domain could not reach, a cosmo build with more than one
+  thread) is refused at phase 2 even where `--allow-degraded-sandbox` would have allowed it; and a
+  native Linux kernel whose Landlock is below ABI 4 (no TCP bind / connect refusal) is refused too.
+  Combining it with `--no-sandbox` or `--allow-degraded-sandbox` is an error. Without the flag, that
+  last case is now reported as a `DEGRADED` warning rather than only `bind: kernel` in the applied
+  line. A built binary takes the flag bare (it only tightens).
 
 - **Linux sandbox: no deleting outside create grants, no TCP connect without declared outbound
   network.** Landlock handled neither deletion nor TCP connect, so after the sandbox a process could
