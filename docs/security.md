@@ -1118,6 +1118,22 @@ Verified properties:
   and `hull build` binaries are ad-hoc signed without it, so this
   reports a warning.
 
+**Apps built with `hull build`.** The link of an app asks for PIE, full
+RELRO (`-z relro -z now`) and a non-executable stack itself on every ELF
+target (`hl_linker_elf_hardening`, `include/hull/linker.h`): the system cc
+and `--linker=lld` get `-pie -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack`,
+`--linker=zig` the same through `zig cc`, and the compile step `-fPIE`.
+`--linker=lld-static` gets `-z relro -z now -z noexecstack` and stays a
+static non-PIE image (a static PIE needs the musl floor's `rcrt1.o`;
+follow-up). Mach-O (ld64 is PIE and NX by default), PE and cosmocc (an APE
+is not PIE) get none of them. Before, the app inherited the distribution
+cc's defaults: on a cc that defaults to `-no-pie -z norelro -z lazy -z
+execstack` the app was non-PIE, partially RELRO, and aborted at start (the
+sandbox refuses the executable stack's `PROT_EXEC`).
+`tests/e2e_app_link_hardening.sh` links through such a cc and requires the
+four properties and a clean run. The tool spawn allowlist (`cap/tool.c`)
+admits `-Wl,-z,` followed by `relro`, `now` or `noexecstack` only.
+
 ### What's intentionally NOT added (yet)
 
 | Considered | Decision | Reason |

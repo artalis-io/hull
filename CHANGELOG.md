@@ -9,6 +9,15 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **`hull build` apps are PIE with full RELRO and a non-executable stack on every Linux
+  toolchain.** The app link now asks for them (`-pie -z relro -z now -z noexecstack`, and `-fPIE`
+  on the compile step) on the system cc, `--linker=lld` and `--linker=zig`; `--linker=lld-static`
+  gets full RELRO and a non-executable stack. Before, an app inherited the distribution cc's
+  defaults: on a toolchain that does not default to them it came out non-PIE, partially RELRO and
+  with an executable stack - and aborted at start, the sandbox refusing the stack's `PROT_EXEC`.
+  macOS, Windows and cosmocc links are unchanged. `make e2e-app-link-hardening` links through a cc
+  that defaults the other way and requires all four. The build's spawn allowlist admits
+  `-Wl,-z,relro|now|noexecstack` and no other `-z` keyword.
 - **Memory-deny-write-execute on Linux.** On native Linux 6.3+, phase 2 sets
   `PR_SET_MDWE(PR_MDWE_REFUSE_EXEC_GAIN)`, so the kernel itself refuses any writable-and-executable
   mapping and any `mprotect` that adds `PROT_EXEC` for the rest of the process's life, whatever the
