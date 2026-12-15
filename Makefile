@@ -448,6 +448,27 @@ SH_JSON_CFLAGS   += $(DEPFLAGS)
 TWEETNACL_CFLAGS += $(DEPFLAGS)
 STB_CFLAGS       += $(DEPFLAGS)
 
+# ── ASAN_VENDOR=1 (with DEBUG=1): AddressSanitizer in vendored code (Q5) ──
+# DEBUG instruments Hull's own TUs only, so a memory error inside QuickJS, Lua,
+# SQLite, mbedTLS or WAMR went unseen. ASan only - not UBSan, whose checks the
+# engines' deliberate patterns (signed wrap, unaligned loads) would trip.
+# Run nightly (.github/workflows/nightly.yml, asan-vendor), not per push.
+ifdef DEBUG
+ifeq ($(ASAN_VENDOR),1)
+  VENDOR_ASAN := -fsanitize=address -fno-omit-frame-pointer -g
+  QJS_CFLAGS       += $(VENDOR_ASAN)
+  LUA_CFLAGS       += $(VENDOR_ASAN)
+  MBEDTLS_CFLAGS   += $(VENDOR_ASAN)
+  SQLITE_CFLAGS    += $(VENDOR_ASAN)
+  LOG_CFLAGS       += $(VENDOR_ASAN)
+  SH_ARENA_CFLAGS  += $(VENDOR_ASAN)
+  SH_JSON_CFLAGS   += $(VENDOR_ASAN)
+  TWEETNACL_CFLAGS += $(VENDOR_ASAN)
+  STB_CFLAGS       += $(VENDOR_ASAN)
+  BCRYPT_CFLAGS    += $(VENDOR_ASAN)
+endif
+endif
+
 # ── Harden every vendored translation unit (H4) ──────────────────────
 # Vendored code was built `$(HL_OPT) -w` only: no stack protector, no
 # FORTIFY, none of the probed flags Hull's own code gets - and most of the
@@ -472,6 +493,11 @@ BCRYPT_CFLAGS    += $(VENDOR_HARDEN)
 
 # WASM/WAMR vendored runtime -> mk/vendor/wamr.mk
 include mk/vendor/wamr.mk
+ifdef DEBUG
+ifeq ($(ASAN_VENDOR),1)
+  WAMR_CFLAGS      += $(VENDOR_ASAN)
+endif
+endif
 WAMR_CFLAGS      += $(VENDOR_HARDEN)
 
 # ── Link-Time Optimisation (LTO) ─────────────────────────────────────
@@ -2305,6 +2331,7 @@ BUILD_FINGERPRINT := \
   GPU=$(HL_ENABLE_GPU)|\
   GPU_HELPER_HOOKS=$(HL_GPU_HELPER_TEST_HOOKS)|\
   EXEC_HOOKS=$(HL_EXEC_TEST_HOOKS)|\
+  ASAN_VENDOR=$(ASAN_VENDOR)|\
   SANDBOX_HOOKS=$(HL_SANDBOX_TEST_HOOKS)|\
   TUI=$(HL_ENABLE_TUI)|\
   TUI_TC=$(HL_TUI_TOOLCHAIN)|\
