@@ -116,6 +116,14 @@ release-artifact layout).
 
 ### Fixed
 
+- **Deep recursion in `worker.dispatch` throws instead of crashing (JS, macOS).** A worker's JS
+  stack limit was the app's (1 MiB by default), but Keel's pool threads have the platform default
+  stack (about 544 KiB on macOS), so a deep recursion ran into the thread's guard page and the
+  process died with SIGBUS. The limit is now never more than the thread's stack minus 128 KiB of
+  headroom, and the `app.main` runner's own pool (the poll backend) gives its threads 8 MiB stacks.
+  On macOS a server's workers therefore allow less recursion than its main thread until Keel's pool
+  can size its threads.
+
 - **AOT compute modules run under the Linux sandbox.** A built binary with an AOT-compiled
   `compute/` module was killed at its first `compute.call` (`pledge prot_exec for mmap`): WAMR's AOT
   loader maps code RW then RX, and the sandbox refuses executable memory from its first phase on.

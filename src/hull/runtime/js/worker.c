@@ -10,6 +10,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+/* pthread_getattr_np (glibc); before any header. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
 #include "hull/runtime/js.h"
 #include "internal.h"
 #include "hull/shared/async.h"
@@ -234,6 +239,56 @@ static HlJsWorkerCtx *get_js_worker_rt(void)
     return wctx;
 }
 
+/* The stack this pool thread has, in bytes, or 0 when unknown. Keel's pool
+ * and the poll backend's start their threads with the platform default -
+ * 512 KiB plus on macOS, 8 MiB on glibc, 128 KiB on musl. */
+/* The calling thread's stack size, or 0 when it cannot be read reliably.
+ * Not on cosmo: what pthread_getattr_np reports there for a pool thread left
+ * QuickJS too little for a 200-deep recursion once the margin was taken off,
+ * so cosmo keeps the app's limit (unclamped, as before). */
+static size_t js_worker_thread_stack(void)
+{
+#if defined(__APPLE__)
+    return pthread_get_stacksize_np(pthread_self());
+#elif defined(__linux__) && !defined(__COSMOPOLITAN__)
+    pthread_attr_t a;
+    size_t sz = 0;
+    if (pthread_getattr_np(pthread_self(), &a) != 0)
+        return 0;
+    if (pthread_attr_getstacksize(&a, &sz) != 0)
+        sz = 0;
+    pthread_attr_destroy(&a);
+    return sz;
+#else
+    return 0;
+#endif
+}
+
+/* Headroom kept below the thread's stack for the frames already on it (the
+ * pool, the dispatch, Hull's bindings) and the work QuickJS does after its
+ * check. */
+#define JS_WORKER_STACK_MARGIN ((size_t)128 * 1024)
+
+/* The JS stack limit a dispatch on this thread gets: the app's (QuickJS's
+ * default when unset), but never more than the thread has. A limit past
+ * the thread's stack let recursion run into the guard page: worker.dispatch
+ * of a deep recursion killed the process with SIGBUS on macOS (pool
+ * threads have ~544 KiB there, the default limit is 1 MiB) instead of
+ * throwing a stack-overflow error. */
+static size_t js_worker_stack_limit(size_t app_limit)
+{
+    size_t want = app_limit ? app_limit : (size_t)JS_DEFAULT_STACK_SIZE;
+    size_t have = js_worker_thread_stack();
+    /* 0 on a host whose thread stack cannot be read (cppcheck analyses with
+     * no platform macro, where it is always 0). */
+    // cppcheck-suppress knownConditionTrueFalse
+    if (have == 0)
+        return want;
+    size_t usable = have > 2 * JS_WORKER_STACK_MARGIN
+                        ? have - JS_WORKER_STACK_MARGIN : have / 2;
+    return want < usable ? want : usable;
+}
+
 /* A fresh, sandboxed context for one dispatch. */
 static JSContext *js_worker_context_new(HlJsWorkerCtx *wctx,
                                         const HlJsWorkerDispatchOp *op)
@@ -242,8 +297,7 @@ static JSContext *js_worker_context_new(HlJsWorkerCtx *wctx,
     /* QuickJS reads a 0 limit literally (every allocation fails). */
     JS_SetMemoryLimit(wctx->rt, op->max_heap_bytes ? op->max_heap_bytes
                                                    : (size_t)-1);
-    if (op->max_stack_bytes > 0)
-        JS_SetMaxStackSize(wctx->rt, op->max_stack_bytes);
+    JS_SetMaxStackSize(wctx->rt, js_worker_stack_limit(op->max_stack_bytes));
     /* The app's input ceilings too (C audit L13): the runtime is shared by
      * every app's dispatches on this thread and kept the defaults. */
     JS_SetInputLimits(wctx->rt, op->input_limits.json_max_depth,
