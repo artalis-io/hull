@@ -14,7 +14,15 @@ release-artifact layout).
   BTI + PAC (aarch64); it used to warn, and accepted either bit alone. CI's build matrix (gcc,
   clang, aarch64) and the release build set it, so an unmarked object - which the linker turns
   into an unmarked binary - fails the build instead of shipping. Local `make check-hardening`
-  still only warns.
+  still only warns. On aarch64 the PAC instructions (`paciasp` in at least a quarter of the
+  functions) are required, and the BTI + PAC note only where the C library's startup files are
+  marked: Ubuntu 24.04 arm64's glibc is not, so no executable linked there can carry the note
+  (the check warns and names `Scrt1.o`).
+- **The generated registries are hardened.** The stdlib / types / plugin / toolchain registries,
+  `app_entries_default.o` and the platform canary were compiled `$(HL_OPT) -w` only (no stack
+  protector, no PIE, no branch protection); they now take `VENDOR_HARDEN`, and
+  `check-vendor-hardening` checks every generated source under `build/` too. On aarch64 they were
+  the Hull-built objects without the BTI / PAC note (found by the ARM64 qualification).
 - **Hull and `hull build` apps carry the CET / BTI markings on Linux.** The linker ANDs the GNU
   property note over every object it links, and two objects lacked it: WAMR's hand-written
   `invokeNative` assembly and the `app_registry.o` Hull writes itself - so no shipped Linux binary

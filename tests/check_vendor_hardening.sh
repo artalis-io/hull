@@ -1,6 +1,12 @@
 #!/bin/sh
 # Vendored-code hardening gate (H4, hardware security assessment).
 #
+# Also every GENERATED source under build/ (the stdlib / types / plugin /
+# toolchain registries): those were compiled `$(HL_OPT) -w` too, and on
+# aarch64 their missing BTI / PAC marking left hull unmarked (the linker ANDs
+# the GNU property note over every object; x86 was saved only by Ubuntu
+# gcc's -fcf-protection default). Found by the ARM64 qualification (Q8).
+#
 # Vendored C was compiled `$(HL_OPT) -w` only - no stack protector, no
 # FORTIFY, none of the probed flags Hull's own code gets - although most of
 # the binary's text (QuickJS, Lua, SQLite, mbedTLS, WAMR) is vendored. The
@@ -24,7 +30,7 @@ case "${CC:-cc}" in *cosmo*) echo "check-vendor-hardening: cosmo build (skipped)
 # Recipes continued with a backslash print as several lines: join them first.
 LINES=$("$MAKE" -n -B build/hull 2>/dev/null | sed -e ':a' -e '/\\$/N' -e 's/\\\n//' -e 'ta' \
         | grep -E '(^| )-c( |$)' \
-        | grep -E ' (vendor/|build/wamr-patched/)[^ ]*\.c( |$)' || true)
+        | grep -E ' (vendor/|build/)[^ ]*\.c( |$)' || true)
 N=$(printf '%s\n' "$LINES" | grep -c . || true)
 if [ "$N" -lt 20 ]; then
     echo "check-vendor-hardening: FAIL - only $N vendored compile lines found (the dry run changed shape?)"
@@ -35,14 +41,14 @@ MISS_FORT=""
 case " ${DEBUG:-} " in "  ") MISS_FORT=$(printf '%s\n' "$LINES" | grep -v -- '-D_FORTIFY_SOURCE=3' || true) ;; esac
 FAILED=0
 if [ -n "$MISS_SSP" ]; then
-    echo "  FAIL  vendored compiles without -fstack-protector-strong:"
-    printf '%s\n' "$MISS_SSP" | grep -oE '[^ ]*vendor/[^ ]*\.c|build/wamr-patched/[^ ]*\.c' | sort -u | head -20 | sed 's/^/          /'
+    echo "  FAIL  vendored / generated compiles without -fstack-protector-strong:"
+    printf '%s\n' "$MISS_SSP" | grep -oE '[^ ]*vendor/[^ ]*\.c|build/[^ ]*\.c' | sort -u | head -20 | sed 's/^/          /'
     FAILED=1
 fi
 if [ -n "$MISS_FORT" ]; then
-    echo "  FAIL  vendored compiles without -D_FORTIFY_SOURCE=3:"
-    printf '%s\n' "$MISS_FORT" | grep -oE '[^ ]*vendor/[^ ]*\.c|build/wamr-patched/[^ ]*\.c' | sort -u | head -20 | sed 's/^/          /'
+    echo "  FAIL  vendored / generated compiles without -D_FORTIFY_SOURCE=3:"
+    printf '%s\n' "$MISS_FORT" | grep -oE '[^ ]*vendor/[^ ]*\.c|build/[^ ]*\.c' | sort -u | head -20 | sed 's/^/          /'
     FAILED=1
 fi
-[ "$FAILED" = 0 ] && echo "check-vendor-hardening: OK ($N vendored compile lines carry the stack protector and FORTIFY)"
+[ "$FAILED" = 0 ] && echo "check-vendor-hardening: OK ($N vendored and generated compile lines carry the stack protector and FORTIFY)"
 exit "$FAILED"

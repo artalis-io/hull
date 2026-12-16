@@ -15,7 +15,9 @@
 #
 # HULL_REQUIRE_CET_BTI=1 (set by CI's build matrix and by the release
 # build): the CET / BTI marking is REQUIRED on a Linux ELF - both IBT and
-# SHSTK on x86-64, both BTI and PAC on aarch64 - instead of a warning. The
+# SHSTK on x86-64; on aarch64 the pac-ret instructions, and the BTI + PAC
+# note unless the C library's startup files are unmarked (then it cannot be
+# produced; a warning) - instead of a warning. The
 # linker ANDs the GNU property note over every input object, so one
 # unmarked object (vendored assembly, an object a toolchain built without
 # -fcf-protection / -mbranch-protection) drops it silently.
@@ -149,10 +151,39 @@ check_elf() {
         report skip "CET (IBT/SHSTK)"     "not an x86_64 build"
     fi
     if uname -m | grep -qE 'aarch64|arm64'; then
-        if echo "$a64_feat" | grep -q 'BTI' && echo "$a64_feat" | grep -q 'PAC'; then
-            report pass "BTI / PAC"       "GNU property note present"
+        # PAC (pac-ret) needs no note: a function that signs its return
+        # address does so whatever the note says, so check the instructions.
+        if command -v objdump >/dev/null 2>&1; then
+            # A share, not "any": the toolchain's own marked crtbegin carries
+            # one, and leaf functions need no signing (hull: ~70%).
+            dis=$(objdump -d --no-show-raw-insn "$BIN" 2>/dev/null || true)
+            npac=$(printf '%s\n' "$dis" | grep -c 'paciasp' || true)
+            nfn=$(printf '%s\n' "$dis" | grep -cE '^[0-9a-f]+ <' || true)
+            if [ "${nfn:-0}" -gt 0 ] && [ $((npac * 4)) -ge "$nfn" ]; then
+                report pass "PAC (pac-ret)"   "$npac of $nfn functions sign their return address"
+            else
+                report "$cfp_miss" "PAC (pac-ret)" "only ${npac:-0} of ${nfn:-0} functions sign their return address (built without -mbranch-protection=standard?)"
+            fi
         else
-            report "$cfp_miss" "BTI / PAC" "GNU property note lacks BTI + PAC ('${a64_feat:-none}'; an object built without -mbranch-protection=standard?)"
+            report skip "PAC (pac-ret)"   "objdump not available"
+        fi
+        # BTI page guarding needs the note, and the linker ANDs it over every
+        # input - the C library's startup files included. A distribution
+        # whose glibc is built without branch protection (Ubuntu 24.04 arm64:
+        # Scrt1.o / crti.o / crtn.o, libc.so, ld.so all unmarked) cannot
+        # produce a marked executable, so there the missing note is a warning
+        # naming that cause, even under HULL_REQUIRE_CET_BTI=1.
+        crt=$(${CC:-cc} -print-file-name=Scrt1.o 2>/dev/null || true)
+        crt_marked=1
+        if [ -n "$crt" ] && [ -f "$crt" ] && ! readelf -n "$crt" 2>/dev/null | grep -q 'AArch64 feature:.*BTI'; then
+            crt_marked=0
+        fi
+        if echo "$a64_feat" | grep -q 'BTI' && echo "$a64_feat" | grep -q 'PAC'; then
+            report pass "BTI / PAC note"  "GNU property note present"
+        elif [ "$crt_marked" = 0 ]; then
+            report warn "BTI / PAC note"  "absent: the C library's startup files are unmarked ($crt), so no executable linked here can carry it"
+        else
+            report "$cfp_miss" "BTI / PAC note" "GNU property note lacks BTI + PAC ('${a64_feat:-none}'; an object built without -mbranch-protection=standard?)"
         fi
     fi
 
