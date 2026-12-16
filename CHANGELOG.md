@@ -9,6 +9,12 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **CET / BTI is a required release check.** `scripts/check_hardening.sh` under
+  `HULL_REQUIRE_CET_BTI=1` fails a Linux ELF whose GNU property note lacks IBT + SHSTK (x86-64) or
+  BTI + PAC (aarch64); it used to warn, and accepted either bit alone. CI's build matrix (gcc,
+  clang, aarch64) and the release build set it, so an unmarked object - which the linker turns
+  into an unmarked binary - fails the build instead of shipping. Local `make check-hardening`
+  still only warns.
 - **Hull and `hull build` apps carry the CET / BTI markings on Linux.** The linker ANDs the GNU
   property note over every object it links, and two objects lacked it: WAMR's hand-written
   `invokeNative` assembly and the `app_registry.o` Hull writes itself - so no shipped Linux binary

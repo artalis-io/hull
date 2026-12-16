@@ -13,6 +13,13 @@
 # host platform can't enforce print "skip" and do not affect the
 # exit code.
 #
+# HULL_REQUIRE_CET_BTI=1 (set by CI's build matrix and by the release
+# build): the CET / BTI marking is REQUIRED on a Linux ELF - both IBT and
+# SHSTK on x86-64, both BTI and PAC on aarch64 - instead of a warning. The
+# linker ANDs the GNU property note over every input object, so one
+# unmarked object (vendored assembly, an object a toolchain built without
+# -fcf-protection / -mbranch-protection) drops it silently.
+#
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 set -eu
@@ -126,21 +133,26 @@ check_elf() {
         report warn "_FORTIFY_SOURCE"     "no *_chk symbols (debug build or zero overflowable calls)"
     fi
 
-    # CET / IBT: NT_GNU_PROPERTY note with x86 feature 1 IBT/SHSTK.
-    if echo "$notes" | grep -qE 'IBT|SHSTK|x86 feature'; then
-        report pass "CET (IBT/SHSTK)"     "GNU property note present"
-    elif uname -m | grep -qE 'x86_64|amd64'; then
-        report warn "CET (IBT/SHSTK)"     "no GNU property note (build without -fcf-protection=full?)"
+    # CET: NT_GNU_PROPERTY note with x86 feature 1 IBT AND SHSTK. BTI / PAC:
+    # AArch64 feature 1 BTI AND PAC. Missing = a warning, or a failure under
+    # HULL_REQUIRE_CET_BTI=1 (see the header).
+    if [ "${HULL_REQUIRE_CET_BTI:-0}" = 1 ]; then cfp_miss=fail; else cfp_miss=warn; fi
+    x86_feat=$(echo "$notes" | grep -oE 'x86 feature:[^,]*(, (IBT|SHSTK))*' | head -1)
+    a64_feat=$(echo "$notes" | grep -oE 'AArch64 feature:[^,]*(, (BTI|PAC|GCS))*' | head -1)
+    if uname -m | grep -qE 'x86_64|amd64'; then
+        if echo "$x86_feat" | grep -q 'IBT' && echo "$x86_feat" | grep -q 'SHSTK'; then
+            report pass "CET (IBT/SHSTK)"     "GNU property note present"
+        else
+            report "$cfp_miss" "CET (IBT/SHSTK)" "GNU property note lacks IBT + SHSTK ('${x86_feat:-none}'; an object built without -fcf-protection=full?)"
+        fi
     else
         report skip "CET (IBT/SHSTK)"     "not an x86_64 build"
     fi
-
-    # ARM64 branch protection: NT_GNU_PROPERTY with AArch64 feature 1 BTI/PAC.
     if uname -m | grep -qE 'aarch64|arm64'; then
-        if echo "$notes" | grep -qE 'BTI|PAC|AArch64 feature'; then
+        if echo "$a64_feat" | grep -q 'BTI' && echo "$a64_feat" | grep -q 'PAC'; then
             report pass "BTI / PAC"       "GNU property note present"
         else
-            report warn "BTI / PAC"       "no AArch64 GNU property note"
+            report "$cfp_miss" "BTI / PAC" "GNU property note lacks BTI + PAC ('${a64_feat:-none}'; an object built without -mbranch-protection=standard?)"
         fi
     fi
 
