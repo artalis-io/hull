@@ -1054,6 +1054,20 @@ result is that the same Makefile produces a maximally hardened build
 on a modern Linux toolchain and a still-correct build on an older
 one without breaking either.
 
+**Vendored code (H4).** Vendored C - QuickJS, Lua, SQLite, mbedTLS, WAMR,
+the pledge polyfill, log.c, sh_arena, sh_json, TweetNaCl, bcrypt, stb, miniz,
+and Keel's llhttp / miniz through `KEEL_EXTRA_CFLAGS` - gets the same policy
+as Hull's own code (`VENDOR_HARDEN`, Makefile): `-fstack-protector-strong
+-fPIE`, `-D_FORTIFY_SOURCE=3` in release builds, and the probed
+`HARDEN_CFLAGS` (stack-clash protection, `-fno-plt`, zeroed auto variables,
+zeroed call-used registers, CET / BTI-PAC markers), none of it under cosmo
+or `HULL_DISABLE_HARDENING=1`. It used to be built `$(HL_OPT) -w` only,
+although most of the binary's text is vendored. `make check-vendor-hardening`
+(part of `make lint`) reads the actual compile lines (`make -n -B`) and fails
+when a vendored compile lacks the stack protector or FORTIFY. Measured on
+Linux x86-64 (median of 7): the Lua and QuickJS interpreter workloads within
+noise, a SQLite + JSON + SHA-256 workload about 5% slower.
+
 ### Cosmopolitan trade-off
 
 APE binaries skip the entire hardening layer. The format constraints
@@ -1106,12 +1120,17 @@ Verified properties:
 - **W^X**: no LOAD segment with W+E permissions.
 - **FORTIFY**: any `*_chk` symbol present (informational; missing in
   debug builds is expected).
-- **CET note** (x86_64): NT_GNU_PROPERTY x86 feature 1 IBT/SHSTK.
-  Reported as a warning, not required: no shipped Linux binary carries
-  the note (WAMR's `invokeNative` assembly objects and `obj_emit`'s
-  `app_registry.o` lack it, so the linker drops it).
-- **BTI/PAC note** (arm64): NT_GNU_PROPERTY AArch64 feature 1. Also a
-  warning only, for the same reason.
+- **CET note** (x86_64): NT_GNU_PROPERTY x86 feature 1 IBT/SHSTK. The
+  linker ANDs the note over every input object; WAMR's `invokeNative`
+  assembly (patch 0010) and `obj_emit`'s `app_registry.o` now carry it, so
+  `hull` and a `hull build` app are marked IBT + SHSTK when the C objects
+  are (`-fcf-protection`, H4). Still a warning here, not yet required.
+  Runtime enforcement (a shadow stack switched on by glibc) is untested:
+  the qualification host's glibc does not turn it on.
+- **BTI/PAC note** (arm64): NT_GNU_PROPERTY AArch64 feature 1. Same
+  status: the invoker has `bti c` / `paciasp` / `autiasp` and the note
+  (patch 0010), `app_registry.o` declares BTI | PAC; cross-checked with
+  `llvm-readelf`, not yet run on arm64 Linux hardware.
 - **No RPATH/RUNPATH** (informational): runtime library path
   embedded in the binary is an attack surface.
 - **Hardened Runtime** (macOS): `codesign -dv` runtime flag. Released

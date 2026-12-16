@@ -201,6 +201,14 @@ else ifeq ($(shell uname -m),aarch64)
 else
   WAMR_INVOKE_SRC := $(WAMR_IWASM)/common/arch/invokeNative_general.c
 endif
+# The ELF assembly invokers are preprocessed (-x assembler-with-cpp): a plain
+# .s is not, so their #if lines were assembler comments - every guarded block
+# assembled, and patch 0010's CET / BTI note (guarded by __CET__ /
+# __ARM_FEATURE_*) referenced __CET__ as an undefined symbol. Not the macOS
+# invoker (its own setup above) nor the generic C fallback.
+ifneq ($(filter %_em64_simd.s %_aarch64_simd.s,$(WAMR_INVOKE_SRC)),)
+  WAMR_INVOKE_FLAGS += -x assembler-with-cpp
+endif
 WAMR_OBJS += $(WAMR_INVOKE_OBJ)
 
 # Patched-tree only: tie the REAL WAMR sources to the apply stamp (explicit list,
