@@ -2489,7 +2489,7 @@ endif
 
 # ── Targets ─────────────────────────────────────────────────────────
 
-.PHONY: all clean test debug msan tsan tsan-shared-heap fuzz fuzz-run e2e e2e-build e2e-postgres e2e-mysql e2e-valkey e2e-feature-valkey e2e-http e2e-sandbox e2e-examples e2e-cli e2e-migrate e2e-templates e2e-agent e2e-context e2e-mcp e2e-agent-api e2e-compute e2e-stream-meta e2e-compute-async-trap e2e-sync-spans e2e-compute-aot-shared-heap e2e-compute-memory64 e2e-compute-headers e2e-spans-example e2e-spans-multi e2e-spans-hugefile e2e-compute-dev e2e-aot-cache e2e-cache e2e-cache-concurrent e2e-cache-cosmo e2e-named-connections e2e-dynamic-connections e2e-db-internal e2e-internal-db e2e-http-redirect e2e-http-timeout e2e-http-stream e2e-refusal-codes e2e-timers e2e-js-runs e2e-manifest-isolation e2e-compiler-free e2e-linker e2e-linker-zig e2e-cross-build e2e-musl e2e-musl-cross floor-musl e2e-build-flavor e2e-install e2e-ca-bundle e2e-update e2e-tools e2e-multipart e2e-ssh-tunnel e2e-ssh-parity e2e-ssh-key-passphrase e2e-attachment e2e-text-storage e2e-blob e2e-test-harness e2e-test-cli e2e-jobs e2e-hypermedia-photos-upload e2e-jwt-asym e2e-path-parity hull-test-examples self-build check analyze cppcheck bench bench-template bench-wasm bench-mapped-span bench-gpu bench-bytecode-cache wamrc wamrc-configure coverage lint-lua lint-js lint check-sdk-headers check-sdk-headers-selftest check-wamr-msan-annotation check-docs-integrity check-docs-integrity-selftest check-no-emdash check-no-emdash-selftest check-no-milestone-narration check-no-milestone-narration-selftest check-module-deps check-module-deps-selftest check-keel-flags check-keel-flags-selftest check-vendor-hardening check-site-consistency check-site-consistency-selftest check-cosmo-fat-repair check-dry-run-inert platform platform-cosmo hardening check-hardening
+.PHONY: all clean test debug msan tsan tsan-shared-heap fuzz fuzz-run e2e e2e-build e2e-postgres e2e-mysql e2e-valkey e2e-feature-valkey e2e-http e2e-sandbox e2e-examples e2e-cli e2e-migrate e2e-templates e2e-agent e2e-context e2e-mcp e2e-agent-api e2e-compute e2e-stream-meta e2e-compute-async-trap e2e-sync-spans e2e-compute-aot-shared-heap e2e-compute-memory64 e2e-compute-headers e2e-spans-example e2e-spans-multi e2e-spans-hugefile e2e-compute-dev e2e-aot-cache e2e-cache e2e-cache-concurrent e2e-cache-cosmo e2e-named-connections e2e-dynamic-connections e2e-db-internal e2e-internal-db e2e-http-redirect e2e-http-timeout e2e-http-stream e2e-refusal-codes e2e-timers e2e-js-runs e2e-manifest-isolation e2e-compiler-free e2e-linker e2e-linker-zig e2e-cross-build e2e-musl e2e-musl-cross floor-musl e2e-build-flavor e2e-install e2e-ca-bundle e2e-update e2e-tools e2e-multipart e2e-ssh-tunnel e2e-ssh-parity e2e-ssh-key-passphrase e2e-attachment e2e-text-storage e2e-blob e2e-test-harness e2e-test-cli e2e-jobs e2e-hypermedia-photos-upload e2e-jwt-asym e2e-path-parity hull-test-examples self-build check analyze cppcheck bench bench-template bench-wasm bench-wasm-aot bench-mapped-span bench-gpu bench-bytecode-cache wamrc wamrc-configure coverage lint-lua lint-js lint check-sdk-headers check-sdk-headers-selftest check-wamr-msan-annotation check-docs-integrity check-docs-integrity-selftest check-no-emdash check-no-emdash-selftest check-no-milestone-narration check-no-milestone-narration-selftest check-module-deps check-module-deps-selftest check-keel-flags check-keel-flags-selftest check-vendor-hardening check-site-consistency check-site-consistency-selftest check-cosmo-fat-repair check-dry-run-inert platform platform-cosmo hardening check-hardening
 
 all: $(BUILDDIR)/hull
 
@@ -3752,8 +3752,37 @@ $(BUILDDIR)/bench_wasm: $(BENCH_WASM_SRCS) $(TEST_COMMON_DEPS) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -Ibench/wasm/workloads -o $@ \
 		$(BENCH_WASM_SRCS) $(TEST_COMMON_LIBS)
 
-bench-wasm: $(BUILDDIR)/bench_wasm
-	$(BUILDDIR)/bench_wasm
+# AOT for the bench, compiled the way `hull build` compiles compute modules
+# (stdlib/cli/lua/hull/build.lua AOT_WAMRC_FLAGS: shared heap, software bounds
+# and stack-bounds checks) with Hull's patched wamrc - the runtime refuses any
+# other AOT, so anything else would never be measured. wamrc: the build tree's,
+# else `hull tools install wamrc`'s, else PATH. No wamrc: no AOT, the bench runs
+# interpreter-only and says so (BENCH_REQUIRE_AOT=1 makes that a failure). An
+# output is written under a temporary name and renamed only once wamrc succeeds.
+BENCH_AOT_DIR      := $(BUILDDIR)/bench_aot
+BENCH_AOT_ARCH     := $(if $(filter x86_64 amd64,$(shell uname -m 2>/dev/null)),x86_64,aarch64)
+# x86-64: wamrc's SIMD check fails without an explicit CPU, as for the test
+# suite's AOT fixtures (WAMRC_TEST_CPU); the SIMD workloads need it.
+BENCH_AOT_TARGET   := $(if $(filter x86_64,$(BENCH_AOT_ARCH)),--target=x86_64 --cpu=x86-64-v2,--target=$(BENCH_AOT_ARCH))
+BENCH_AOT_MODULES  := compute_hash mem_histogram simd_dot_product simd_dot_product_simd \
+                      simd_matmul simd_matmul_simd
+bench-wasm-aot:
+	@mkdir -p $(BENCH_AOT_DIR)
+	@w=""; for c in $(BUILDDIR)/wamrc $(BUILDDIR)/wamrc-build/wamrc "$$HOME/.hull/tools/wamrc" "$$(command -v wamrc 2>/dev/null)"; do \
+	    if [ -n "$$c" ] && [ -x "$$c" ]; then w="$$c"; break; fi; done; \
+	if [ -z "$$w" ]; then echo "bench-wasm: no wamrc (make wamrc, or hull tools install wamrc): interpreter only"; exit 0; fi; \
+	echo "bench-wasm: AOT with $$w"; \
+	for m in $(BENCH_AOT_MODULES); do \
+	    src=bench/wasm/workloads/$$m.wasm; out=$(BENCH_AOT_DIR)/$$m.aot.$(BENCH_AOT_ARCH); \
+	    [ -f "$$src" ] || continue; \
+	    [ "$$out" -nt "$$src" ] && [ "$$out" -nt "$$w" ] && continue; \
+	    "$$w" $(BENCH_AOT_TARGET) --enable-shared-heap --bounds-checks=1 --stack-bounds-checks=1 \
+	        -o "$$out.part" "$$src" >/dev/null || { echo "bench-wasm: wamrc failed on $$m"; exit 1; }; \
+	    mv "$$out.part" "$$out"; \
+	done
+
+bench-wasm: $(BUILDDIR)/bench_wasm bench-wasm-aot
+	BENCH_AOT_DIR=$(BENCH_AOT_DIR) $(BUILDDIR)/bench_wasm
 
 # Mapped-span performance benchmark (#337 follow-up): host-mmap'd file window read
 # by a wasm32 guest via a HullSpan, vs native mmap + copy-once + chunked-copy.

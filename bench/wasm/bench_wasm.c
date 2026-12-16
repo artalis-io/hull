@@ -19,7 +19,7 @@
 
 #include "hull/cap/wasm.h"
 #include "hull/cap/wasm_buffer.h"
-#include "hull/limits.h"
+#include "hull/limits/wasm.h"
 #include "hull/vfs.h"
 #include "hull/entry.h"
 #include "compute_hash_native.h"
@@ -32,10 +32,53 @@
 #include <string.h>
 #include <time.h>
 #include <math.h>
+#include <limits.h>
 
 /* ── Configuration ─────────────────────────────────────────────────── */
 
 #define DEFAULT_ITERS   1000
+/* The runtime meters gas in an int; past INT_MAX it clamps and warns on
+ * every call. INT_MAX is far above any workload here. */
+#define BENCH_GAS       ((int64_t)INT_MAX)
+
+/* Every WASM call is checked. A call that fails (gas, timeout, a refused
+ * module) returns in microseconds, so an unchecked failure is timed as if it
+ * did the work: the bench counts it and exits non-zero. A function-like
+ * macro does not re-expand its own name, so the wrappers call the real
+ * functions. */
+static int g_bench_failures;
+static int bench_rc(int rc, const char *fn, int line)
+{
+    if (rc != 0) {
+        if (g_bench_failures < 10)
+            fprintf(stderr, "ERROR: %s failed (rc=%d) at bench_wasm.c:%d\n", fn, rc, line);
+        g_bench_failures++;
+    }
+    return rc;
+}
+/* The guest heap a call needs, sized as an app would set it: the runtime's
+ * default (2 MB) unless the input + output need more. A heap up to
+ * HL_WASM_POOL_HEAP_THRESHOLD runs on a pooled instance, as production does;
+ * a larger one instantiates on every call, and its time includes that. A
+ * fixed 32 MB heap made every call unpooled, so the tables measured
+ * instantiation (~0.75 ms) instead of the workload. */
+static uint32_t bench_heap_for(size_t in_len, size_t out_len)
+{
+    size_t need = in_len + out_len + (512u * 1024u);
+    size_t heap = HL_WASM_DEFAULT_HEAP;
+    while (heap < need) heap *= 2;
+    return (uint32_t)heap;
+}
+static void bench_print_heap(const char *label, uint32_t heap)
+{
+    printf("  %-12s guest heap %u KB, %s\n", label, heap / 1024u,
+           heap <= HL_WASM_POOL_HEAP_THRESHOLD ? "pooled instance"
+                                               : "unpooled - instantiated on every call");
+}
+
+#define hl_cap_wasm_call(...)          bench_rc(hl_cap_wasm_call(__VA_ARGS__), "hl_cap_wasm_call", __LINE__)
+#define hl_cap_wasm_call_buf(...)      bench_rc(hl_cap_wasm_call_buf(__VA_ARGS__), "hl_cap_wasm_call_buf", __LINE__)
+#define hl_cap_wasm_instance_call(...) bench_rc(hl_cap_wasm_instance_call(__VA_ARGS__), "hl_cap_wasm_instance_call", __LINE__)
 #define WARMUP_ITERS    10
 #define MAX_OUTPUT      (16 * 1024 * 1024)
 
@@ -157,10 +200,13 @@ static void bench_wasm(const char *label, HlWasmCache *cache,
                        const HlVfs *vfs)
 {
     HlWasmCallOpts opts = {0};
-    opts.max_input = MAX_OUTPUT;
-    opts.max_output = MAX_OUTPUT;
-    opts.heap_size = 32 * 1024 * 1024;
+    /* Limits sized to the call, as an app's would be: the runtime reserves
+     * max_output inside the guest heap, so a 16 MB limit needs a 16 MB+ heap. */
+    opts.max_input = (uint32_t)input_len;
+    opts.max_output = (uint32_t)(ref_len < 4096 ? 4096 : ref_len);
+    opts.heap_size = bench_heap_for(opts.max_input, opts.max_output);
     opts.gas = gas;
+    bench_print_heap(label, opts.heap_size);
 
     /* Warm up */
     for (int i = 0; i < WARMUP_ITERS; i++) {
@@ -185,6 +231,8 @@ static void bench_wasm(const char *label, HlWasmCache *cache,
             fprintf(stderr, "ERROR: %s call failed: %s\n",
                     label, err ? err : "unknown");
             free(out);
+            g_bench_failures++;
+            memset(samples, 0, (size_t)iters * sizeof *samples);
             return;
         }
         if (out_len != ref_len || memcmp(out, ref_output, ref_len) != 0) {
@@ -192,6 +240,8 @@ static void bench_wasm(const char *label, HlWasmCache *cache,
                     "native=%zu bytes, wasm=%zu bytes\n",
                     label, ref_len, out_len);
             free(out);
+            g_bench_failures++;
+            memset(samples, 0, (size_t)iters * sizeof *samples);
             return;
         }
         free(out);
@@ -252,7 +302,7 @@ static void run_workload(const char *workload_name,
         /* WASM interpreter (gas metering always active in this build) */
         bench_wasm("WASM/interp", cache, interp_module,
                    input, input_len, iters, samples,
-                   ref_output, ref_len, HL_WASM_MAX_GAS, vfs);
+                   ref_output, ref_len, BENCH_GAS, vfs);
         Stats s_interp = compute_stats(samples, iters);
         print_stats("Interpreter:", &s_interp);
 
@@ -265,7 +315,7 @@ static void run_workload(const char *workload_name,
             if (rc == 0) {
                 bench_wasm("WASM/AOT", cache, aot_module,
                            input, input_len, iters, samples,
-                           ref_output, ref_len, HL_WASM_MAX_GAS, vfs);
+                           ref_output, ref_len, BENCH_GAS, vfs);
                 s_aot = compute_stats(samples, iters);
                 print_stats("AOT:", &s_aot);
                 have_aot = 1;
@@ -396,10 +446,13 @@ static void bench_wasm_approx(const char *label, HlWasmCache *cache,
                                const HlVfs *vfs)
 {
     HlWasmCallOpts opts = {0};
-    opts.max_input = MAX_OUTPUT;
-    opts.max_output = MAX_OUTPUT;
-    opts.heap_size = 32 * 1024 * 1024;
+    /* Limits sized to the call, as an app's would be: the runtime reserves
+     * max_output inside the guest heap, so a 16 MB limit needs a 16 MB+ heap. */
+    opts.max_input = (uint32_t)input_len;
+    opts.max_output = (uint32_t)(ref_len < 4096 ? 4096 : ref_len);
+    opts.heap_size = bench_heap_for(opts.max_input, opts.max_output);
     opts.gas = gas;
+    bench_print_heap(label, opts.heap_size);
 
     /* Warm up */
     for (int i = 0; i < WARMUP_ITERS; i++) {
@@ -424,6 +477,8 @@ static void bench_wasm_approx(const char *label, HlWasmCache *cache,
             fprintf(stderr, "ERROR: %s call failed: %s\n",
                     label, err ? err : "unknown");
             free(out);
+            g_bench_failures++;
+            memset(samples, 0, (size_t)iters * sizeof *samples);
             return;
         }
         if (out_len != ref_len || !approx_equal_float(out, ref_output, ref_len)) {
@@ -431,6 +486,8 @@ static void bench_wasm_approx(const char *label, HlWasmCache *cache,
                     "native=%zu bytes, wasm=%zu bytes\n",
                     label, ref_len, out_len);
             free(out);
+            g_bench_failures++;
+            memset(samples, 0, (size_t)iters * sizeof *samples);
             return;
         }
         free(out);
@@ -485,7 +542,7 @@ static void run_simd_workload(const char *workload_name,
     /* Scalar WASM interpreter (no SIMD opcodes - works in interpreter) */
     bench_wasm_approx("Scalar/interp", cache, scalar_module,
                       input, input_len, iters, samples,
-                      ref_output, ref_len, HL_WASM_MAX_GAS, vfs);
+                      ref_output, ref_len, BENCH_GAS, vfs);
     Stats s_scalar = compute_stats(samples, iters);
     print_stats("Scalar:", &s_scalar);
 
@@ -497,7 +554,7 @@ static void run_simd_workload(const char *workload_name,
         if (rc == 0) {
             bench_wasm_approx("Scalar/AOT", cache, scalar_aot_module,
                               input, input_len, iters, samples,
-                              ref_output, ref_len, HL_WASM_MAX_GAS, vfs);
+                              ref_output, ref_len, BENCH_GAS, vfs);
             s_scalar_aot = compute_stats(samples, iters);
             print_stats("Scalar AOT:", &s_scalar_aot);
             have_scalar_aot = 1;
@@ -512,7 +569,7 @@ static void run_simd_workload(const char *workload_name,
         if (rc == 0) {
             bench_wasm_approx("SIMD/AOT", cache, simd_aot_module,
                               input, input_len, iters, samples,
-                              ref_output, ref_len, HL_WASM_MAX_GAS, vfs);
+                              ref_output, ref_len, BENCH_GAS, vfs);
             s_simd_aot = compute_stats(samples, iters);
             print_stats("SIMD AOT:", &s_simd_aot);
             have_simd_aot = 1;
@@ -614,15 +671,16 @@ int main(int argc, char **argv)
         } \
     } while (0)
 
-    /* Helper: load AOT file with arch suffix */
+    /* Helper: load AOT file with arch suffix. `make bench-wasm` compiles them
+     * into build/bench_aot/ with Hull's patched wamrc and the flags hull build
+     * uses (bounds checks, stamp v2): the runtime refuses any other AOT, so a
+     * plain-wamrc file would never be measured. BENCH_AOT_DIR overrides. */
+    const char *aot_dir = getenv("BENCH_AOT_DIR");
+    if (!aot_dir || !*aot_dir) aot_dir = "build/bench_aot";
     #define LOAD_AOT(buf, basename) do { \
         char _p[512]; \
-        snprintf(_p, sizeof(_p), "bench/wasm/workloads/" basename ".%s", arch_suffix()); \
+        snprintf(_p, sizeof(_p), "%s/" basename ".%s", aot_dir, arch_suffix()); \
         FILE *_f = fopen(_p, "rb"); \
-        if (!_f) { \
-            snprintf(_p, sizeof(_p), "workloads/" basename ".%s", arch_suffix()); \
-            _f = fopen(_p, "rb"); \
-        } \
         if (_f) { \
             fseek(_f, 0, SEEK_END); \
             (buf).len = (uint32_t)ftell(_f); \
@@ -663,13 +721,30 @@ int main(int argc, char **argv)
     LOAD_AOT(mat_scalar_aot, "simd_matmul.aot");
     LOAD_AOT(mat_simd_aot, "simd_matmul_simd.aot");
 
+    /* Stateful workload fixture. Embedded like the others: with an embedded
+     * VFS the runtime reads no module from disk. */
+    WasmBuf kv_wasm = {0};
+    {
+        FILE *_f = fopen("tests/fixtures/compute/kv_store.wasm", "rb");
+        if (_f) {
+            fseek(_f, 0, SEEK_END);
+            kv_wasm.len = (uint32_t)ftell(_f);
+            fseek(_f, 0, SEEK_SET);
+            kv_wasm.data = malloc(kv_wasm.len);
+            if (kv_wasm.data && fread(kv_wasm.data, 1, kv_wasm.len, _f) != kv_wasm.len) {
+                free(kv_wasm.data); kv_wasm.data = NULL; kv_wasm.len = 0;
+            }
+            fclose(_f);
+        }
+    }
+
     int have_simd = (dot_scalar.data && mat_scalar.data);
     if (!have_simd)
         printf("Note: SIMD workloads not found - run 'make' in bench/wasm/workloads/\n");
 
     /* ── Build VFS entries ─────────────────────────────────────────── */
 
-    /* Max entries: 2 original + 4 SIMD interp + up to 6 AOT = 12, +1 sentinel */
+    /* Max entries: 2 original + 2 SIMD interp + up to 6 AOT + kv_store = 11, +1 sentinel */
     HlEntry entries[16];
     int ei = 0;
 
@@ -701,6 +776,7 @@ int main(int argc, char **argv)
     ADD_AOT_VFS("simd_matmul_aot", mat_scalar_aot, 4);
     ADD_VFS("compute/simd_matmul_interp.wasm", mat_scalar);
     ADD_AOT_VFS("simd_matmul_simd_aot", mat_simd_aot, 5);
+    ADD_VFS("compute/kv_store.wasm", kv_wasm);
 
     entries[ei] = (HlEntry){ 0, 0, 0 };
 
@@ -725,9 +801,49 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    /* Map every AOT module now, as the runtimes do before the sandbox:
+     * since MDWE (refuse exec gain) AOT code is mapped only here, and a
+     * module not preloaded is never mapped (it would fail every call). */
+    int n_preloaded = hl_cap_wasm_preload_aot(&cache, &vfs);
+    printf("AOT preloaded: %d module(s)\n", n_preloaded);
+
     /* Pre-load interpreter modules */
     hl_cap_wasm_load(&cache, "compute_hash_interp", &vfs, NULL);
     hl_cap_wasm_load(&cache, "mem_histogram_interp", &vfs, NULL);
+
+    /* Each AOT file must really run as AOT: a module the runtime refuses
+     * (no stamp, no bounds checks) would otherwise be benchmarked as nothing.
+     * BENCH_REQUIRE_AOT=1 fails the run when no AOT was built at all. */
+    {
+        static const char *aot_mods[] = {
+            "compute_hash_aot", "mem_histogram_aot", "simd_dot_product_aot",
+            "simd_dot_product_simd_aot", "simd_matmul_aot", "simd_matmul_simd_aot",
+        };
+        const uint8_t *aot_bufs[] = {
+            hash_aot.data, hist_aot.data, dot_scalar_aot.data,
+            dot_simd_aot.data, mat_scalar_aot.data, mat_simd_aot.data,
+        };
+        int n_aot = 0;
+        for (size_t k = 0; k < sizeof aot_mods / sizeof aot_mods[0]; k++) {
+            if (!aot_bufs[k]) continue;
+            n_aot++;
+            HlWasmModule *m = NULL;
+            if (hl_cap_wasm_load(&cache, aot_mods[k], &vfs, NULL) == 0)
+                m = hl_cap_wasm_module_lookup(&cache, aot_mods[k]);
+            if (!m || !m->is_aot) {
+                fprintf(stderr, "ERROR: %s did not load as AOT (refused or interpreted); "
+                        "rebuild with Hull's wamrc (make wamrc)\n", aot_mods[k]);
+                g_bench_failures++;
+            }
+        }
+        printf("Engine: AOT for %d module(s) from %s\n", n_aot, aot_dir);
+        const char *req = getenv("BENCH_REQUIRE_AOT");
+        if (n_aot == 0 && req && strcmp(req, "1") == 0) {
+            fprintf(stderr, "ERROR: BENCH_REQUIRE_AOT=1 and no AOT module in %s\n", aot_dir);
+            hl_cap_wasm_destroy(&cache);
+            return 1;
+        }
+    }
 
     if (hash_aot.data) printf("AOT: compute_hash loaded (%u bytes)\n", hash_aot.len);
     else               printf("AOT: compute_hash not available\n");
@@ -858,7 +974,7 @@ int main(int argc, char **argv)
                 opts.max_input  = (uint32_t)(sz + 1024);
                 opts.max_output = (uint32_t)(sz + 1024);
                 opts.heap_size  = 32 * 1024 * 1024;
-                opts.gas        = HL_WASM_MAX_GAS;
+                opts.gas        = BENCH_GAS;
                 for (int i = 0; i < WARMUP_ITERS; i++) {
                     void *out = NULL; size_t ol = 0; const char *err = NULL;
                     hl_cap_wasm_call(bc, interp_mod, inp, sz, &out, &ol,
@@ -888,7 +1004,7 @@ int main(int argc, char **argv)
                 opts.max_input  = (uint32_t)(sz + 1024);
                 opts.max_output = (uint32_t)(sz + 1024);
                 opts.heap_size  = pooled_heap;
-                opts.gas        = HL_WASM_MAX_GAS;
+                opts.gas        = BENCH_GAS;
                 /* Prime */
                 { void *out = NULL; size_t ol = 0; const char *err = NULL;
                   hl_cap_wasm_call(bc, interp_mod, inp, sz, &out, &ol,
@@ -914,7 +1030,7 @@ int main(int argc, char **argv)
                 opts.max_input  = (uint32_t)(sz + 1024);
                 opts.max_output = (uint32_t)(sz + 1024);
                 opts.heap_size  = pooled_heap;
-                opts.gas        = HL_WASM_MAX_GAS;
+                opts.gas        = BENCH_GAS;
                 /* Prime */
                 { void *out = NULL; size_t ol = 0; const char *err = NULL;
                   hl_cap_wasm_call(bc, aot_mod, inp, sz, &out, &ol,
@@ -986,7 +1102,7 @@ int main(int argc, char **argv)
             opts.max_input  = (uint32_t)(sz + 1024);
             opts.max_output = (uint32_t)(sz + 1024);
             opts.heap_size  = pooled_heap;
-            opts.gas        = HL_WASM_MAX_GAS;
+            opts.gas        = BENCH_GAS;
 
             printf("--- %s ---\n", buf_sizes[si].label);
 
@@ -1066,7 +1182,7 @@ int main(int argc, char **argv)
             opts.max_input  = (uint32_t)(sz + 1024);
             opts.max_output = (uint32_t)(sz + 1024);
             opts.heap_size  = pooled_heap;
-            opts.gas        = HL_WASM_MAX_GAS;
+            opts.gas        = BENCH_GAS;
 
             printf("--- %s (×3 chain) ---\n", chain_sizes[si].label);
 
@@ -1151,11 +1267,7 @@ int main(int argc, char **argv)
 
     /* Load kv_store module from filesystem fixture */
     {
-        int kv_rc = hl_cap_wasm_load(&cache, "kv_store", &vfs, "tests/fixtures");
-        if (kv_rc != 0) {
-            /* Try alternate path */
-            kv_rc = hl_cap_wasm_load(&cache, "kv_store", &vfs, NULL);
-        }
+        int kv_rc = kv_wasm.data ? hl_cap_wasm_load(&cache, "kv_store", &vfs, NULL) : -1;
 
         if (kv_rc == 0) {
             static const int entry_counts[] = { 10, 100, 1000 };
@@ -1163,9 +1275,9 @@ int main(int argc, char **argv)
             int n_entry_tests = 3;
             int query_iters = 1000;
 
-            for (int ei = 0; ei < n_entry_tests; ei++) {
-                int n_entries = entry_counts[ei];
-                printf("--- %s ---\n", entry_labels[ei]);
+            for (int ti = 0; ti < n_entry_tests; ti++) {
+                int n_entries = entry_counts[ti];
+                printf("--- %s ---\n", entry_labels[ti]);
 
                 /* Build LOAD message: [0x01][count:u32][entries...] */
                 /* Keys: "key_0000" .. "key_NNNN", Values: 32 bytes each */
@@ -1182,7 +1294,7 @@ int main(int argc, char **argv)
                 for (int i = 0; i < n_entries; i++) {
                     uint32_t klen = 8;
                     memcpy(p, &klen, 4); p += 4;
-                    snprintf((char *)p, 9, "key_%04d", i); p += 8;
+                    snprintf((char *)p, 9, "key_%04d", i % 10000); p += 8; /* n <= 1000 */
                     uint32_t vlen = 32;
                     memcpy(p, &vlen, 4); p += 4;
                     generate_input(p, 32, (uint32_t)(42 + i)); p += 32;
@@ -1210,7 +1322,7 @@ int main(int argc, char **argv)
 
                 /* ── Persistent: load once, query N times ────────── */
                 HlWasmCallOpts pi_opts = {0};
-                pi_opts.gas = HL_WASM_MAX_GAS;
+                pi_opts.gas = BENCH_GAS;
                 const char *err = NULL;
                 HlWasmInstance *pi = hl_cap_wasm_instance_create(
                     &cache, "kv_store", &pi_opts, &vfs, NULL, NULL, &err);
@@ -1249,7 +1361,7 @@ int main(int argc, char **argv)
                 {
                     HlWasmCallOpts opts = {0};
                     opts.heap_size = 8 * 1024 * 1024; /* > pool threshold */
-                    opts.gas = HL_WASM_MAX_GAS;
+                    opts.gas = BENCH_GAS;
 
                     /* Warmup */
                     for (int i = 0; i < WARMUP_ITERS; i++) {
@@ -1288,7 +1400,7 @@ int main(int argc, char **argv)
                 free(s_fresh);
             }
         } else {
-            printf("  SKIP: kv_store.wasm not found\n\n");
+            printf("  SKIP: tests/fixtures/compute/kv_store.wasm not found\n\n");
         }
     }
 
@@ -1304,7 +1416,13 @@ int main(int argc, char **argv)
     free(dot_simd_aot.data);
     free(mat_scalar_aot.data);
     free(mat_simd_aot.data);
+    free(kv_wasm.data);
 
+    if (g_bench_failures) {
+        printf("\nFAILED: %d WASM call(s) or check(s) failed; the numbers above are not valid.\n",
+               g_bench_failures);
+        return 1;
+    }
     printf("\nDone.\n");
     return 0;
 }

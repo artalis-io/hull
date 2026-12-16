@@ -114,6 +114,16 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **`make bench-wasm` builds again and measures the workload.** It included the long-split
+  `hull/limits.h`. Beyond that it measured the wrong thing: a 32 MB guest heap (pool limit 4 MB) made
+  every call instantiate (a ~0.75 ms floor on every row), the timed calls' return codes were
+  ignored (a failed call was timed as work), its AOT came from plain `wamrc` without the bounds
+  checks the runtime requires, and the AOT was never preloaded, which MDWE now makes the only way
+  AOT code gets mapped. It now sizes the heap and limits per call (pooled up to 4 MB, as an app
+  runs; it prints which), counts every failed call or output mismatch and exits 1, compiles AOT into
+  `build/bench_aot/` with Hull's `wamrc` and `hull build`'s flags, preloads it, checks each module
+  runs as AOT (`BENCH_REQUIRE_AOT=1` fails a run with none), embeds the `kv_store` fixture so the
+  stateful workload runs, and passes gas within the runtime's int range.
 - **The CFI build flavor runs the whole unit suite.** CI's `LTO + CFI (clang)` flavor only built;
   now it runs `make test` too, `test_cfi`'s wrong-typed-call death test included: an indirect call
   through a mismatched function type anywhere in Hull or its vendored code traps. 41 test link rules
