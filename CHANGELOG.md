@@ -18,6 +18,16 @@ release-artifact layout).
   `make check-vendor-hardening` (in `make lint`) fails when a vendored compile line lacks the
   stack protector or FORTIFY. Measured: interpreter workloads within noise, a SQLite-heavy
   workload about 5% slower.
+
+- **`hull build` apps are PIE with full RELRO and a non-executable stack on every Linux
+  toolchain.** The app link now asks for them (`-pie -z relro -z now -z noexecstack`, and `-fPIE`
+  on the compile step) on the system cc, `--linker=lld` and `--linker=zig`; `--linker=lld-static`
+  gets full RELRO and a non-executable stack. Before, an app inherited the distribution cc's
+  defaults: on a toolchain that does not default to them it came out non-PIE, partially RELRO and
+  with an executable stack - and aborted at start, the sandbox refusing the stack's `PROT_EXEC`.
+  macOS, Windows and cosmocc links are unchanged. `make e2e-app-link-hardening` links through a cc
+  that defaults the other way and requires all four. The build's spawn allowlist admits
+  `-Wl,-z,relro|now|noexecstack` and no other `-z` keyword.
 - **Memory-deny-write-execute on Linux.** On native Linux 6.3+, phase 2 sets
   `PR_SET_MDWE(PR_MDWE_REFUSE_EXEC_GAIN)`, so the kernel itself refuses any writable-and-executable
   mapping and any `mprotect` that adds `PROT_EXEC` for the rest of the process's life, whatever the
@@ -71,6 +81,12 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **The CFI build flavor runs the whole unit suite.** CI's `LTO + CFI (clang)` flavor only built;
+  now it runs `make test` too, `test_cfi`'s wrong-typed-call death test included: an indirect call
+  through a mismatched function type anywhere in Hull or its vendored code traps. 41 test link rules
+  omitted `$(LDFLAGS)`, which carries CFI's `-fuse-ld=lld`, so under CFI + LTO they linked with GNU
+  ld and failed; they now link like the product does.
+
 - **AddressSanitizer reaches the vendored code, nightly.** `make DEBUG=1 ASAN_VENDOR=1` instruments
   QuickJS, Lua, SQLite, mbedTLS, WAMR and the smaller vendored libraries too (DEBUG instrumented
   Hull's own code only). The nightly `nightly-asan-vendor` job builds that, checks the vendored
