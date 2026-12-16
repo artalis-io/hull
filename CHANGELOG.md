@@ -9,6 +9,13 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **`--linker=lld-static` makes a static PIE.** The direct `ld.lld` link (Tier B) produced a
+  fixed-address static image, the one `hull build` path without ASLR (H5 had left it as a
+  follow-up). It now links `-static -pie --no-dynamic-linker` with musl's `rcrt1.o`, keeping full
+  RELRO, BIND_NOW and the NX stack, so the app passes the PIE hardening check like every other.
+  The `libc-musl-<arch>` floor (`scripts/build_musl_floor.sh`) ships `rcrt1.o`; a floor without
+  it is refused with the fix named (reinstall it, or `HULL_LIBC_DIR` at a musl-dev `/usr/lib`).
+  `tests/e2e_musl.sh` asserts the PIE, the four hardening checks and the refusal.
 - **CET / BTI is a required release check.** `scripts/check_hardening.sh` under
   `HULL_REQUIRE_CET_BTI=1` fails a Linux ELF whose GNU property note lacks IBT + SHSTK (x86-64) or
   BTI + PAC (aarch64); it used to warn, and accepted either bit alone. CI's build matrix (gcc,

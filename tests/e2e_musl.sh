@@ -135,8 +135,37 @@ if command -v ld.lld >/dev/null 2>&1 && [ -r /usr/lib/crt1.o ]; then
         else
             bad "Tier B static binary did not run cleanly"
         fi
+        # A static PIE (ELF type DYN, from rcrt1.o), with the app-link
+        # hardening every hull build app has (H5): the same checks the
+        # release gate makes.
+        if readelf -h "$WORKDIR/static/bin" 2>/dev/null | grep -qE 'Type:[[:space:]]+DYN'; then
+            ok "Tier B binary is a static PIE (ELF type DYN, no interpreter)"
+        else
+            bad "Tier B binary is not a PIE: $(readelf -h "$WORKDIR/static/bin" 2>/dev/null | grep 'Type:')"
+        fi
+        sh scripts/check_hardening.sh "$WORKDIR/static/bin" > /tmp/musl_hard.log 2>&1 || true
+        for p in "PIE / ASLR" "RELRO " "BIND_NOW" "NX stack"; do
+            if grep -F "[PASS] $p" /tmp/musl_hard.log >/dev/null; then
+                ok "Tier B hardening: $p"
+            else
+                bad "Tier B hardening: $p ($(grep -F "$p" /tmp/musl_hard.log | head -1))"
+            fi
+        done
     else
         bad "Tier B (--linker=lld-static) build"; tail -12 /tmp/musl_t.log
+    fi
+
+    # A floor without rcrt1.o (assembled before the floor shipped it) cannot
+    # make a static PIE: the build is refused, naming the fix.
+    oldfloor="$WORKDIR/floor-no-rcrt1"; mkdir -p "$oldfloor"
+    for f in crt1.o crti.o crtn.o libc.a; do cp "/usr/lib/$f" "$oldfloor/$f"; done
+    if HULL_LIBC_DIR="$oldfloor" "$HULL" build "$WORKDIR/static" --no-verify-platform \
+            --linker=lld-static -o "$WORKDIR/static/old" >/tmp/musl_old.log 2>&1; then
+        bad "Tier B with a floor lacking rcrt1.o built (expected a refusal)"
+    elif grep -q 'no rcrt1.o' /tmp/musl_old.log; then
+        ok "Tier B refuses a floor without rcrt1.o, naming the fix"
+    else
+        bad "Tier B floor without rcrt1.o: unexpected failure"; tail -6 /tmp/musl_old.log
     fi
 
     # A PATH with ONLY ld.lld/lld (no cc/gcc), to prove the link needs no cc.

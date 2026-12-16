@@ -72,15 +72,20 @@ Alpine container while still exercising a real musl build.
 
 ## Fully static binaries (Tier B, `--linker=lld-static`)
 
-On musl, `hull build --linker=lld-static ./app` produces a **fully static**
-executable (no interpreter, runs on bare `scratch`) by invoking `ld.lld`
-directly - no cc driving the link. Beyond the emitted object it needs `ld.lld`
-(from `lld`), the musl floor (`crt1.o`/`crti.o`/`crtn.o`/`libc.a`, from
-`musl-dev`), and the **compiler runtime** `libgcc.a` (soft-float builtins the app
+On musl, `hull build --linker=lld-static ./app` produces a **fully static
+PIE** (no interpreter, runs on bare `scratch`, relocated by musl's `rcrt1.o` at
+start so it gets ASLR, with full RELRO and a non-executable stack like every
+`hull build` app) by invoking `ld.lld` directly - no cc driving the link. Beyond
+the emitted object it needs `ld.lld` (from `lld`), the musl floor
+(`rcrt1.o`/`crti.o`/`crtn.o`/`libc.a`, from `musl-dev`; `crt1.o` is the file
+that marks a floor directory), and the **compiler runtime** `libgcc.a` (soft-float builtins the app
 archives reference, e.g. `__multf3`). Both the floor and `libgcc.a` are resolved
 **without a compiler**, in this order:
 
-- **Floor** (`crt*.o` + `libc.a`): `HULL_LIBC_DIR` → an installed bundle
+- **Floor** (`crt*.o` + `libc.a`). A floor without `rcrt1.o` - a bundle
+  assembled before the floor shipped it - is refused, naming the fix
+  (reinstall it, or `HULL_LIBC_DIR` at a musl-dev `/usr/lib`): it could only
+  produce a fixed-address image. Resolution: `HULL_LIBC_DIR` → an installed bundle
   `~/.hull/tools/libc-musl-<arch>/` → `/usr/lib` (the musl-dev default).
 - **libgcc.a**: `HULL_LIBGCC` → the installed bundle → a glob of the system gcc
   runtime (`/usr/lib/gcc/*/*/libgcc.a`, no cc spawn) → `cc
