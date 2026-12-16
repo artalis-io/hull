@@ -1862,7 +1862,7 @@ $(TYPES_REGISTRY_C): $(TYPES_HDRS) Makefile | $(BUILDDIR)
 	@echo "};" >> $@
 	@echo "const HlEntry *hl_types_entries(void) { return TYPES; }" >> $@
 $(TYPES_REGISTRY_O): $(TYPES_REGISTRY_C) | $(BUILDDIR)
-	$(CC) -std=c11 $(HL_OPT) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
+	$(CC) -std=c11 $(HL_OPT) $(VENDOR_HARDEN) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
 
 # ── Bundled build plugins embedding (xxd) ────────────────────────────
 # stdlib/plugins/<name>/** (tests left out) become hl_plugin_entries[], named by
@@ -1897,7 +1897,7 @@ $(PLUGIN_REGISTRY_C): $(PLUGIN_HDRS) Makefile | $(BUILDDIR)
 	@echo "};" >> $@
 	@echo "const HlEntry *hl_plugin_entries(void) { return PLUGINS; }" >> $@
 $(PLUGIN_REGISTRY_O): $(PLUGIN_REGISTRY_C) | $(BUILDDIR)
-	$(CC) -std=c11 $(HL_OPT) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
+	$(CC) -std=c11 $(HL_OPT) $(VENDOR_HARDEN) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
 
 # The restricted QuickJS tooling runtime (needs QuickJS; lives in the hull binary only).
 FRONTEND_JS_SESSION_OBJ := $(BUILDDIR)/frontend_js_session.o
@@ -2123,15 +2123,15 @@ $(RUNTIME_TOOLCHAIN_REGISTRY_C): Makefile | $(BUILDDIR)
 	@echo "}" >> $@
 
 $(STDLIB_REGISTRY_O): $(STDLIB_REGISTRY_C) | $(BUILDDIR)
-	$(CC) -std=c11 $(HL_OPT) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
+	$(CC) -std=c11 $(HL_OPT) $(VENDOR_HARDEN) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
 $(STDLIB_LUA_REGISTRY_O): $(STDLIB_LUA_REGISTRY_C) | $(BUILDDIR)
-	$(CC) -std=c11 $(HL_OPT) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
+	$(CC) -std=c11 $(HL_OPT) $(VENDOR_HARDEN) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
 $(STDLIB_JS_REGISTRY_O): $(STDLIB_JS_REGISTRY_C) | $(BUILDDIR)
-	$(CC) -std=c11 $(HL_OPT) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
+	$(CC) -std=c11 $(HL_OPT) $(VENDOR_HARDEN) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
 $(STDLIB_TOOLCHAIN_REGISTRY_O): $(STDLIB_TOOLCHAIN_REGISTRY_C) | $(BUILDDIR)
-	$(CC) -std=c11 $(HL_OPT) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
+	$(CC) -std=c11 $(HL_OPT) $(VENDOR_HARDEN) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
 $(RUNTIME_TOOLCHAIN_REGISTRY_O): $(RUNTIME_TOOLCHAIN_REGISTRY_C) | $(BUILDDIR)
-	$(CC) -std=c11 $(HL_OPT) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
+	$(CC) -std=c11 $(HL_OPT) $(VENDOR_HARDEN) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
 
 # ── App code embedding (xxd) ─────────────────────────────────────────
 #
@@ -2285,14 +2285,14 @@ $(APP_REGISTRY_C): $(APP_ALL_XXD_HDRS) | $(BUILDDIR)
 	@echo "};" >> $@
 
 $(APP_REGISTRY_O): $(APP_REGISTRY_C) | $(BUILDDIR)
-	$(CC) -std=c11 $(HL_OPT) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
+	$(CC) -std=c11 $(HL_OPT) $(VENDOR_HARDEN) -w -I$(INCDIR) -I$(BUILDDIR) -c -o $@ $<
 
 APP_EXTRA_OBJS := $(APP_REGISTRY_O)
 endif
 
 # App entries default (empty array - used when no APP_DIR)
 $(APP_ENTRIES_DEFAULT_OBJ): $(SRCDIR)/hull/app_entries_default.c $(INCDIR)/hull/entry.h | $(BUILDDIR)
-	$(CC) -std=c11 $(HL_OPT) -w -I$(INCDIR) -c -o $@ $<
+	$(CC) -std=c11 $(HL_OPT) $(VENDOR_HARDEN) -w -I$(INCDIR) -c -o $@ $<
 
 # ── Include paths ───────────────────────────────────────────────────
 
@@ -2623,7 +2623,7 @@ $(CANARY_C): $(PLATFORM_OBJS) | $(BUILDDIR)
 	printf '/* Auto-generated platform canary - do not edit */\n#include <stdint.h>\nconst struct { char magic[24]; uint8_t integrity[32]; } hl_platform_canary = {\n    "HULL_PLATFORM_CANARY",\n    {%s}\n};\n' "$$bytes" > $@
 
 $(CANARY_OBJ): $(CANARY_C) | $(BUILDDIR)
-	$(CC) -std=c11 $(HL_OPT) -w -c -o $@ $<
+	$(CC) -std=c11 $(HL_OPT) $(VENDOR_HARDEN) -w -c -o $@ $<
 
 # When TRUST_PLATFORM_LIB=1, treat $(PLATFORM_LIB) as a pre-built
 # leaf - make doesn't re-link it from source prereqs. This is the

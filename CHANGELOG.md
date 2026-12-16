@@ -9,6 +9,21 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **CET / BTI is a required release check.** `scripts/check_hardening.sh` under
+  `HULL_REQUIRE_CET_BTI=1` fails a Linux ELF whose GNU property note lacks IBT + SHSTK (x86-64) or
+  BTI + PAC (aarch64); it used to warn, and accepted either bit alone. CI's build matrix (gcc,
+  clang, aarch64) and the release build set it, so an unmarked object - which the linker turns
+  into an unmarked binary - fails the build instead of shipping. Local `make check-hardening`
+  still only warns. On aarch64 the PAC instructions (`paciasp` in at least a quarter of the
+  functions) are required, and the BTI + PAC note only where the C library's startup files are
+  marked: Ubuntu 24.04 arm64's glibc is not, so no executable linked there can carry the note
+  (the check warns and names `Scrt1.o`).
+- **The generated registries are hardened.** The stdlib / types / plugin / toolchain registries,
+  `app_entries_default.o` and the platform canary were compiled `$(HL_OPT) -w` only (no stack
+  protector, no PIE, no branch protection); they now take `VENDOR_HARDEN`, and
+  `check-vendor-hardening` checks every generated source under `build/` too. On aarch64 they were
+  the Hull-built objects without the BTI / PAC note (found by the ARM64 qualification).
+
 - **The app's own objects carry the CET / BTI marking.** The linker ANDs the GNU property note
   over every input, so with the platform archive marked (CET on x86-64, BTI + PAC on aarch64) one
   unmarked object dropped the note from the whole app. `hull build --compiler=system` now compiles

@@ -1124,11 +1124,25 @@ Verified properties:
   linker ANDs the note over every input object; WAMR's `invokeNative`
   assembly (patch 0010) and `obj_emit`'s `app_registry.o` now carry it, so
   `hull` and a `hull build` app are marked IBT + SHSTK when the C objects
-  are (`-fcf-protection`, H4). Still a warning here, not yet required.
-  Runtime enforcement (a shadow stack switched on by glibc) is untested:
+  are (`-fcf-protection`, H4). Both IBT and SHSTK are REQUIRED under
+  `HULL_REQUIRE_CET_BTI=1`, which CI's build matrix and the release build
+  set (a warning otherwise, for local builds on toolchains that do not
+  mark). Runtime enforcement (a shadow stack switched on by glibc) is untested:
   the qualification host's glibc does not turn it on.
-- **BTI/PAC note** (arm64): NT_GNU_PROPERTY AArch64 feature 1. Same
-  status: the invoker has `bti c` / `paciasp` / `autiasp` and the note
+- **PAC (pac-ret)** (arm64): at least a quarter of the functions sign their
+  return address (`paciasp`; leaf functions need not). Required under
+  `HULL_REQUIRE_CET_BTI=1`. Needs no note, so it is in force on any
+  PAuth CPU: on the ARM64 qualification host (Q8) 8254 of hull's 11398
+  functions sign.
+- **BTI/PAC note** (arm64): NT_GNU_PROPERTY AArch64 feature 1, BTI and
+  PAC, required under `HULL_REQUIRE_CET_BTI=1` - unless the toolchain's
+  C library startup files (`Scrt1.o`) are unmarked, when no executable
+  linked there can carry it and the check warns, naming the file. That is
+  the case on Ubuntu 24.04 arm64 (the CI runner, the release container and
+  the qualification host): its glibc - `Scrt1.o`, `crti.o`, `crtn.o`,
+  `libc.so`, `ld.so` - is built without branch protection, so hull's BTI
+  landing pads are present but the kernel guards no page (no `bt` VmFlag).
+  The invoker has `bti c` / `paciasp` / `autiasp` and the note
   (patch 0010), `app_registry.o` declares BTI | PAC; cross-checked with
   `llvm-readelf`, not yet run on arm64 Linux hardware.
 - **No RPATH/RUNPATH** (informational): runtime library path

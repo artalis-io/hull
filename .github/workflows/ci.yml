@@ -175,6 +175,10 @@ jobs:
 
       - name: Hardening verification (release flags present)
         timeout-minutes: 1
+        # CET (IBT + SHSTK) on x86-64, BTI + PAC on aarch64 are required, as in
+        # the release build (a no-op on macOS: Mach-O carries no such note).
+        env:
+          HULL_REQUIRE_CET_BTI: "1"
         run: make check-hardening
 
       - name: Unit tests

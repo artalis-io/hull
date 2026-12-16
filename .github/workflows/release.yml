@@ -633,7 +633,8 @@ jobs:
             # (EMBED_PLATFORM isn't in the config-sentinel fingerprint), which then breaks
             # the Platform-sig E2E + the released binary. Same flags = no non-EMBED rebuild.
             make hardening EMBED_PLATFORM=1 HL_APP_BASE_SQLITELESS=1 HL_APP_BASE_TLSLESS=1 TRUST_PLATFORM_LIB=1 TRUST_FEATURE_LIBS=1
-            make check-hardening EMBED_PLATFORM=1 HL_APP_BASE_SQLITELESS=1 HL_APP_BASE_TLSLESS=1 TRUST_PLATFORM_LIB=1 TRUST_FEATURE_LIBS=1
+            # CET (IBT + SHSTK) on x86-64, BTI + PAC on aarch64: required for a release.
+            HULL_REQUIRE_CET_BTI=1 make check-hardening EMBED_PLATFORM=1 HL_APP_BASE_SQLITELESS=1 HL_APP_BASE_TLSLESS=1 TRUST_PLATFORM_LIB=1 TRUST_FEATURE_LIBS=1
       - name: Build hull with embedded platform (macOS)
         if: runner.os == 'macOS'
         run: make EMBED_PLATFORM=1 HL_APP_BASE_SQLITELESS=1 HL_APP_BASE_TLSLESS=1 TRUST_PLATFORM_LIB=1 TRUST_FEATURE_LIBS=1
