@@ -21,6 +21,7 @@
 #include "hull/linker.h"
 #include "hull/cap/tool.h"
 #include "hull/tools_install.h"
+#include "hull/shared/term_escape.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,8 +39,9 @@ typedef struct {
     char bprefix[PATH_MAX];   /* "-B<dir>" where <dir> holds ld.lld / ld64.lld */
     /* Tier B: */
     char ld[PATH_MAX];        /* the ld.lld executable (ELF flavor) */
-    char libdir[PATH_MAX];    /* dir holding crt1.o / crti.o / crtn.o / libc.a */
-    char crt1[PATH_MAX], crti[PATH_MAX], crtn[PATH_MAX], ldash[PATH_MAX];
+    char libdir[PATH_MAX];    /* dir holding rcrt1.o / crti.o / crtn.o / libc.a (crt1.o: the floor sentinel) */
+    char crti[PATH_MAX], crtn[PATH_MAX], ldash[PATH_MAX];
+    char rcrt1[PATH_MAX];     /* musl's static-PIE startup (rcrt1.o) */
     char libgcc[PATH_MAX];    /* the compiler runtime (libgcc.a / compiler-rt) */
 } LldCtx;
 
@@ -78,23 +80,39 @@ static int lld_link(HlLinker *l, const char *output,
     (void)tgt;  /* the objects already carry the target format/arch */
 
     if (ctx->direct) {
-        /* ld.lld -static -o out crt1 crti <objs> --start-group <libs> -lc
-         * --end-group -L<libdir> crtn. */
+        /* ld.lld -static -pie --no-dynamic-linker -o out rcrt1 crti <objs>
+         * --start-group <libs> -lc --end-group -L<libdir> crtn.
+         *
+         * A static PIE: musl's rcrt1.o relocates the image itself at start, so
+         * the app gets ASLR like every other `hull build` app (H5) and passes
+         * the PIE hardening check. A floor without rcrt1.o (one assembled before
+         * the floor shipped it) cannot make one: refuse rather than produce a
+         * fixed-address image. */
+        if (access(ctx->rcrt1, R_OK) != 0) {
+            /* The floor path can come from HULL_LIBC_DIR: escaped (INV-6). */
+            hl_eprintf_line("hull: --linker=lld-static: the libc floor at %s has no "
+                            "rcrt1.o, so the app cannot be a static PIE. Reinstall "
+                            "the floor (hull tools install libc-musl-<arch>), or point "
+                            "HULL_LIBC_DIR at a musl-dev /usr/lib, which has it.",
+                            ctx->libdir);
+            return -1;
+        }
         argv[n++] = ctx->ld;
         argv[n++] = "-static";
+        argv[n++] = "-pie";
+        argv[n++] = "--no-dynamic-linker";
         /* Dead-strip unreferenced sections. A raw ld.lld does NOT --gc-sections
          * by default (only a cc/ld64 driver defaults it on), so without this the
          * static binary carries dead sections and any unresolved symbol reachable
          * only from dead code would fail the link - the exact hazard the zig
          * backend guards against for the same reason (linker_zig.c). */
         argv[n++] = "--gc-sections";
-        /* H5: full RELRO and a non-executable stack. Still a static non-PIE
-         * image: a static PIE needs the floor's rcrt1.o (follow-up). */
+        /* H5: full RELRO and a non-executable stack. */
         argv[n++] = "-z"; argv[n++] = "relro";
         argv[n++] = "-z"; argv[n++] = "now";
         argv[n++] = "-z"; argv[n++] = "noexecstack";
         argv[n++] = "-o"; argv[n++] = output;
-        argv[n++] = ctx->crt1;
+        argv[n++] = ctx->rcrt1;
         argv[n++] = ctx->crti;
         int oi = 0;
         for (; objs && objs[oi] && n < HL_LINKER_MAX_ARGS - 8; oi++)
@@ -201,7 +219,7 @@ HlLinker *hl_linker_lld_direct_new(const char *ld_path, const char *libdir)
     if (ld_path) snprintf(ctx->ld, sizeof(ctx->ld), "%s", ld_path);
     if (libdir && *libdir) {
         snprintf(ctx->libdir, sizeof(ctx->libdir), "%s", libdir);
-        snprintf(ctx->crt1, sizeof(ctx->crt1), "%s/crt1.o", libdir);
+        snprintf(ctx->rcrt1, sizeof(ctx->rcrt1), "%s/rcrt1.o", libdir);
         snprintf(ctx->crti, sizeof(ctx->crti), "%s/crti.o", libdir);
         snprintf(ctx->crtn, sizeof(ctx->crtn), "%s/crtn.o", libdir);
         snprintf(ctx->ldash, sizeof(ctx->ldash), "-L%s", libdir);

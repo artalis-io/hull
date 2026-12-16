@@ -12,7 +12,8 @@
 # the exact `hull-libc-musl-<arch>.tar` asset the installer fetches + extracts.
 #
 # Must run on a musl system (Alpine) with musl-dev + gcc present. Sources:
-#   crt1.o / crti.o / crtn.o / libc.a  <- $HULL_LIBC_DIR (default /usr/lib)
+#   crt1.o / rcrt1.o / crti.o / crtn.o / libc.a  <- $HULL_LIBC_DIR (default /usr/lib)
+#   (rcrt1.o: musl's static-PIE startup; --linker=lld-static links a static PIE)
 #   libgcc.a                           <- system gcc runtime (glob; cc fallback)
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
@@ -23,7 +24,7 @@ LIBC_DIR="${HULL_LIBC_DIR:-/usr/lib}"
 
 mkdir -p "$DEST"
 
-for f in crt1.o crti.o crtn.o libc.a; do
+for f in crt1.o rcrt1.o crti.o crtn.o libc.a; do
     if [ ! -r "$LIBC_DIR/$f" ]; then
         echo "build_musl_floor: missing $LIBC_DIR/$f (install musl-dev, or set HULL_LIBC_DIR)" >&2
         exit 1
