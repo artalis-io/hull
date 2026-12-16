@@ -1054,6 +1054,20 @@ result is that the same Makefile produces a maximally hardened build
 on a modern Linux toolchain and a still-correct build on an older
 one without breaking either.
 
+**Vendored code (H4).** Vendored C - QuickJS, Lua, SQLite, mbedTLS, WAMR,
+the pledge polyfill, log.c, sh_arena, sh_json, TweetNaCl, bcrypt, stb, miniz,
+and Keel's llhttp / miniz through `KEEL_EXTRA_CFLAGS` - gets the same policy
+as Hull's own code (`VENDOR_HARDEN`, Makefile): `-fstack-protector-strong
+-fPIE`, `-D_FORTIFY_SOURCE=3` in release builds, and the probed
+`HARDEN_CFLAGS` (stack-clash protection, `-fno-plt`, zeroed auto variables,
+zeroed call-used registers, CET / BTI-PAC markers), none of it under cosmo
+or `HULL_DISABLE_HARDENING=1`. It used to be built `$(HL_OPT) -w` only,
+although most of the binary's text is vendored. `make check-vendor-hardening`
+(part of `make lint`) reads the actual compile lines (`make -n -B`) and fails
+when a vendored compile lacks the stack protector or FORTIFY. Measured on
+Linux x86-64 (median of 7): the Lua and QuickJS interpreter workloads within
+noise, a SQLite + JSON + SHA-256 workload about 5% slower.
+
 ### Cosmopolitan trade-off
 
 APE binaries skip the entire hardening layer. The format constraints

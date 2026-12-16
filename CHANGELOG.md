@@ -18,6 +18,16 @@ release-artifact layout).
   declares the features (it holds data only). On x86-64 Linux `hull` and a built app now read
   `x86 feature: IBT, SHSTK`.
 
+- **Vendored C is compiled with the same hardening as Hull's own.** QuickJS, Lua, SQLite, mbedTLS,
+  WAMR, the pledge polyfill and the smaller vendored libraries (and Keel's llhttp / miniz) were
+  built `-O2 -w` only - no stack protector, no FORTIFY, none of the probed flags - although most of
+  the binary's text is vendored. They now get `-fstack-protector-strong -fPIE`, `_FORTIFY_SOURCE=3`
+  in release builds and the probed hardening flags (stack-clash protection, zeroed auto variables
+  and call-used registers, CET / BTI-PAC markers); not under cosmo or `HULL_DISABLE_HARDENING=1`.
+  `make check-vendor-hardening` (in `make lint`) fails when a vendored compile line lacks the
+  stack protector or FORTIFY. Measured: interpreter workloads within noise, a SQLite-heavy
+  workload about 5% slower.
+
 - **`hull build` apps are PIE with full RELRO and a non-executable stack on every Linux
   toolchain.** The app link now asks for them (`-pie -z relro -z now -z noexecstack`, and `-fPIE`
   on the compile step) on the system cc, `--linker=lld` and `--linker=zig`; `--linker=lld-static`
@@ -80,6 +90,12 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **The CFI build flavor runs the whole unit suite.** CI's `LTO + CFI (clang)` flavor only built;
+  now it runs `make test` too, `test_cfi`'s wrong-typed-call death test included: an indirect call
+  through a mismatched function type anywhere in Hull or its vendored code traps. 41 test link rules
+  omitted `$(LDFLAGS)`, which carries CFI's `-fuse-ld=lld`, so under CFI + LTO they linked with GNU
+  ld and failed; they now link like the product does.
+
 - **AddressSanitizer reaches the vendored code, nightly.** `make DEBUG=1 ASAN_VENDOR=1` instruments
   QuickJS, Lua, SQLite, mbedTLS, WAMR and the smaller vendored libraries too (DEBUG instrumented
   Hull's own code only). The nightly `nightly-asan-vendor` job builds that, checks the vendored
