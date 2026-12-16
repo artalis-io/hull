@@ -1120,12 +1120,17 @@ Verified properties:
 - **W^X**: no LOAD segment with W+E permissions.
 - **FORTIFY**: any `*_chk` symbol present (informational; missing in
   debug builds is expected).
-- **CET note** (x86_64): NT_GNU_PROPERTY x86 feature 1 IBT/SHSTK.
-  Reported as a warning, not required: no shipped Linux binary carries
-  the note (WAMR's `invokeNative` assembly objects and `obj_emit`'s
-  `app_registry.o` lack it, so the linker drops it).
-- **BTI/PAC note** (arm64): NT_GNU_PROPERTY AArch64 feature 1. Also a
-  warning only, for the same reason.
+- **CET note** (x86_64): NT_GNU_PROPERTY x86 feature 1 IBT/SHSTK. The
+  linker ANDs the note over every input object; WAMR's `invokeNative`
+  assembly (patch 0010) and `obj_emit`'s `app_registry.o` now carry it, so
+  `hull` and a `hull build` app are marked IBT + SHSTK when the C objects
+  are (`-fcf-protection`, H4). Still a warning here, not yet required.
+  Runtime enforcement (a shadow stack switched on by glibc) is untested:
+  the qualification host's glibc does not turn it on.
+- **BTI/PAC note** (arm64): NT_GNU_PROPERTY AArch64 feature 1. Same
+  status: the invoker has `bti c` / `paciasp` / `autiasp` and the note
+  (patch 0010), `app_registry.o` declares BTI | PAC; cross-checked with
+  `llvm-readelf`, not yet run on arm64 Linux hardware.
 - **No RPATH/RUNPATH** (informational): runtime library path
   embedded in the binary is an attack surface.
 - **Hardened Runtime** (macOS): `codesign -dv` runtime flag. Released

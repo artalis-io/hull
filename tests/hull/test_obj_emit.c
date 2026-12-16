@@ -178,6 +178,41 @@ UTEST(obj_emit, elf_marks_stack_non_executable) {
     free(o);
 }
 
+/* H1: the GNU property note - without it the linker drops the app's CET /
+ * BTI marking whatever the other objects carry. */
+static void check_property(int *utest_result, HlObjArch arch,
+                           uint32_t want_type, uint32_t want_value)
+{
+    HlEmitEntry ents[] = { { "./app", (const unsigned char *)"x", 1 } };
+    HlObjTarget tgt = { HL_OBJ_ELF, arch, 0, 0 };
+    unsigned char *o = NULL; size_t olen = 0;
+    ASSERT_EQ(0, hl_obj_emit_app_registry(&tgt, ents, 1, &o, &olen));
+    Elf e; parse(&e, o);
+    int i = find_sec(&e, ".note.gnu.property");
+    ASSERT_GT(i, 0);
+    ASSERT_EQ((uint32_t)7, SH_TYPE(shdr(&e, i)));      /* SHT_NOTE */
+    ASSERT_EQ((uint64_t)0x2, SH_FLAGS(shdr(&e, i)));   /* SHF_ALLOC */
+    ASSERT_EQ((uint64_t)32, SH_SIZE(shdr(&e, i)));
+    const unsigned char *n = o + SH_OFFSET(shdr(&e, i));
+    ASSERT_EQ(0u, (unsigned)(SH_OFFSET(shdr(&e, i)) % 8));
+    ASSERT_EQ((uint32_t)4, rd32(n));                   /* namesz */
+    ASSERT_EQ((uint32_t)16, rd32(n + 4));              /* descsz */
+    ASSERT_EQ((uint32_t)5, rd32(n + 8));               /* NT_GNU_PROPERTY_TYPE_0 */
+    ASSERT_EQ(0, memcmp(n + 12, "GNU", 4));
+    ASSERT_EQ(want_type, rd32(n + 16));
+    ASSERT_EQ((uint32_t)4, rd32(n + 20));
+    ASSERT_EQ(want_value, rd32(n + 24));
+    free(o);
+}
+
+UTEST(obj_emit, elf_x86_64_declares_cet) {
+    check_property(utest_result, HL_OBJ_X86_64, 0xc0000002u, 3u); /* IBT | SHSTK */
+}
+
+UTEST(obj_emit, elf_aarch64_declares_bti_pac) {
+    check_property(utest_result, HL_OBJ_AARCH64, 0xc0000000u, 3u); /* BTI | PAC */
+}
+
 UTEST(obj_emit, empty_is_just_sentinel) {
     HlObjTarget tgt = { HL_OBJ_ELF, HL_OBJ_X86_64, 0, 0 };
     unsigned char *o = NULL; size_t olen = 0;
