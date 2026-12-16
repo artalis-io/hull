@@ -71,6 +71,12 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **The CFI build flavor runs the whole unit suite.** CI's `LTO + CFI (clang)` flavor only built;
+  now it runs `make test` too, `test_cfi`'s wrong-typed-call death test included: an indirect call
+  through a mismatched function type anywhere in Hull or its vendored code traps. 41 test link rules
+  omitted `$(LDFLAGS)`, which carries CFI's `-fuse-ld=lld`, so under CFI + LTO they linked with GNU
+  ld and failed; they now link like the product does.
+
 - **AddressSanitizer reaches the vendored code, nightly.** `make DEBUG=1 ASAN_VENDOR=1` instruments
   QuickJS, Lua, SQLite, mbedTLS, WAMR and the smaller vendored libraries too (DEBUG instrumented
   Hull's own code only). The nightly `nightly-asan-vendor` job builds that, checks the vendored
