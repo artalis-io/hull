@@ -9,6 +9,16 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **Vendored C is compiled with the same hardening as Hull's own.** QuickJS, Lua, SQLite, mbedTLS,
+  WAMR, the pledge polyfill and the smaller vendored libraries (and Keel's llhttp / miniz) were
+  built `-O2 -w` only - no stack protector, no FORTIFY, none of the probed flags - although most of
+  the binary's text is vendored. They now get `-fstack-protector-strong -fPIE`, `_FORTIFY_SOURCE=3`
+  in release builds and the probed hardening flags (stack-clash protection, zeroed auto variables
+  and call-used registers, CET / BTI-PAC markers); not under cosmo or `HULL_DISABLE_HARDENING=1`.
+  `make check-vendor-hardening` (in `make lint`) fails when a vendored compile line lacks the
+  stack protector or FORTIFY. Measured: interpreter workloads within noise, a SQLite-heavy
+  workload about 5% slower.
+
 - **`hull build` apps are PIE with full RELRO and a non-executable stack on every Linux
   toolchain.** The app link now asks for them (`-pie -z relro -z now -z noexecstack`, and `-fPIE`
   on the compile step) on the system cc, `--linker=lld` and `--linker=zig`; `--linker=lld-static`

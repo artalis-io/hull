@@ -51,6 +51,6 @@ $(KEEL_LIB): $(MBEDTLS_OBJS)
 		KEEL_TLS=mbedtls MBEDTLS_DIR=$(abspath $(MBEDTLS_DIR)) MBEDTLS_CONFIG_FILE=hull_config.h \
 		KEEL_COMPRESS=miniz MINIZ_DIR=$(CURDIR)/$(MINIZ_DIR) \
 		KEEL_OPT="$(HL_OPT)" \
-		KEEL_EXTRA_CFLAGS="$(if $(DEBUG),-DKEEL_DEBUG )$(HL_LTO_CFLAG) $(if $(HL_CFI_CFLAG),$(HL_CFI_CFLAG) $(HL_CFI_MODE) -fsplit-lto-unit)" \
+		KEEL_EXTRA_CFLAGS="$(if $(DEBUG),-DKEEL_DEBUG )$(HL_LTO_CFLAG) $(if $(HL_CFI_CFLAG),$(HL_CFI_CFLAG) $(HL_CFI_MODE) -fsplit-lto-unit) $(VENDOR_HARDEN)" \
 		KEEL_EXTRA_LDFLAGS="$(HL_LTO_CFLAG) $(if $(HL_CFI_CFLAG),$(HL_CFI_CFLAG) -fsplit-lto-unit)"
 endif
