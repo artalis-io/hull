@@ -7,6 +7,7 @@
 #include "mod_buffer.h"
 #include "internal.h"            /* hl_js_budget_charge */
 #include "hull/cap/crypto.h"
+#include "hull/utils/secure_zero.h"
 #include "hull/cap/crypto_key.h"
 #include "hull/cap/env.h"
 #include "hull/limits/core.h"
@@ -166,7 +167,7 @@ static JSValue js_keypair_object(JSContext *ctx, const uint8_t *pk, size_t pklen
                                       : JS_NewArrayBufferCopy(ctx, pk, pklen);
     JSValue skv = JS_IsException(pkv) ? JS_EXCEPTION
                                       : JS_NewArrayBufferCopy(ctx, sk, sklen);
-    secure_zero(sk, sklen);
+    hl_secure_zero(sk, sklen);
     if (JS_IsException(skv)) {
         JS_FreeValue(ctx, pkv);
         JS_FreeValue(ctx, obj);
@@ -210,11 +211,11 @@ static JSValue js_hmac(JSContext *ctx, int argc, JSValueConst *argv,
     js_msg_free(ctx, &data);
     js_msg_free(ctx, &key);
     if (rc != 0) {
-        secure_zero(out, outlen);
+        hl_secure_zero(out, outlen);
         return JS_ThrowInternalError(ctx, "%s failed", fn);
     }
     JSValue ab = JS_NewArrayBufferCopy(ctx, out, outlen);
-    secure_zero(out, outlen);   /* the caller's stack buffer */
+    hl_secure_zero(out, outlen);   /* the caller's stack buffer */
     return ab;
 }
 
@@ -385,8 +386,8 @@ static JSValue js_crypto_hash_password(JSContext *ctx, JSValueConst this_val,
     snprintf(result, sizeof(result), "pbkdf2:%d:%s:%s",
              iterations, salt_hex, hash_hex);
 
-    secure_zero(hash, sizeof(hash));
-    secure_zero(salt, sizeof(salt));
+    hl_secure_zero(hash, sizeof(hash));
+    hl_secure_zero(salt, sizeof(salt));
 
     return JS_NewString(ctx, result);
 }
@@ -450,7 +451,7 @@ static JSValue js_crypto_verify_password(JSContext *ctx, JSValueConst this_val,
 
     uint8_t salt[16];
     if (hex_decode_compat(salt_hex, 32, salt, sizeof(salt)) != 0) {
-        secure_zero(salt, sizeof(salt));
+        hl_secure_zero(salt, sizeof(salt));
         JS_FreeCString(ctx, pw); return JS_FALSE;
     }
 
@@ -458,14 +459,14 @@ static JSValue js_crypto_verify_password(JSContext *ctx, JSValueConst this_val,
     uint8_t computed[32];
     if (js_crypto_charge(ctx, pw_len) ||   /* the pre-hash (audit 27) */
         js_pbkdf2_charge(ctx, iterations, sizeof computed)) {
-        secure_zero(salt, sizeof(salt));
+        hl_secure_zero(salt, sizeof(salt));
         JS_FreeCString(ctx, pw);
         return JS_EXCEPTION;
     }
     if (hl_cap_crypto_pbkdf2(pw, pw_len, salt, sizeof(salt),
                                (int)iterations, computed, sizeof(computed)) != 0) {
-        secure_zero(computed, sizeof(computed));
-        secure_zero(salt, sizeof(salt));
+        hl_secure_zero(computed, sizeof(computed));
+        hl_secure_zero(salt, sizeof(salt));
         JS_FreeCString(ctx, pw);
         return JS_FALSE;
     }
@@ -473,9 +474,9 @@ static JSValue js_crypto_verify_password(JSContext *ctx, JSValueConst this_val,
 
     uint8_t stored_hash[32];
     if (hex_decode_compat(hash_hex, 64, stored_hash, sizeof(stored_hash)) != 0) {
-        secure_zero(computed, sizeof(computed));
-        secure_zero(stored_hash, sizeof(stored_hash));
-        secure_zero(salt, sizeof(salt));
+        hl_secure_zero(computed, sizeof(computed));
+        hl_secure_zero(stored_hash, sizeof(stored_hash));
+        hl_secure_zero(salt, sizeof(salt));
         return JS_FALSE;
     }
 
@@ -484,9 +485,9 @@ static JSValue js_crypto_verify_password(JSContext *ctx, JSValueConst this_val,
     for (int i = 0; i < 32; i++)
         diff |= computed[i] ^ stored_hash[i];
 
-    secure_zero(computed, sizeof(computed));
-    secure_zero(stored_hash, sizeof(stored_hash));
-    secure_zero(salt, sizeof(salt));
+    hl_secure_zero(computed, sizeof(computed));
+    hl_secure_zero(stored_hash, sizeof(stored_hash));
+    hl_secure_zero(salt, sizeof(salt));
 
     return diff == 0 ? JS_TRUE : JS_FALSE;
 }
@@ -679,7 +680,7 @@ static JSValue js_crypto_rsa_private_pem(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowTypeError(ctx, "crypto.rsaPrivatePem: the components do not form "
                                  "a valid RSA key");
     JSValue out = JS_NewStringLen(ctx, pem, pem_len);
-    secure_zero(pem, pem_len);
+    hl_secure_zero(pem, pem_len);
     return out;
 }
 
@@ -955,7 +956,7 @@ static JSValue js_crypto_secretbox_open(JSContext *ctx, JSValueConst this_val,
             if (hl_cap_crypto_secretbox_open(msg, ct.view.data, ct.view.len,
                                              nonce.view.data, key.view.data) == 0)
                 ret = JS_NewArrayBufferCopy(ctx, msg, msg_len);
-            secure_zero(msg, msg_len);   /* decrypted plaintext */
+            hl_secure_zero(msg, msg_len);   /* decrypted plaintext */
             js_free(ctx, msg);
         }
     }
@@ -1050,7 +1051,7 @@ static JSValue js_crypto_box_open(JSContext *ctx, JSValueConst this_val,
             if (hl_cap_crypto_box_open(msg, ct.view.data, ct.view.len, nonce.view.data,
                                        pk.view.data, sk.view.data) == 0)
                 ret = JS_NewArrayBufferCopy(ctx, msg, msg_len);
-            secure_zero(msg, msg_len);   /* decrypted plaintext */
+            hl_secure_zero(msg, msg_len);   /* decrypted plaintext */
             js_free(ctx, msg);
         }
     }
@@ -1115,7 +1116,7 @@ static JSValue js_crypto_x25519(JSContext *ctx, JSValueConst this_val,
     if (rc != 0)
         return JS_ThrowInternalError(ctx, "x25519 failed");
     JSValue ret = JS_NewArrayBufferCopy(ctx, shared, sizeof shared);
-    secure_zero(shared, sizeof shared);
+    hl_secure_zero(shared, sizeof shared);
     return ret;
 }
 
@@ -1421,7 +1422,7 @@ static JSValue js_crypto_key_secretbox_open(JSContext *ctx, JSValueConst this_va
             if (hl_cap_crypto_key_secretbox_open(k, out, ct.view.data, ct.view.len,
                                                  nonce.view.data) == 0)
                 ret = JS_NewArrayBufferCopy(ctx, out, msg_len);
-            secure_zero(out, msg_len + 1);   /* the plaintext (audit 29) */
+            hl_secure_zero(out, msg_len + 1);   /* the plaintext (audit 29) */
             js_free(ctx, out);
         }
     }
@@ -1606,7 +1607,7 @@ static JSValue js_crypto_bcrypt_pbkdf(JSContext *ctx, JSValueConst this_val,
             JS_ThrowInternalError(ctx, "crypto.bcryptPbkdf: derivation failed");
         else
             ret = JS_NewArrayBufferCopy(ctx, out, (size_t)outlen);
-        secure_zero(out, sizeof out);
+        hl_secure_zero(out, sizeof out);
     }
     js_msg_free(ctx, &pass);
     js_msg_free(ctx, &salt);
@@ -1673,14 +1674,14 @@ static JSValue js_crypto_bcrypt_pbkdf_env(JSContext *ctx, JSValueConst this_val,
     uint8_t out[HL_BCRYPT_MAX_OUT];
     int rc = hl_cap_crypto_bcrypt_pbkdf(copy, n, salt.view.data, salt.view.len,
                                         (unsigned int)rounds, out, (size_t)outlen);
-    secure_zero(copy, n);
+    hl_secure_zero(copy, n);
     free(copy);
     js_msg_free(ctx, &salt);
     JSValue ret = rc != 0
         ? JS_ThrowInternalError(ctx, "crypto.bcryptPbkdfEnv: derivation failed")
         : JS_NewArrayBufferCopy(ctx, out, (size_t)outlen);
     /* Unconditional, whether or not the buffer could be made. */
-    secure_zero(out, sizeof out);
+    hl_secure_zero(out, sizeof out);
     return ret;
 }
 
@@ -1737,7 +1738,7 @@ static JSValue js_crypto_aes256ctr(JSContext *ctx, JSValueConst this_val,
                     : "crypto.aes256ctr: bad argument");
             else
                 ret = JS_NewArrayBufferCopy(ctx, out, len);
-            secure_zero(out, len);
+            hl_secure_zero(out, len);
             js_free(ctx, out);
         }
     }
@@ -1789,7 +1790,7 @@ static JSValue js_crypto_chacha20(JSContext *ctx, JSValueConst this_val,
                     : "crypto.chacha20: bad argument (or the block counter would wrap)");
             else
                 ret = JS_NewArrayBufferCopy(ctx, out, len);
-            secure_zero(out, len);
+            hl_secure_zero(out, len);
             js_free(ctx, out);
         }
     }
@@ -1896,7 +1897,7 @@ static JSValue js_crypto_gcm_seal(JSContext *ctx, JSValueConst this_val,
                     ret = obj;
                 }
             }
-            secure_zero(out, ptlen ? ptlen : 1);
+            hl_secure_zero(out, ptlen ? ptlen : 1);
             js_free(ctx, out);
         }
     }
@@ -1964,7 +1965,7 @@ static JSValue js_crypto_gcm_open(JSContext *ctx, JSValueConst this_val,
                 ret = JS_NULL;
             else
                 ret = JS_NewArrayBufferCopy(ctx, out, ctlen);
-            secure_zero(out, ctlen ? ctlen : 1);
+            hl_secure_zero(out, ctlen ? ctlen : 1);
             js_free(ctx, out);
         }
     }

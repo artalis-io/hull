@@ -19,7 +19,7 @@
  *
  * @par Key material handling:
  *   Functions that take a secret key (signing, secretbox, box) zero
- *   their local key copies via `hull_secure_zero()` before return.
+ *   their local key copies via `hl_secure_zero()` before return.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -361,7 +361,7 @@ int hl_cap_crypto_ed25519_verify(const uint8_t *msg, size_t msg_len,
  *
  * @return `0` on success, `-1` on failure.
  *
- * @note Local copies of @p secret_key are zeroed on exit via `hull_secure_zero`.
+ * @note Local copies of @p secret_key are zeroed on exit via `hl_secure_zero`.
  */
 int hl_cap_crypto_ed25519_sign(const uint8_t *msg, size_t msg_len,
                                  const uint8_t secret_key[64],
@@ -572,7 +572,7 @@ int hl_cap_crypto_asym_sign_default(const void *privkey_pem, size_t privkey_len,
  *  written, so a damaged key file is refused rather than turned into a key
  *  that signs garbage.
  *
- *  The output is secret: the caller scrubs it (hull_secure_zero) after use.
+ *  The output is secret: the caller scrubs it (hl_secure_zero) after use.
  *
  *  @return  0 with @p out NUL-terminated and @p out_len its length.
  *          -1 if the components do not form a valid RSA key, or @p out_size

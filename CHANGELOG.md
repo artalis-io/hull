@@ -223,6 +223,11 @@ release-artifact layout).
   (`make e2e-unix-exchange`).
 
 ### Changed
+- **One zeroizer (H9).** Twelve private copies of the volatile byte-clear loop (`secure_zero` in
+  `release.c`, `sign_release.c` and both runtimes' `mod_buffer.h`, `hull_secure_zero`, `key_zero`,
+  `smtp_secure_zero`, `smtp_op_secure_zero`, `my_secure_zero`, `pg_secure_zero`, the two
+  `scrub_free`s and an inline loop in `hl_my_dsn_scrub`) are folded into `hl_secure_zero` /
+  `hl_secure_free_str` (`include/hull/utils/secure_zero.h`), now NULL-safe. No behaviour change.
 
 - **Built on Keel's 4.0 development line.** Hull's vendored Keel moves from 3.6.0 to Keel main.
   Two behaviours change with it, both Keel's:

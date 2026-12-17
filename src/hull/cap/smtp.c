@@ -18,6 +18,7 @@
  */
 
 #include "hull/cap/smtp.h"
+#include "hull/utils/secure_zero.h"
 #include "../utils/base64.h"
 #include "hull/cap/smtp_transport.h"
 #include "hull/cap/audit.h"
@@ -34,17 +35,6 @@
 #include <time.h>
 
 #include "log.h"
-
-/* ── Credential scrubbing ────────────────────────────────────────────
- * hull_secure_zero is static-in-crypto.c, so keep a local volatile-memset
- * loop here for scrubbing AUTH material off the stack. `volatile` on the
- * pointer stops the compiler from eliding the write as a dead store. */
-static void smtp_secure_zero(void *p, size_t n)
-{
-    volatile unsigned char *q = (volatile unsigned char *)p;
-    while (n--)
-        *q++ = 0;
-}
 
 /* ── CRLF injection guard ────────────────────────────────────────── */
 
@@ -368,9 +358,9 @@ static int smtp_do_auth_plain(HlSmtpTransport *t, const char *username,
 
 cleanup:
     /* Scrub every secret-bearing buffer on success AND on each failure path. */
-    smtp_secure_zero(plain, sizeof plain);
-    smtp_secure_zero(b64,   sizeof b64);
-    smtp_secure_zero(cmd,   sizeof cmd);
+    hl_secure_zero(plain, sizeof plain);
+    hl_secure_zero(b64,   sizeof b64);
+    hl_secure_zero(cmd,   sizeof cmd);
 #ifdef HL_SMTP_TEST_HOOKS
     if (smtp_test_auth_probe)
         smtp_test_auth_probe(plain, sizeof plain, b64, sizeof b64,

@@ -10,6 +10,7 @@
  */
 
 #include "hull/cap/mysql_conn.h"
+#include "hull/utils/secure_zero.h"
 #include "../utils/url.h"
 
 #include <stdio.h>
@@ -222,8 +223,7 @@ int hl_my_rsa_obfuscate(const char *password, const uint8_t *scramble,
 void hl_my_dsn_scrub(HlMyDsn *dsn)
 {
     if (!dsn) return;
-    volatile char *p = (volatile char *)dsn->password;
-    for (size_t i = 0; i < sizeof dsn->password; i++) p[i] = 0;
+    hl_secure_zero(dsn->password, sizeof dsn->password);
 }
 
 /* ── Auth helpers (crypto; pure of socket/TLS/Keel) ───────────────── */
@@ -716,13 +716,6 @@ static void my_warn_unverified_auth(const HlMyDsn *dsn, const char *plugin,
 
 /* ── caching_sha2_password full authentication over RSA ───────────── */
 
-/* Zero @p n bytes at @p p where the compiler cannot drop it. */
-static void my_secure_zero(void *p, size_t n)
-{
-    volatile uint8_t *v = (volatile uint8_t *)p;
-    while (n--) *v++ = 0;
-}
-
 /* Read a pinned ?server_public_key= file into a malloc'd buffer (*out,
  * *out_len). A regular file of at most HL_CRYPTO_RSA_PUBKEY_PEM_MAX bytes;
  * the leaf is not followed if it is a symbolic link, and a FIFO does not
@@ -780,7 +773,7 @@ static int my_send_rsa_password(HlMyConn *conn, uint8_t seq, const HlMyDsn *dsn,
     int rc = n < 0 ? -1
            : hl_cap_crypto_rsa_oaep_sha1_encrypt(pem, pem_len, plain, (size_t)n,
                                                  ct, sizeof ct, &ctlen);
-    my_secure_zero(plain, sizeof plain);
+    hl_secure_zero(plain, sizeof plain);
     if (rc != 0) {
         conn_set_err(conn, rc == -2
             ? "caching_sha2_password RSA exchange: this build has no RSA backend"

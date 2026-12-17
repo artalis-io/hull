@@ -14,6 +14,7 @@
 #ifdef HL_ENABLE_POSTGRES
 
 #include "hull/cap/db_backend.h"
+#include "hull/utils/secure_zero.h"
 #include "hull/cap/db_postgres.h"
 #include "hull/cap/db_sql_kw.h"
 #include "hull/cap/db_session_sql.h"
@@ -83,13 +84,6 @@ static int sql_is_rollback(const char *sql)
     return hl_sql_txn_kind(sql) == HL_SQL_TXN_ROLLBACK;
 }
 
-static void scrub_free(char *s)
-{
-    if (!s) return;
-    volatile char *p = s;
-    while (*p) *p++ = 0;
-    free(s);
-}
 /* Before any use: a connection a failed send or read left out of step (see
  * HlPgConn.broken) is replaced. It was the shared default connection, so it
  * used to stay broken for every later request - or, with a reply left half
@@ -233,7 +227,7 @@ static int pg_open(void **out_ctx, const char *dsn, HlAllocator *alloc)
     s->alloc = alloc;
     s->dsn = strdup(dsn);
     if (!s->dsn || pg_connect(&s->conn, dsn) != 0) {
-        scrub_free(s->dsn);
+        hl_secure_free_str(s->dsn);
         free(s);
         return -1;
     }
@@ -246,7 +240,7 @@ static void pg_close(HlDbHandle *h)
     if (!h || !h->ctx) return;
     HlDbPgCtx *s = h->ctx;
     hl_pg_conn_close(&s->conn);
-    scrub_free(s->dsn);
+    hl_secure_free_str(s->dsn);
     free(s);
     h->ctx = NULL;
 }
