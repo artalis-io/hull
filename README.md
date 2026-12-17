@@ -4,7 +4,7 @@
 
 # Hull
 
-Hardened, capability-secure runtime infrastructure for AI-native systems. Lua, JavaScript, and WASM execute under declared, kernel-enforced capability boundaries. SQLite storage. Single static binary.
+Hardened, capability-secure runtime infrastructure for AI-native systems. Lua, JavaScript, and WASM execute under declared, kernel-enforced capability boundaries. SQLite, Postgres, or MySQL storage. Single static binary.
 
 **Code became disposable. Trust is not.** AI generates code endlessly. Hull constrains what that code can actually do, at a kernel-enforced boundary the script cannot cross.
 
@@ -479,7 +479,7 @@ Hull ships a full set of middleware and utility modules for building secure back
 | `auth-health` | `hull.web.auth-health` | `hull:web:auth-health` | Probe for session / audit-log / pwned / TOTP / RBAC. Backs `hull agent auth-status` |
 | `pwned` | `hull.web.pwned` | `hull:web:pwned` | HIBP k-anonymity check + 80KB embedded offline blocklist |
 | `qrcode` | `hull.qrcode` | `hull:qrcode` | Pure Lua/JS QR Code generator (ISO/IEC 18004), SVG output |
-| `session` | `hull.web.middleware.session` | `hull:web:middleware:session` | Server-side sessions backed by SQLite. Sliding + absolute (24h default) expiry. Device fingerprinting. `login_handler` / `logout_handler` factories |
+| `session` | `hull.web.middleware.session` | `hull:web:middleware:session` | Server-side sessions in the database (SQLite, Postgres, or MySQL). Sliding + absolute (24h default) expiry. Device fingerprinting. `login_handler` / `logout_handler` factories |
 | `cookie` | `hull.web.cookie` | `hull:web:cookie` | Cookie parse/serialize. CRLF/NUL/`;` rejection on path/domain/value |
 | `jwt` | `hull.jwt` | `hull:jwt` | JWT sign/verify. HS256 + RS256/384/512 + PS256 + ES256/384. Alg allowlist enforced BEFORE key resolution |
 | `csrf` | `hull.web.middleware.csrf` | `hull:web:middleware:csrf` | Stateless CSRF tokens via HMAC-SHA256. Per-form-pair + body-size caps |
@@ -515,7 +515,7 @@ Hull ships a full set of middleware and utility modules for building secure back
 | `cors` | `hull.web.middleware.cors` | `hull:web:middleware:cors` | CORS headers + preflight handling |
 | `ratelimit` | `hull.web.middleware.ratelimit` | `hull:web:middleware:ratelimit` | In-memory rate limiting with configurable windows |
 | `logger` | `hull.web.middleware.logger` | `hull:web:middleware:logger` | Request logging with logfmt output and request IDs |
-| `transaction` | `hull.web.middleware.transaction` | `hull:web:middleware:transaction` | Wraps handlers in SQLite BEGIN IMMEDIATE..COMMIT |
+| `transaction` | `hull.web.middleware.transaction` | `hull:web:middleware:transaction` | Wraps handlers in a `db.batch` transaction (`BEGIN`..`COMMIT`; a savepoint when nested) |
 | `idempotency` | `hull.web.middleware.idempotency` | `hull:web:middleware:idempotency` | Idempotency-Key middleware with response caching + HTML replay |
 | `outbox` | `hull.web.middleware.outbox` | `hull:web:middleware:outbox` | Transactional outbox for reliable webhook delivery |
 | `inbox` | `hull.web.middleware.inbox` | `hull:web:middleware:inbox` | Inbox deduplication for incoming events/webhooks |
