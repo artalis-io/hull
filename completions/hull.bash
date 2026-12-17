@@ -223,7 +223,7 @@ _hull() {
             ;;
 
         doctor)
-            COMPREPLY=($(compgen -W "--json --tui --fix" -- "$cur"))
+            COMPREPLY=($(compgen -W "--json --tui --fix --security" -- "$cur"))
             ;;
 
         version)

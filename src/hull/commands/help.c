@@ -75,7 +75,7 @@ int hl_cmd_help(int argc, char **argv, const HlCommandEnv *env)
 #endif
 
     section(f, "Diagnostics");
-    row(f, "doctor",        "check readiness; --fix installs what is missing");
+    row(f, "doctor",        "check readiness; --fix installs what is missing, --security the posture");
     row(f, "check",         "validate an app's manifest before running");
     row(f, "analyze",       "static syntax analysis of an app's Lua source");
     row(f, "plugins",       "list / run an app's build plugins (hull.build.json)");
