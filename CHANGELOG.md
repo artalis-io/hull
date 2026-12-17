@@ -242,6 +242,14 @@ release-artifact layout).
   with its execution-context checks on.
 
 ### Fixed
+- **A SIMD compute module is AOT-compiled on x86-64** (#1311). `wamrc` targets the generic CPU of
+  an arch, SSE2 on x86-64, and refuses a SIMD128 module there, so `hull build` shipped it
+  interpreter-only with a warning (15-45x slower). A failed x86-64 compile is now retried once
+  with `--cpu=x86-64-v2` (SSE4.2: every x86-64 server CPU since 2009; SIMD code needs SSE4.1
+  anyway). A module that compiles for the generic CPU keeps it, so the CPU floor rises only for a
+  module that needs more. Each flag set is its own AOT cache key. aarch64 is unaffected (NEON is
+  baseline). `e2e-aot-cache` covers it and now runs in the CI job that has a `wamrc` (it skipped
+  everywhere before).
 
 - **Deep recursion in `worker.dispatch` throws instead of crashing (JS, macOS).** A worker's JS
   stack limit was the app's (1 MiB by default), but Keel's pool threads have the platform default
