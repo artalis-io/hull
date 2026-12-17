@@ -1,0 +1,436 @@
+{
+  "revision": "b0b12c4db87f01082149aa926fd9119144070b87",
+  "profile": "HWPP draft 0",
+  "wpt": "a1bce5bcc65f101c9ce2b6de202bbcd347974286",
+  "qualification": "unassessed",
+  "families": [
+    {
+      "apis": [
+        "ArrayBuffer",
+        "TypedArray",
+        "DataView"
+      ],
+      "status": "partial",
+      "spec": "https://tc39.es/ecma262/#sec-structured-data",
+      "evidenceAndGap": "QuickJS views, resize and transfer present. Offset smoke only. Check detached, resizable, species, endian and alias rules",
+      "policy": "VM",
+      "suiteLead": "Test262 built-ins",
+      "cost": "M"
+    },
+    {
+      "apis": [
+        "SharedArrayBuffer",
+        "Atomics"
+      ],
+      "status": "partial",
+      "spec": "https://tc39.es/ecma262/#sec-memory-model",
+      "evidenceAndGap": "Names exposed. No approved cross-VM sharing. Check host blocking policy and accounting before any expansion",
+      "policy": "VM",
+      "suiteLead": "Test262 built-ins/Atomics",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "Promise"
+      ],
+      "status": "partial",
+      "spec": "https://tc39.es/ecma262/#sec-promise-objects",
+      "evidenceAndGap": "Engine jobs plus tagged host drains. Abort reaction regression open",
+      "policy": "jobs",
+      "suiteLead": "Test262 and local order",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "TextEncoder"
+      ],
+      "status": "planned",
+      "spec": "https://encoding.spec.whatwg.org/#interface-textencoder",
+      "evidenceAndGap": "encoding.utf8.encode returns byte string and throws on lone surrogate. Need USV replacement and bounded encodeInto",
+      "policy": "VM",
+      "suiteLead": "encoding",
+      "cost": "M"
+    },
+    {
+      "apis": [
+        "TextDecoder"
+      ],
+      "status": "planned",
+      "spec": "https://encoding.spec.whatwg.org/#interface-textdecoder",
+      "evidenceAndGap": "Strict helper returns null. Need labels, BOM, replacement, fatal errors, split sequences. Start UTF-8 only",
+      "policy": "VM",
+      "suiteLead": "encoding",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "atob",
+        "btoa"
+      ],
+      "status": "planned",
+      "spec": "https://html.spec.whatwg.org/multipage/webappapis.html#atob",
+      "evidenceAndGap": "Base64 helpers have canonicality and null behavior. Need forgiving decode, Latin-1 range and InvalidCharacterError",
+      "policy": "VM",
+      "suiteLead": "html/webappapis/atob",
+      "cost": "M"
+    },
+    {
+      "apis": [
+        "URL",
+        "URLSearchParams"
+      ],
+      "status": "planned",
+      "spec": "https://url.spec.whatwg.org/",
+      "evidenceAndGap": "Percent codec and transport parser only. Need host/IDNA, relative resolution, opaque paths, live ordered pairs, form serialization and stable sort",
+      "policy": "VM",
+      "suiteLead": "url",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "DOMException"
+      ],
+      "status": "planned",
+      "spec": "https://webidl.spec.whatwg.org/#idl-DOMException",
+      "evidenceAndGap": "Hull errors and refusal tags lack name/code mapping and brands",
+      "policy": "VM",
+      "suiteLead": "webidl",
+      "cost": "M"
+    },
+    {
+      "apis": [
+        "Event",
+        "EventTarget",
+        "CustomEvent"
+      ],
+      "status": "planned",
+      "spec": "https://dom.spec.whatwg.org/#events",
+      "evidenceAndGap": "Callbacks lack capture flags, once, listener identity, nested dispatch, preventDefault, detail and signal removal",
+      "policy": "VM",
+      "suiteLead": "dom/events",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "AbortController",
+        "AbortSignal"
+      ],
+      "status": "planned",
+      "spec": "https://dom.spec.whatwg.org/#aborting-ongoing-activities",
+      "evidenceAndGap": "Request and main signals lack general event semantics. Need reason identity, any, throwIfAborted, timeout and ordering",
+      "policy": "jobs",
+      "suiteLead": "dom/abort",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "queueMicrotask"
+      ],
+      "status": "planned",
+      "spec": "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#microtask-queuing",
+      "evidenceAndGap": "Use tagged job FIFO. Callback throw reports host error rather than rejected Promise",
+      "policy": "jobs",
+      "suiteLead": "html/webappapis/microtask-queuing",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval"
+      ],
+      "status": "planned",
+      "spec": "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timers",
+      "evidenceAndGap": "hull.sleep and app.every/daily have distinct lifetime. Need handle map, nesting, coercion, no string evaluation",
+      "policy": "timer",
+      "suiteLead": "html/webappapis/timers",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "performance.now"
+      ],
+      "status": "planned",
+      "spec": "https://www.w3.org/TR/hr-time-3/",
+      "evidenceAndGap": "time.clock monotonic milliseconds needs realm origin and precision policy. Defer marks, observers and resource timing",
+      "policy": "clock",
+      "suiteLead": "hr-time",
+      "cost": "M"
+    },
+    {
+      "apis": [
+        "structuredClone"
+      ],
+      "status": "planned",
+      "spec": "https://html.spec.whatwg.org/multipage/structured-data.html#structured-cloning",
+      "evidenceAndGap": "plain_value is narrower. Need graph memoization, cycles, brands, typed array offsets, atomic refusal. Start without transfer",
+      "policy": "VM",
+      "suiteLead": "html/webappapis/structured-clone",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "Worker",
+        "MessageChannel",
+        "MessagePort",
+        "BroadcastChannel",
+        "Transferable"
+      ],
+      "status": "unsupported",
+      "spec": "https://html.spec.whatwg.org/multipage/web-messaging.html",
+      "evidenceAndGap": "dispatch uses bounded jobs. Persistent agents, implicit broadcast domain, cross-owner queues and transfer deferred",
+      "policy": "none",
+      "suiteLead": "webmessaging workers",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "Blob",
+        "File"
+      ],
+      "status": "planned",
+      "spec": "https://www.w3.org/TR/FileAPI/",
+      "evidenceAndGap": "hull/blob stores content. Need immutable snapshots, slice, MIME normalization, lastModified, stream, no path access",
+      "policy": "bytes",
+      "suiteLead": "FileAPI",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "FormData"
+      ],
+      "status": "planned",
+      "spec": "https://xhr.spec.whatwg.org/#interface-formdata",
+      "evidenceAndGap": "web/form and multipart readers need ordered duplicate and filename semantics, CRLF normalization, boundary generation",
+      "policy": "bytes",
+      "suiteLead": "xhr/formdata",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "ReadableStream",
+        "WritableStream",
+        "TransformStream",
+        "readers",
+        "writers",
+        "pipeTo",
+        "pipeThrough",
+        "tee"
+      ],
+      "status": "planned",
+      "spec": "https://streams.spec.whatwg.org/",
+      "evidenceAndGap": "Transport parking exists. Need controllers, locks, desiredSize, ready/closed, disturbance, cancellation and propagation",
+      "policy": "streams",
+      "suiteLead": "streams",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "byte-streams",
+        "BYOB"
+      ],
+      "status": "planned",
+      "spec": "https://streams.spec.whatwg.org/#rbs-intro",
+      "evidenceAndGap": "Require detached view and partial element rules, pending pull-into descriptors and buffer transfer safety",
+      "policy": "streams",
+      "suiteLead": "streams/readable-byte-streams",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "TextEncoderStream",
+        "TextDecoderStream"
+      ],
+      "status": "planned",
+      "spec": "https://encoding.spec.whatwg.org/#interface-textencoderstream",
+      "evidenceAndGap": "Carry surrogate or decoder state across chunks, flush and error via TransformStream",
+      "policy": "streams",
+      "suiteLead": "encoding/streams",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "CompressionStream",
+        "DecompressionStream"
+      ],
+      "status": "planned",
+      "spec": "https://compression.spec.whatwg.org/",
+      "evidenceAndGap": "Keel miniz codec is a lead. Need format validation, checksum, truncated/trailing data, output and expansion limits",
+      "policy": "streams",
+      "suiteLead": "compression",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "Headers"
+      ],
+      "status": "planned",
+      "spec": "https://fetch.spec.whatwg.org/#headers-class",
+      "evidenceAndGap": "HTTP object maps lose multiplicity. Need byte validation, guards, ordered combination and distinct Set-Cookie lines",
+      "policy": "VM",
+      "suiteLead": "fetch/api/headers",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "Request",
+        "Response",
+        "Body"
+      ],
+      "status": "planned",
+      "spec": "https://fetch.spec.whatwg.org/#request-class",
+      "evidenceAndGap": "Handler and client records lack clone, bodyUsed, locked checks, null-body status rules, MIME and one-shot readers",
+      "policy": "bytes",
+      "suiteLead": "fetch/api/request fetch/api/response",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "fetch"
+      ],
+      "status": "planned",
+      "spec": "https://fetch.spec.whatwg.org/#fetch-method",
+      "evidenceAndGap": "No global. Need header-time resolve, URL and method normalization, redirect rewrite and replay, body errors, abort races",
+      "policy": "net",
+      "suiteLead": "fetch/api",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "inbound-routing",
+        "response-stream",
+        "server-SSE",
+        "server-WebSocket"
+      ],
+      "status": "extension",
+      "spec": "https://fetch.spec.whatwg.org/",
+      "evidenceAndGap": "Keep app and res lifecycle. Standard Request/Response bridge requires trusted URL and disconnect mapping",
+      "policy": "server",
+      "suiteLead": "local e2e",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "WebSocket"
+      ],
+      "status": "planned",
+      "spec": "https://websockets.spec.whatwg.org/",
+      "evidenceAndGap": "wsClient.connect callbacks need events, readyState, protocols, binaryType, buffering, close validation and ordering",
+      "policy": "socket",
+      "suiteLead": "websockets",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "EventSource"
+      ],
+      "status": "planned",
+      "spec": "https://html.spec.whatwg.org/multipage/server-sent-events.html",
+      "evidenceAndGap": "sseClient.events parses stream. Need reconnect, last-event-id, MIME, readyState, stop and event delivery",
+      "policy": "net",
+      "suiteLead": "eventsource",
+      "cost": "H"
+    },
+    {
+      "apis": [
+        "crypto",
+        "crypto.getRandomValues",
+        "crypto.randomUUID"
+      ],
+      "status": "planned",
+      "spec": "https://www.w3.org/TR/webcrypto/",
+      "evidenceAndGap": "crypto.random and uuid.v4 exist. Need SameObject, integer views, offset mutation, 65536 byte quota and canonical version bits",
+      "policy": "crypto",
+      "suiteLead": "WebCryptoAPI",
+      "cost": "M"
+    },
+    {
+      "apis": [
+        "SubtleCrypto",
+        "CryptoKey"
+      ],
+      "status": "planned",
+      "spec": "https://www.w3.org/TR/webcrypto/",
+      "evidenceAndGap": "Separate algorithm admission, asynchronous snapshot, usages, import/export and non-extractability from raw helpers",
+      "policy": "crypto",
+      "suiteLead": "WebCryptoAPI",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "WebAssembly"
+      ],
+      "status": "unsupported",
+      "spec": "https://webassembly.github.io/spec/js-api/",
+      "evidenceAndGap": "WAMR plugins enforce admission and gas. Arbitrary compilation, imports, memory and instance objects deferred",
+      "policy": "compute",
+      "suiteLead": "wasm/jsapi",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "WebGPU"
+      ],
+      "status": "unsupported",
+      "spec": "https://www.w3.org/TR/webgpu/",
+      "evidenceAndGap": "Dispatch and pipeline lack adapter, device, queue, mapping, validation scopes and loss semantics",
+      "policy": "gpu",
+      "suiteLead": "WebGPU CTS",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "IndexedDB",
+        "CacheStorage",
+        "localStorage",
+        "sessionStorage",
+        "OPFS"
+      ],
+      "status": "unsupported",
+      "spec": "https://storage.spec.whatwg.org/",
+      "evidenceAndGap": "No ambient storage key, origin quota or browsing context. Keep explicit DB, KV, fs and blob capabilities",
+      "policy": "none",
+      "suiteLead": "IndexedDB storage webstorage",
+      "cost": "XL"
+    },
+    {
+      "apis": [
+        "DOM-tree",
+        "navigation",
+        "window",
+        "document",
+        "rendering",
+        "cookie-jar"
+      ],
+      "status": "inapplicable",
+      "spec": "https://html.spec.whatwg.org/",
+      "evidenceAndGap": "No browsing context. Cookie parsing remains explicit HTTP middleware",
+      "policy": "none",
+      "suiteLead": "browser only",
+      "cost": "none"
+    },
+    {
+      "apis": [
+        "app",
+        "db",
+        "fs",
+        "kv",
+        "worker.dispatch",
+        "compute",
+        "gpu",
+        "exec",
+        "env",
+        "smtp",
+        "ssh",
+        "tui"
+      ],
+      "status": "extension",
+      "spec": "",
+      "evidenceAndGap": "Hull services retain manifest, error and lifecycle contracts. No Web replacements proposed",
+      "policy": "legacy",
+      "suiteLead": "local inventory",
+      "cost": "none"
+    }
+  ]
+}
