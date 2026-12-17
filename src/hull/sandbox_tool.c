@@ -327,8 +327,12 @@ int hl_tool_sandbox_plan(HlToolSandboxPlan *plan,
      *                  cached manifests, composed by `hull build --with`
      *                  and for every hull/tui app: r
      *   platform     - `hull flavor install`'s per-flavor libs: r
-     *   blobs/tools  - the content-addressed tools store that
-     *                  tool.bundle_verify re-hashes a bundle from: r
+     *   blobs/tools  - the content-addressed tools store: the files
+     *                  ~/.hull/tools/<name> link to (an installed
+     *                  wamrc is a link into it, so running it needs
+     *                  execute here, not only on the link's directory:
+     *                  Landlock checks the resolved file), and what
+     *                  tool.bundle_verify re-hashes a bundle from: rx
      * Install writes these from C outside tool mode, so no write grant. */
     const char *home = tool_home();
     if (home) {
@@ -340,7 +344,7 @@ int hl_tool_sandbox_plan(HlToolSandboxPlan *plan,
         plan_add_home(plan, home, ".hull/tools", "rx");
         plan_add_home(plan, home, ".hull/feature", "r");
         plan_add_home(plan, home, ".hull/platform", "r");
-        plan_add_home(plan, home, ".hull/blobs/tools", "r");
+        plan_add_home(plan, home, ".hull/blobs/tools", "rx");
     }
 
     /* cosmo/Windows: the shared build temp dir (~/.hull/tmp) cosmocc's

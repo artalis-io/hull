@@ -222,7 +222,10 @@ UTEST(tool_sandbox, plan_grants_hull_caches_read_only)
     ASSERT_EQ(hl_tool_sandbox_plan(&p, NULL, NULL, NULL, NULL), 0);
     EXPECT_TRUE(plan_has(&p, f.home, ".hull/feature", "r"));
     EXPECT_TRUE(plan_has(&p, f.home, ".hull/platform", "r"));
-    EXPECT_TRUE(plan_has(&p, f.home, ".hull/blobs/tools", "r"));
+    /* rx: an installed tool is a link into the store, and Landlock checks
+     * execute on the resolved file (read-only made every installed wamrc
+     * fail to exec, EACCES, so hull build never AOT-compiled). */
+    EXPECT_TRUE(plan_has(&p, f.home, ".hull/blobs/tools", "rx"));
     EXPECT_TRUE(plan_has(&p, f.home, ".hull/tools", "rx"));
     EXPECT_FALSE(plan_has(&p, f.home, ".hull", "r"));
     EXPECT_STREQ(p.g[0].path, "/tmp");        /* the kernel probe stays first */
@@ -237,6 +240,11 @@ UTEST(tool_sandbox, plan_grants_hull_caches_read_only)
     EXPECT_NE(hl_tool_unveil_check(&ctx, d, 'w'), 0);
     snprintf(d, sizeof d, "%s/.hull/cache.key", f.home);
     EXPECT_NE(hl_tool_unveil_check(&ctx, d, 'r'), 0);
+    /* A tool binary in the store can be executed, not written. */
+    snprintf(d, sizeof d, "%s/.hull/blobs/tools/wamrc-blob", f.home);
+    touch(d);
+    EXPECT_EQ(hl_tool_unveil_check(&ctx, d, 'x'), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, d, 'w'), 0);
     hl_tool_unveil_free(&ctx);
     hl_tool_sandbox_plan_free(&p);
 
