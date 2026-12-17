@@ -89,6 +89,13 @@ typedef enum HlSecurityProfile {
 /* Stable wire name of a mechanism ("sandbox.kernel", ...). */
 const char *hl_posture_name(HlPostureId id);
 
+/* macOS: 1 when the process runs under the Hardened Runtime (code-signing
+ * flag CS_RUNTIME, 0x10000), 0 when not, -1 when csops cannot say; 0 on every
+ * other host. The one predicate for it: the receipt and the sandbox's W^X
+ * check both ask here. (CS_HARD, 0x100, is set by `codesign -o hard` without
+ * the runtime, so it cannot stand in for it.) */
+int hl_posture_macos_hardened_runtime(void);
+
 /* Platform of this build (compile time; a cosmo APE is HL_PP_COSMO). */
 HlPosturePlatform hl_posture_platform(void);
 const char *hl_posture_platform_name(HlPosturePlatform p);

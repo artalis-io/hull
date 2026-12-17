@@ -495,21 +495,14 @@ static int sb_supported(void) { return 1; }
  * no Hardened Runtime, so the refusing branch is not compiled into any
  * shipped binary.
  *
- * CS_HARD  (0x0100) - Hardened Runtime in effect (kill invalid)
- * CS_KILL  (0x0200) - kill the process on invalid signature
+ * The flag is CS_RUNTIME (0x10000), read by the one predicate the security
+ * receipt also uses (hl_posture_macos_hardened_runtime, posture.h). This
+ * checked CS_HARD (0x100) before, which `codesign -o hard` sets without the
+ * runtime: such a binary passed as hardened.
  */
-#define HL_CS_OPS_STATUS    0
-#define HL_CS_HARD          0x00000100
-#define HL_CS_KILL          0x00000200
-
-extern int csops(int pid, unsigned int ops, void *useraddr, size_t usersize);
-
 static int hl_macos_hardened_runtime_active(void)
 {
-    uint32_t flags = 0;
-    if (csops(0, HL_CS_OPS_STATUS, &flags, sizeof(flags)) != 0)
-        return 0;
-    return (flags & HL_CS_HARD) ? 1 : 0;
+    return hl_posture_macos_hardened_runtime() == 1;
 }
 
 /* ── Seatbelt profile builder ─────────────────────────────────────── */
