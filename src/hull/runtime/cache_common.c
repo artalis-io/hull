@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -142,12 +143,34 @@ void hl_runtime_cache_singleton_reset(HlRuntimeCacheSlot *slot)
 typedef struct {
     pthread_once_t once;
     int            ok;
-    uint8_t        key[32];
+    uint8_t       *key;       /* 32 bytes, in the key page below */
     const char    *file;      /* under $HOME/.hull */
 } SealKey;
 
-static SealKey g_seal_rt   = { PTHREAD_ONCE_INIT, 0, {0}, "cache.key" };
-static SealKey g_seal_tool = { PTHREAD_ONCE_INIT, 0, {0}, "tool-cache.key" };
+static SealKey g_seal_rt   = { PTHREAD_ONCE_INIT, 0, NULL, "cache.key" };
+static SealKey g_seal_tool = { PTHREAD_ONCE_INIT, 0, NULL, "tool-cache.key" };
+
+/* Both keys live in one page of their own, excluded from core dumps
+ * (MADV_DONTDUMP on Linux; H3): a static array shares its page with other
+ * data, so the page cannot be marked without excluding that too. Static
+ * storage only where the mmap fails. */
+static pthread_once_t g_key_page_once = PTHREAD_ONCE_INIT;
+static uint8_t        g_key_fallback[2][32];
+static void key_page_init(void)
+{
+    uint8_t *page = mmap(NULL, 2 * 32, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED) {
+        g_seal_rt.key = g_key_fallback[0];
+        g_seal_tool.key = g_key_fallback[1];
+        return;
+    }
+#ifdef MADV_DONTDUMP
+    (void)madvise(page, 2 * 32, MADV_DONTDUMP);
+#endif
+    g_seal_rt.key = page;
+    g_seal_tool.key = page + 32;
+}
 
 static int seal_read_key(const char *path, uint8_t key[32])
 {
@@ -171,6 +194,7 @@ static int seal_read_key(const char *path, uint8_t key[32])
 
 static void seal_init_key(SealKey *k)
 {
+    pthread_once(&g_key_page_once, key_page_init);
     /* The seal key lives in the user's home (hl_host_home: an absolute
      * $HOME / $USERPROFILE, else the password database's). A relative $HOME
      * (HOME=. in a unit file) put the key, and the cache it seals, under the
@@ -246,7 +270,7 @@ static int seal_mac(const SealKey *k, const char *kind, const char *key,
     memcpy(msg + off, kind, kl);  off += kl;  msg[off++] = 0;
     memcpy(msg + off, key, keyl); off += keyl; msg[off++] = 0;
     memcpy(msg + off, digest, sizeof digest); off += sizeof digest;
-    return hl_cap_crypto_hmac_sha256(k->key, sizeof k->key, msg, off, mac);
+    return hl_cap_crypto_hmac_sha256(k->key, 32, msg, off, mac);
 }
 
 /* The runtime-key code caches are off in a tool process and under --verify-sig

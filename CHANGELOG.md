@@ -16,6 +16,14 @@ release-artifact layout).
   needs `HL_RELEASE_BUILD`, which no build defines). The sandbox and the security receipt now ask
   one predicate, `hl_posture_macos_hardened_runtime` (`CS_RUNTIME`, 0x10000). Test: copies of the
   test binary re-signed `-o runtime`, `-o hard` and plain ad-hoc report 1, 0, 0.
+
+- **The cache seal keys are excluded from core dumps (H3).** The two keys that seal the code
+  caches (`~/.hull/cache.key`, `~/.hull/tool-cache.key`) were held in a static array, sharing a
+  page with other data, so the page could not be marked. They now live in a page of their own
+  marked `MADV_DONTDUMP` (Linux), static storage only if that `mmap` fails. Core dumps are already
+  off by default (#1288); this covers an operator who turns them back on. The manifest's secrets
+  get the same treatment in their store (H9).
+
 - **Declared secrets leave the environment (H9).** A `"$VAR"` reference was resolved with `getenv`
   at every use, so every variable in the manifest's `secrets` stayed in the process's environment
   block for its whole life. Once the manifest is known, each runner (the server, the `app.main`
