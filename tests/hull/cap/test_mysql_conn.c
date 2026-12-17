@@ -2675,7 +2675,7 @@ static int my_lost_after(HlDbHandle *h, HlDbMyCtx *ctx, int sv[2],
 static void my_lost_free(HlDbMyCtx *ctx, HlMyWriter *s, int sv[2])
 {
     hl_my_conn_close(&ctx->conn);
-    scrub_free(ctx->dsn);
+    hl_secure_free_str(ctx->dsn);
     ctx->dsn = NULL;
     hl_my_writer_free(s);
     close(sv[0]);
