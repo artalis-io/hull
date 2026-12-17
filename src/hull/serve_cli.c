@@ -43,6 +43,7 @@
 #include "hull/module_resolver.h"
 #include "hull/runtime.h"
 #include "hull/sandbox.h"
+#include "hull/posture.h"
 #include "hull/serve.h"
 #include "hull/cap/fs.h"
 #include "hull/cap/fs_resolve.h"   /* hl_fs_reserve_root_path (audit 42) */
@@ -122,6 +123,8 @@ typedef struct {
     int         keep_internal;       /* --keep-internal-in-app-db */
     int         allow_core_dumps;    /* --allow-core-dumps (a downgrade) */
     int         require_sandbox;     /* --require-kernel-sandbox / HULL_REQUIRE_SANDBOX */
+    const char *security_profile;    /* --security-profile (NULL: HULL_SECURITY_PROFILE) */
+    int         security_receipt_fd; /* --security-receipt-fd, -1 = none */
     long        instruction_limit;   /* --max-instructions N (0 = default) */
     int         interrupt_grace_ms;  /* --interrupt-grace-ms N (gap 7) */
     int         verbose;             /* --verbose under hull: DEBUG records */
@@ -222,6 +225,15 @@ static int cli_parse_args(int argc, char **argv,
         }
         if (strcmp(argv[i], "--require-kernel-sandbox") == 0) {
             x->require_sandbox = 1;
+            continue;
+        }
+        if (strcmp(argv[i], "--security-profile") == 0 && i + 1 < argc) {
+            x->security_profile = argv[++i];
+            continue;
+        }
+        if (strcmp(argv[i], "--security-receipt-fd") == 0 && i + 1 < argc) {
+            if (hl_posture_receipt_fd_parse(argv[++i], &x->security_receipt_fd) != 0)
+                return -2;
             continue;
         }
         if (strcmp(argv[i], "--audit") == 0) {
@@ -476,11 +488,20 @@ int hull_serve(int argc, char **argv)
 
     CliOpts xo = { 0 };
     xo.interrupt_grace_ms = HL_DEFAULT_DRAIN_TIMEOUT_MS;
+    xo.security_receipt_fd = -1;
     int entry_idx = cli_parse_args(argc, argv, &app_argc, &app_argv,
                                     &no_migrate, &no_sandbox,
                                     &allow_degraded_sandbox, &db_path,
                                     &skip_ca_bundle, &ca_bundle_override, &xo);
     if (entry_idx == -2) return 1;
+    /* The security profile (M3), as serve.c. */
+    HlSecurityProfile profile = HL_PROFILE_DEFAULT;
+    if (hl_security_profile_resolve(xo.security_profile, &profile) != 0 ||
+        hl_security_profile_check(profile, no_sandbox, allow_degraded_sandbox,
+                                  xo.allow_core_dumps) != 0)
+        return 1;
+    if (profile == HL_PROFILE_HARDENED)
+        xo.require_sandbox = 1;
     /* Before any app code loads (as serve.c). */
     if (hl_sandbox_require_resolve(xo.require_sandbox, no_sandbox,
                                    allow_degraded_sandbox,
@@ -864,6 +885,8 @@ int hull_serve(int argc, char **argv)
     if (xo.verify_sig && hl_check_signed_policy(rt) != 0)
         return cli_fail(ctx, rt, be, async_ctx, pool, &manifest,
                         NULL, &seal_arena);
+    if (xo.verify_sig)
+        hl_posture_note_signature(!xo.no_verify_platform);
     /* The manifest STRUCT as well, not only its strings: its pointer arrays
      * and counts are the allowlists (hosts[], hosts_count, ...), and a copy
      * on the stack let a write re-count or repoint one. Everything wired
@@ -880,6 +903,7 @@ int hull_serve(int argc, char **argv)
         return cli_fail(ctx, rt, be, async_ctx, pool, &manifest,
                         NULL, &seal_arena);
     }
+    hl_posture_note_sealed();
 
     /* Wire per-capability configs from the manifest. serve.c does this in
      * `wire_caps` for the server build; in CLI mode we do the same dance inline
@@ -1053,6 +1077,12 @@ int hull_serve(int argc, char **argv)
      * exists when phase 2 applies (audit 43); the next arm restarts it. */
     hl_wasm_watchdog_quiesce();
 #endif
+    /* Step 1 of the security posture (M3), as serve.c. */
+    HlPosture posture;
+    hl_posture_init(&posture);
+    hl_posture_prepare(&posture, 1,
+                       xo.security_receipt_fd >= 0 ||
+                       profile == HL_PROFILE_HARDENED);
     if (!no_sandbox) {
         HlSandboxPolicy sandbox_policy;
         hl_sandbox_policy_from_manifest(&sandbox_policy, &manifest);
@@ -1116,6 +1146,18 @@ int hull_serve(int argc, char **argv)
             return cli_fail(ctx, rt, be, async_ctx, pool, &manifest,
                             &cfg_arena, &seal_arena);
         }
+    }
+
+    /* Step 2: what took effect, read back; `hardened` refuses before
+     * app.main runs (M3). */
+    hl_sandbox_posture(&posture);
+    if (hl_posture_admit_or_refuse(&posture, profile,
+                                   xo.security_receipt_fd) != 0) {
+#ifdef HL_ENABLE_HTTP_CLIENT
+        if (tls_ctx) hl_tls_ctx_destroy(tls_ctx);
+#endif
+        return cli_fail(ctx, rt, be, async_ctx, pool, &manifest,
+                        &cfg_arena, &seal_arena);
     }
 
     /* Watchdog threads from here on are born inside the sandbox. */

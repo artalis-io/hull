@@ -148,6 +148,10 @@ static inline const HlRuntimeFlag *hl_runtime_flags(void)
         { "--no-sandbox",             HL_RF_SERVE | HL_RF_CLI | HL_RF_DOWNGRADE },
         { "--allow-degraded-sandbox", HL_RF_SERVE | HL_RF_CLI | HL_RF_DOWNGRADE },
         { "--require-kernel-sandbox", HL_RF_SERVE | HL_RF_CLI },
+        /* `hardened` only ever refuses to start (M3), so not a downgrade;
+         * the receipt descriptor only receives a report. */
+        { "--security-profile",       HL_RF_SERVE | HL_RF_CLI },
+        { "--security-receipt-fd",    HL_RF_SERVE | HL_RF_CLI },
         /* Keeps core dumps and ptrace attach (the process is dumpable): its
          * memory holds the app's secrets, so a downgrade. */
         { "--allow-core-dumps",       HL_RF_SERVE | HL_RF_CLI | HL_RF_DOWNGRADE },

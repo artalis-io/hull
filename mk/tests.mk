@@ -771,6 +771,11 @@ $(BUILDDIR)/test_sandbox_grant: $(TESTDIR)/hull/test_sandbox_grant.c $(SANDBOX_O
 $(BUILDDIR)/test_hex: $(TESTDIR)/hull/test_hex.c $(HEX_OBJ) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(HEX_OBJ) $(LDFLAGS)
 
+# The security posture (shared/posture.c, M3): hardened admission on synthetic
+# tables, the receipt, and the Linux read-back (seccomp on every thread).
+$(BUILDDIR)/test_posture: $(TESTDIR)/hull/test_posture.c $(TEST_COMMON_DEPS) | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(TEST_COMMON_LIBS) $(LDFLAGS)
+
 # http.unix_sockets: entry shape, resolution, the dial-time path check and the
 # URL rewrite (shared/http_unix.h, #1228). libc-only.
 $(BUILDDIR)/test_http_unix: $(TESTDIR)/hull/test_http_unix.c $(HTTP_UNIX_OBJ) $(UNIX_PATH_OBJ) | $(BUILDDIR)
@@ -2018,6 +2023,13 @@ e2e-fs-absolute: $(BUILDDIR)/hull
 .PHONY: e2e-state-dir-built
 e2e-state-dir-built: $(BUILDDIR)/hull $(BUILDDIR)/libhull_platform.a
 	HULL_BIN=$(BUILDDIR)/hull sh tests/e2e_state_dir_built.sh
+
+# The security receipt and the `hardened` profile (shared/posture.h, M3): the
+# server runner from `hull app.lua`, the app.main runner through a built CLI
+# (needs the platform library to build it with).
+.PHONY: e2e-security-profile
+e2e-security-profile: $(BUILDDIR)/hull $(BUILDDIR)/libhull_platform.a
+	HULL=$(BUILDDIR)/hull sh tests/e2e_security_profile.sh
 
 # The process's own identity (cap/self.h): app.binary().sha256 of a built
 # binary is its file's SHA-256 in both runners; app.process() and fs.stat's

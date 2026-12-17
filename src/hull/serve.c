@@ -90,6 +90,7 @@
 #include "hull/module_resolver.h"
 #include "hull/utils/parse_size.h"
 #include "hull/sandbox.h"
+#include "hull/posture.h"
 #include "hull/signature.h"
 #include "hull/runtime_flags.h"
 #include "hull/cap/run_watchdog.h"   /* --max-run-ms */
@@ -393,6 +394,8 @@ typedef struct {
     int allow_degraded_sandbox;
     int allow_core_dumps;       /* --allow-core-dumps (a downgrade) */
     int require_sandbox;        /* --require-kernel-sandbox / HULL_REQUIRE_SANDBOX */
+    const char *security_profile; /* --security-profile (NULL: HULL_SECURITY_PROFILE) */
+    int security_receipt_fd;    /* --security-receipt-fd, -1 = none */
     int no_db;
     int no_compress;
     int no_verify_platform;  /* skip gethull platform-sig check on --verify-sig */
@@ -456,6 +459,7 @@ typedef struct {
     .max_conn_per_ip = -1, \
     .header_timeout = -1, \
     .keepalive_timeout = -1, \
+    .security_receipt_fd = -1, \
 }
 
 /* ── Argument parsing ──────────────────────────────────────────────── */
@@ -529,6 +533,11 @@ static int hl_parse_serve_args(int argc, char **argv, HlServeConfig *cfg)
             cfg->allow_core_dumps = 1;
         } else if (strcmp(argv[i], "--require-kernel-sandbox") == 0) {
             cfg->require_sandbox = 1;
+        } else if (strcmp(argv[i], "--security-profile") == 0 && i + 1 < argc) {
+            cfg->security_profile = argv[++i];
+        } else if (strcmp(argv[i], "--security-receipt-fd") == 0 && i + 1 < argc) {
+            if (hl_posture_receipt_fd_parse(argv[++i], &cfg->security_receipt_fd) != 0)
+                return -1;
         } else if (strcmp(argv[i], "--no-verify-platform") == 0) {
             cfg->no_verify_platform = 1;
         } else if (strcmp(argv[i], "--no-db") == 0) {
@@ -975,6 +984,11 @@ typedef struct {
 
     /* --vm-thread (cap/vm_thread.h): NULL when off. */
     HlVmThread          *vm_thread;
+
+    /* The security posture (posture.h, M3): prepared before phase 2,
+     * observed and admitted after it. */
+    HlSecurityProfile    profile;
+    HlPosture            posture;
 } HlServerState;
 
 /* ── Phase functions ─────────────────────────────────────────────────
@@ -993,6 +1007,15 @@ static int hl_serve_parse_args(HlServerState *s, int argc, char **argv)
     s->cfg = (HlServeConfig)HL_SERVE_CONFIG_DEFAULT;
     int rc = hl_parse_serve_args(argc, argv, &s->cfg);
     if (rc != 0) return rc;
+    /* The security profile (M3): `hardened` contradicts the downgrade flags
+     * and requires the kernel sandbox, checked with it below. */
+    if (hl_security_profile_resolve(s->cfg.security_profile, &s->profile) != 0 ||
+        hl_security_profile_check(s->profile, s->cfg.no_sandbox,
+                                  s->cfg.allow_degraded_sandbox,
+                                  s->cfg.allow_core_dumps) != 0)
+        return -1;
+    if (s->profile == HL_PROFILE_HARDENED)
+        s->cfg.require_sandbox = 1;
     /* Before any app code loads: a host with no kernel sandbox, or a flag
      * that contradicts the requirement, stops here. */
     if (hl_sandbox_require_resolve(s->cfg.require_sandbox, s->cfg.no_sandbox,
@@ -2342,6 +2365,7 @@ static int hl_serve_wire_caps(HlServerState *s)
             return -1;
         }
         s->manifest_sealed = 1;
+        hl_posture_note_sealed();
         /* exec.run reads the declared commands from the sealed copy. */
         rt->exec_policy = s->manifest.exec.data;
         rt->exec_policy_len = s->manifest.exec.data ? s->manifest.exec.len : 0;
@@ -2369,6 +2393,9 @@ static int hl_serve_wire_caps(HlServerState *s)
 
     if (s->cfg.verify_sig_path && hl_check_signed_policy(rt) != 0)
         return -1;
+    /* hl_verify_startup passed at load, the signed policy now. */
+    if (s->cfg.verify_sig_path)
+        hl_posture_note_signature(!s->cfg.no_verify_platform);
 
     /* Validate the pre-manifest import tracker against the resolved
      * set.  Top-level Lua require / JS import statements run before
@@ -2742,6 +2769,13 @@ static int hl_serve_apply_sandbox(HlServerState *s)
                            || !prt->vt->has_server_handlers(prt)));
         if (serves && hl_serve_prebind_listener(s) != 0) return -1;
     }
+    /* Step 1 of the security posture, while /proc and the prctl reads are
+     * still allowed (M3). The executable is hashed only when a receipt or
+     * the hardened profile will name it. */
+    hl_posture_init(&s->posture);
+    hl_posture_prepare(&s->posture, 1,
+                       s->cfg.security_receipt_fd >= 0 ||
+                       s->profile == HL_PROFILE_HARDENED);
     if (!s->cfg.no_sandbox) {
         HlSandboxPolicy sandbox_policy;
         hl_sandbox_policy_from_manifest(&sandbox_policy, &s->manifest);
@@ -2824,6 +2858,12 @@ static int hl_serve_apply_sandbox(HlServerState *s)
     } else {
         log_warn("[hull:c] kernel sandbox disabled (--no-sandbox)");
     }
+    /* Step 2: what took effect, read back; `hardened` refuses here, before
+     * any request or app.main and before any thread is started. */
+    hl_sandbox_posture(&s->posture);
+    if (hl_posture_admit_or_refuse(&s->posture, s->profile,
+                                   s->cfg.security_receipt_fd) != 0)
+        return -1;
     /* Watchdog threads from here on are born inside the sandbox. */
     hl_run_watchdog_release();
     hl_async_pool_release();

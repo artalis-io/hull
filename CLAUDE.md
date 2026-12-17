@@ -2833,6 +2833,29 @@ must read `scopes: none`. The Windows APE (no backend) is gated in `cosmocc-wind
 8), the AOT path under MDWE by `tests/e2e_compute_aot_bounds.sh`, the Seatbelt profile by
 `tests/e2e_seatbelt.sh`.
 
+**The security receipt and the `hardened` profile (M3, `include/hull/posture.h`,
+`src/hull/shared/posture.c`, docs/design/security_receipt.md).** Both runners report what took
+effect after phase 2 as one `[security]` INFO line, and with `--security-receipt-fd N` as one JSON
+object on that inherited descriptor (with the executable's SHA-256); `hull doctor --security
+[--json]` reports the binary and host. Activation is READ BACK, never inferred from a return code,
+in two steps: `hl_posture_prepare` just before phase 2 (binary facts via `dl_iterate_phdr` / the GNU
+property note / `MH_PIE`, `RLIMIT_CORE`, and open descriptors on `/proc/self/status`, every existing
+thread's status and `smaps`) and `hl_posture_observe` after it (re-reads those descriptors - phase 2
+grants no `/proc` - and closes them). No `prctl` runs there: phase 1's filter kills on one, so
+`hl_sandbox_no_core_dumps` reads `PR_GET_DUMPABLE` back right after setting it and phase 2 reads
+`PR_GET_MDWE`; `hl_sandbox_posture` (sandbox.c) fills the Landlock / net / scope / Seatbelt entries
+from what `hl_sandbox_apply` recorded at its successful returns (`g_sb_applied`). The runners note
+the seal and a passed `--verify-sig` (`hl_posture_note_sealed` / `_signature`). `--security-profile
+hardened` / `HULL_SECURITY_PROFILE=hardened` (not a downgrade; `hl_security_profile_check` refuses
+it with `--no-sandbox`, `--allow-degraded-sandbox`, `--allow-core-dumps` and on a cosmo APE, and it
+implies `--require-kernel-sandbox`) refuses to start, before the watchdog / pool threads, any
+request or `app.main`, unless `hl_posture_admit` (pure) finds every mechanism profile version
+`HL_PROFILE_HARDENED_VERSION` requires activated - unknown counts as missing; MDWE only where the
+kernel has it; the signature only with the platform layer verified. A protection added to phase 2
+is reported through `hl_sandbox_posture` and, once required, bumps the profile version. Covered by
+`test_posture` (seccomp counted only when every thread carries it) and `tests/e2e_security_profile.sh`
+(`make e2e-security-profile`, both runners, CI `build` matrix).
+
 **No thread may exist when phase 2 applies (audit 43).** The kernel attaches a
 seccomp filter and a Landlock domain per thread. The native Linux build reaches
 threads that already exist (vendor/pledge patches 0003 / 0004: seccomp TSYNC,

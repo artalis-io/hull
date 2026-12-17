@@ -181,6 +181,21 @@ release-artifact layout).
   requires `mdwe: on` alongside the AOT module running.
 
 ### Added
+- **The security receipt and the `hardened` profile (M3).** After phase 2 every runner logs one
+  `[security]` line naming each protection as on, off or unknown, read back from the kernel rather
+  than inferred: Landlock (ABI, threads restricted, TCP bind / connect, scopes), seccomp on every
+  thread that existed at phase 2, `no_new_privs`, the dumpable flag, the core limit, MDWE, the sealed
+  policy, PIE / RELRO / BIND_NOW / NX stack, the CET or BTI property note and their activation,
+  vendored hardening, the signature; Seatbelt and the Hardened Runtime on macOS.
+  `--security-receipt-fd N` writes the same as one JSON object (with the executable's SHA-256) to an
+  inherited descriptor; `hull doctor --security [--json]` reports the binary and host.
+  `--security-profile hardened` / `HULL_SECURITY_PROFILE=hardened` refuses to start, before any
+  request or `app.main`, unless every mechanism profile version 1 requires is in effect, naming each
+  missing one; it implies `--require-kernel-sandbox`, contradicts `--no-sandbox`,
+  `--allow-degraded-sandbox` and `--allow-core-dumps`, needs `--verify-sig` with the platform layer
+  verified, and is refused on a cosmo APE. Design: `docs/design/security_receipt.md`; tests:
+  `test_posture` (including seccomp counted only when every thread has it),
+  `tests/e2e_security_profile.sh` (`make e2e-security-profile`, both runners).
 
 - **Absolute, read-only `fs.read` grants.** An `fs.read` entry may now be an absolute path
   (`"/etc/myservice/infer/"`, `"/var/lib/myservice/credentials.json"`,

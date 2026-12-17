@@ -1219,6 +1219,14 @@ CAP_OBJS += $(DEV_LAST_ERROR_OBJ)
 # (shared/app_entry.h). libc-only; rides CAP_OBJS like host.
 APP_ENTRY_OBJ := $(BUILDDIR)/app_entry.o
 CAP_OBJS += $(APP_ENTRY_OBJ)
+# posture records the process's security posture, read back from the
+# kernel, writes the receipt and admits the `hardened` profile (M3;
+# shared/posture.h, docs/design/security_receipt.md). libc + the cap
+# SHA-256; rides CAP_OBJS like app_entry. HL_VENDOR_HARDENED is the build
+# fact the receipt reports: the vendored TUs got VENDOR_HARDEN's baseline.
+POSTURE_OBJ := $(BUILDDIR)/posture.o
+CAP_OBJS += $(POSTURE_OBJ)
+POSTURE_DEFS := $(if $(or $(HULL_DISABLE_HARDENING),$(COSMO)),,-DHL_VENDOR_HARDENED=1)
 # type_check finds the TypeScript compiler the app or the user installed and
 # reads its diagnostic line (`hull check --types`, `hull dev`;
 # shared/type_check.h). libc + host; rides CAP_OBJS like app_entry.
@@ -3525,6 +3533,9 @@ $(DEV_LAST_ERROR_OBJ): $(SRCDIR)/hull/shared/dev_last_error.c $(INCDIR)/hull/sha
 
 $(APP_ENTRY_OBJ): $(SRCDIR)/hull/shared/app_entry.c $(INCDIR)/hull/shared/app_entry.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
+$(POSTURE_OBJ): $(SRCDIR)/hull/shared/posture.c $(INCDIR)/hull/posture.h $(INCDIR)/hull/cap/crypto.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(POSTURE_DEFS) $(INCLUDES) -c -o $@ $<
 
 $(TYPE_CHECK_OBJ): $(SRCDIR)/hull/shared/type_check.c $(INCDIR)/hull/shared/type_check.h $(INCDIR)/hull/shared/host.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<

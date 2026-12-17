@@ -365,6 +365,13 @@ int hl_tool_path_too_broad(const char *path);
  */
 int hl_sandbox_kernel_available(void);
 
+/* Fill the sandbox entries of a security posture (include/hull/posture.h)
+ * from what hl_sandbox_apply actually applied: the kernel sandbox, TCP
+ * bind / connect handling, Landlock scopes, MDWE (read back with
+ * PR_GET_MDWE). Entries stay "not applied" before phase 2. */
+struct HlPosture;
+void hl_sandbox_posture(struct HlPosture *p);
+
 /* Resolve --require-kernel-sandbox (@p flag) and HULL_REQUIRE_SANDBOX against
  * the runner's other sandbox options, before any app code loads. Required:
  * --no-sandbox and --allow-degraded-sandbox are errors, and so is a host with
