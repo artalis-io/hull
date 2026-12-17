@@ -10,6 +10,7 @@
  */
 
 #include "log.h"
+#include "hull/keel_calls.h"
 #include "hull/shared/req_life.h"
 #include "hull/runtime/lua.h"     /* HlLua, KlHttpResponse, hl_lua_make_response */
 #include "hull/utils/compress.h"  /* hl_maybe_compress */
@@ -419,12 +420,12 @@ void hl_lua_http_resume_send(struct HlLua *lua, struct KlHttpConn *conn,
     hl_lua_res_answered(lua, res);   /* answered: its kept headers go */
     if (res && res->body_mode == KL_HTTP_BODY_STREAM)
         kl_http_response_end_stream(res);
-    kl_http_request_send_response(req);
+    (void)hl_kl_send_response_logged(req, "lua resume");
 }
 
 void hl_lua_http_resume_error(struct HlLua *lua, struct KlHttpConn *conn,
                              struct KlHttpRequest *req)
 {
     hl_lua_http_error_response(lua, kl_http_conn_response(conn));
-    kl_http_request_send_response(req);
+    (void)hl_kl_send_response_logged(req, "lua resume (error)");
 }

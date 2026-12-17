@@ -294,6 +294,23 @@ release-artifact layout).
   with its execution-context checks on.
 
 ### Fixed
+- **A refused Keel request call is handled, not ignored.** `kl_http_request_await_body` and
+  `kl_http_request_send_response` return -1 when Keel refuses them (its contract: nothing changed),
+  and Hull ignored the result at all eight call sites. The three multipart `await_body` sites now
+  undo the park and fail the read with `req.multipart(): the server refused to read more of the
+  request body` (a 500, or the app's own catch); the five `send_response` sites log one ERROR naming
+  the call site. No app path reaching a refusal is known (Hull's own guards refuse first), so this is
+  defensive. Measured with a pre-fix mutant (the result read and ignored): a refused read answered
+  JS with no response at all and Lua with a 200 carrying a truncated result. The calls go through
+  `include/hull/keel_calls.h`; `make HL_KEEL_REFUSE_TEST_HOOKS=1` adds `HULL_TEST_KEEL_REFUSE` for
+  `tests/e2e_keel_refusals.sh` (`make e2e-keel-refusals`, both runtimes; never in a release).
+- **The sandbox release gates ran in CI again.** The `sandbox-gates` job built with
+  `HL_SANDBOX_TEST_HOOKS=1`, then ran `make e2e-sandbox-gates` without the flag; make saw another
+  config and relinked `build/hull` without the probe, so the MDWE and scope gates were skipped (main
+  read "4 passed, 0 failed, 2 skipped" and the job passed). The test steps now pass the build's
+  flags, and with `HULL_REQUIRE_TEST_HOOKS=1` a missing hook fails the script instead of skipping
+  (13 checks run).
+
 - **A SIMD compute module is AOT-compiled on x86-64** (#1311). `wamrc` targets the generic CPU of
   an arch, SSE2 on x86-64, and refuses a SIMD128 module there, so `hull build` shipped it
   interpreter-only with a warning (15-45x slower). A failed x86-64 compile is now retried once

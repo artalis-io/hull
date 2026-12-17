@@ -2817,7 +2817,7 @@ after argument parsing): no backend is refused before the app loads, an incomple
 at phase 2 whatever `--allow-degraded-sandbox` says (the flag contradicts it and
 `--no-sandbox`), and so is native Linux below Landlock ABI 4 (no TCP bind / connect
 refusal - without the flag now a `DEGRADED` WARN). Covered by `tests/e2e_sandbox.sh`
-Test 12. **Release gates** (`make e2e-sandbox-gates`, CI job `sandbox-gates`, Linux):
+Test 12. **Release gates** (`make e2e-sandbox-gates`, CI job `sandbox-gates`, Linux; its test steps repeat the build's hook flags - without them make relinks a hull without the probes - and set `HULL_REQUIRE_TEST_HOOKS=1`, so a missing probe fails rather than skips):
 `tests/no_landlock.c` runs hull with the `landlock_*` syscalls failing `ENOSYS` (a kernel
 without Landlock), under which `--require-kernel-sandbox` must refuse before main runs, the
 default refuse and `--allow-degraded-sandbox` run DEGRADED; and in a `make
