@@ -111,6 +111,13 @@ HlAsyncCtx *hl_async_ctx_create(KlHttpServer *server, HlNetBackendCtx *net,
 static HlAsyncCtx *tracked;
 void hl_async_ctx_track(HlAsyncCtx *ctx, HlAsyncTeardown **list)
 { (void)list; tracked = ctx; }
+/* This fixture exercises CLI polling only. A request owner would require
+ * the real runtime's ownership and teardown machinery. */
+void hl_js_async_track(HlJS *js, HlAsyncCtx *ctx)
+{
+    if (!js || !ctx || js->active_life) abort();
+    hl_async_ctx_track(ctx, &js->base.async_live);
+}
 void hl_async_ctx_free(HlAsyncCtx *ctx)
 {
     if (ctx == tracked) tracked = NULL;
