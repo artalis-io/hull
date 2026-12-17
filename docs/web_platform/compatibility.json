@@ -1,8 +1,7 @@
 {
   "revision": "b0b12c4db87f01082149aa926fd9119144070b87",
-  "profile": "HWPP draft 0",
+  "profile": "HWPP draft 1",
   "wpt": "a1bce5bcc65f101c9ce2b6de202bbcd347974286",
-  "qualification": "unassessed",
   "families": [
     {
       "apis": [
@@ -10,92 +9,230 @@
         "TypedArray",
         "DataView"
       ],
-      "status": "partial",
       "spec": "https://tc39.es/ecma262/#sec-structured-data",
       "evidenceAndGap": "QuickJS views, resize and transfer present. Offset smoke only. Check detached, resizable, species, endian and alias rules",
-      "policy": "VM",
       "suiteLead": "Test262 built-ins",
-      "cost": "M"
+      "cost": "M",
+      "profileDecision": "partial",
+      "availability": "observed-cli",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "VM",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "unassessed",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "SharedArrayBuffer",
         "Atomics"
       ],
-      "status": "partial",
       "spec": "https://tc39.es/ecma262/#sec-memory-model",
       "evidenceAndGap": "Names exposed. No approved cross-VM sharing. Check host blocking policy and accounting before any expansion",
-      "policy": "VM",
       "suiteLead": "Test262 built-ins/Atomics",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "partial",
+      "availability": "observed-cli",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "VM",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "unassessed",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "Promise"
       ],
-      "status": "partial",
       "spec": "https://tc39.es/ecma262/#sec-promise-objects",
       "evidenceAndGap": "Engine jobs plus tagged host drains. Abort reaction regression open",
-      "policy": "jobs",
       "suiteLead": "Test262 and local order",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "partial",
+      "availability": "observed-cli",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "jobs",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "unassessed",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": [
+        "W0-SIGNAL-1"
+      ]
     },
     {
       "apis": [
         "TextEncoder"
       ],
-      "status": "planned",
       "spec": "https://encoding.spec.whatwg.org/#interface-textencoder",
       "evidenceAndGap": "encoding.utf8.encode returns byte string and throws on lone surrogate. Need USV replacement and bounded encodeInto",
-      "policy": "VM",
       "suiteLead": "encoding",
-      "cost": "M"
+      "cost": "M",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "blocked-absent",
+      "capability": {
+        "policyGroup": "VM",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "absent",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "TextDecoder"
       ],
-      "status": "planned",
       "spec": "https://encoding.spec.whatwg.org/#interface-textdecoder",
       "evidenceAndGap": "Strict helper returns null. Need labels, BOM, replacement, fatal errors, split sequences. Start UTF-8 only",
-      "policy": "VM",
       "suiteLead": "encoding",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "blocked-absent",
+      "capability": {
+        "policyGroup": "VM",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "absent",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "atob",
         "btoa"
       ],
-      "status": "planned",
       "spec": "https://html.spec.whatwg.org/multipage/webappapis.html#atob",
       "evidenceAndGap": "Base64 helpers have canonicality and null behavior. Need forgiving decode, Latin-1 range and InvalidCharacterError",
-      "policy": "VM",
       "suiteLead": "html/webappapis/atob",
-      "cost": "M"
+      "cost": "M",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "VM",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "URL",
         "URLSearchParams"
       ],
-      "status": "planned",
       "spec": "https://url.spec.whatwg.org/",
       "evidenceAndGap": "Percent codec and transport parser only. Need host/IDNA, relative resolution, opaque paths, live ordered pairs, form serialization and stable sort",
-      "policy": "VM",
       "suiteLead": "url",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "VM",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "DOMException"
       ],
-      "status": "planned",
       "spec": "https://webidl.spec.whatwg.org/#idl-DOMException",
       "evidenceAndGap": "Hull errors and refusal tags lack name/code mapping and brands",
-      "policy": "VM",
       "suiteLead": "webidl",
-      "cost": "M"
+      "cost": "M",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "VM",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
@@ -103,35 +240,88 @@
         "EventTarget",
         "CustomEvent"
       ],
-      "status": "planned",
       "spec": "https://dom.spec.whatwg.org/#events",
       "evidenceAndGap": "Callbacks lack capture flags, once, listener identity, nested dispatch, preventDefault, detail and signal removal",
-      "policy": "VM",
       "suiteLead": "dom/events",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "VM",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "AbortController",
         "AbortSignal"
       ],
-      "status": "planned",
       "spec": "https://dom.spec.whatwg.org/#aborting-ongoing-activities",
       "evidenceAndGap": "Request and main signals lack general event semantics. Need reason identity, any, throwIfAborted, timeout and ordering",
-      "policy": "jobs",
       "suiteLead": "dom/abort",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "jobs",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": [
+        "W0-SIGNAL-1"
+      ]
     },
     {
       "apis": [
         "queueMicrotask"
       ],
-      "status": "planned",
       "spec": "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#microtask-queuing",
       "evidenceAndGap": "Use tagged job FIFO. Callback throw reports host error rather than rejected Promise",
-      "policy": "jobs",
       "suiteLead": "html/webappapis/microtask-queuing",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "jobs",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
@@ -140,34 +330,85 @@
         "setInterval",
         "clearInterval"
       ],
-      "status": "planned",
       "spec": "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timers",
       "evidenceAndGap": "hull.sleep and app.every/daily have distinct lifetime. Need handle map, nesting, coercion, no string evaluation",
-      "policy": "timer",
       "suiteLead": "html/webappapis/timers",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "timer",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "performance.now"
       ],
-      "status": "planned",
       "spec": "https://www.w3.org/TR/hr-time-3/",
       "evidenceAndGap": "time.clock monotonic milliseconds needs realm origin and precision policy. Defer marks, observers and resource timing",
-      "policy": "clock",
       "suiteLead": "hr-time",
-      "cost": "M"
+      "cost": "M",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "clock",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "structuredClone"
       ],
-      "status": "planned",
       "spec": "https://html.spec.whatwg.org/multipage/structured-data.html#structured-cloning",
       "evidenceAndGap": "plain_value is narrower. Need graph memoization, cycles, brands, typed array offsets, atomic refusal. Start without transfer",
-      "policy": "VM",
       "suiteLead": "html/webappapis/structured-clone",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "VM",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
@@ -177,35 +418,86 @@
         "BroadcastChannel",
         "Transferable"
       ],
-      "status": "unsupported",
       "spec": "https://html.spec.whatwg.org/multipage/web-messaging.html",
       "evidenceAndGap": "dispatch uses bounded jobs. Persistent agents, implicit broadcast domain, cross-owner queues and transfer deferred",
-      "policy": "none",
       "suiteLead": "webmessaging workers",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "unsupported",
+      "availability": "outside-profile",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "none",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "Blob",
         "File"
       ],
-      "status": "planned",
       "spec": "https://www.w3.org/TR/FileAPI/",
       "evidenceAndGap": "hull/blob stores content. Need immutable snapshots, slice, MIME normalization, lastModified, stream, no path access",
-      "policy": "bytes",
       "suiteLead": "FileAPI",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "bytes",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "FormData"
       ],
-      "status": "planned",
       "spec": "https://xhr.spec.whatwg.org/#interface-formdata",
       "evidenceAndGap": "web/form and multipart readers need ordered duplicate and filename semantics, CRLF normalization, boundary generation",
-      "policy": "bytes",
       "suiteLead": "xhr/formdata",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "bytes",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
@@ -218,59 +510,144 @@
         "pipeThrough",
         "tee"
       ],
-      "status": "planned",
       "spec": "https://streams.spec.whatwg.org/",
       "evidenceAndGap": "Transport parking exists. Need controllers, locks, desiredSize, ready/closed, disturbance, cancellation and propagation",
-      "policy": "streams",
       "suiteLead": "streams",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "streams",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "byte-streams",
         "BYOB"
       ],
-      "status": "planned",
       "spec": "https://streams.spec.whatwg.org/#rbs-intro",
       "evidenceAndGap": "Require detached view and partial element rules, pending pull-into descriptors and buffer transfer safety",
-      "policy": "streams",
       "suiteLead": "streams/readable-byte-streams",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "streams",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "TextEncoderStream",
         "TextDecoderStream"
       ],
-      "status": "planned",
       "spec": "https://encoding.spec.whatwg.org/#interface-textencoderstream",
       "evidenceAndGap": "Carry surrogate or decoder state across chunks, flush and error via TransformStream",
-      "policy": "streams",
       "suiteLead": "encoding/streams",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "streams",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "CompressionStream",
         "DecompressionStream"
       ],
-      "status": "planned",
       "spec": "https://compression.spec.whatwg.org/",
       "evidenceAndGap": "Keel miniz codec is a lead. Need format validation, checksum, truncated/trailing data, output and expansion limits",
-      "policy": "streams",
       "suiteLead": "compression",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "streams",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "Headers"
       ],
-      "status": "planned",
       "spec": "https://fetch.spec.whatwg.org/#headers-class",
       "evidenceAndGap": "HTTP object maps lose multiplicity. Need byte validation, guards, ordered combination and distinct Set-Cookie lines",
-      "policy": "VM",
       "suiteLead": "fetch/api/headers",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "VM",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
@@ -278,23 +655,57 @@
         "Response",
         "Body"
       ],
-      "status": "planned",
       "spec": "https://fetch.spec.whatwg.org/#request-class",
       "evidenceAndGap": "Handler and client records lack clone, bodyUsed, locked checks, null-body status rules, MIME and one-shot readers",
-      "policy": "bytes",
       "suiteLead": "fetch/api/request fetch/api/response",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "bytes",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "fetch"
       ],
-      "status": "planned",
       "spec": "https://fetch.spec.whatwg.org/#fetch-method",
       "evidenceAndGap": "No global. Need header-time resolve, URL and method normalization, redirect rewrite and replay, body errors, abort races",
-      "policy": "net",
       "suiteLead": "fetch/api",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "net",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
@@ -303,34 +714,89 @@
         "server-SSE",
         "server-WebSocket"
       ],
-      "status": "extension",
       "spec": "https://fetch.spec.whatwg.org/",
       "evidenceAndGap": "Keep app and res lifecycle. Standard Request/Response bridge requires trusted URL and disconnect mapping",
-      "policy": "server",
       "suiteLead": "local e2e",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "extension",
+      "availability": "existing-conditional",
+      "specification": "not-applicable",
+      "capability": {
+        "policyGroup": "server",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "known-gaps",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": [
+        "W0-SIGNAL-1",
+        "W0-TYPES-STATE",
+        "W0-TYPES-SIGNAL"
+      ]
     },
     {
       "apis": [
         "WebSocket"
       ],
-      "status": "planned",
       "spec": "https://websockets.spec.whatwg.org/",
       "evidenceAndGap": "wsClient.connect callbacks need events, readyState, protocols, binaryType, buffering, close validation and ordering",
-      "policy": "socket",
       "suiteLead": "websockets",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "socket",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "EventSource"
       ],
-      "status": "planned",
       "spec": "https://html.spec.whatwg.org/multipage/server-sent-events.html",
       "evidenceAndGap": "sseClient.events parses stream. Need reconnect, last-event-id, MIME, readyState, stop and event delivery",
-      "policy": "net",
       "suiteLead": "eventsource",
-      "cost": "H"
+      "cost": "H",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "net",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
@@ -338,46 +804,114 @@
         "crypto.getRandomValues",
         "crypto.randomUUID"
       ],
-      "status": "planned",
       "spec": "https://www.w3.org/TR/webcrypto/",
       "evidenceAndGap": "crypto.random and uuid.v4 exist. Need SameObject, integer views, offset mutation, 65536 byte quota and canonical version bits",
-      "policy": "crypto",
       "suiteLead": "WebCryptoAPI",
-      "cost": "M"
+      "cost": "M",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "crypto",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "SubtleCrypto",
         "CryptoKey"
       ],
-      "status": "planned",
       "spec": "https://www.w3.org/TR/webcrypto/",
       "evidenceAndGap": "Separate algorithm admission, asynchronous snapshot, usages, import/export and non-extractability from raw helpers",
-      "policy": "crypto",
       "suiteLead": "WebCryptoAPI",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "planned",
+      "availability": "absent",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "crypto",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "WebAssembly"
       ],
-      "status": "unsupported",
       "spec": "https://webassembly.github.io/spec/js-api/",
       "evidenceAndGap": "WAMR plugins enforce admission and gas. Arbitrary compilation, imports, memory and instance objects deferred",
-      "policy": "compute",
       "suiteLead": "wasm/jsapi",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "unsupported",
+      "availability": "outside-profile",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "compute",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
         "WebGPU"
       ],
-      "status": "unsupported",
       "spec": "https://www.w3.org/TR/webgpu/",
       "evidenceAndGap": "Dispatch and pipeline lack adapter, device, queue, mapping, validation scopes and loss semantics",
-      "policy": "gpu",
       "suiteLead": "WebGPU CTS",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "unsupported",
+      "availability": "outside-profile",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "gpu",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
@@ -387,12 +921,29 @@
         "sessionStorage",
         "OPFS"
       ],
-      "status": "unsupported",
       "spec": "https://storage.spec.whatwg.org/",
       "evidenceAndGap": "No ambient storage key, origin quota or browsing context. Keep explicit DB, KV, fs and blob capabilities",
-      "policy": "none",
       "suiteLead": "IndexedDB storage webstorage",
-      "cost": "XL"
+      "cost": "XL",
+      "profileDecision": "unsupported",
+      "availability": "outside-profile",
+      "specification": "unassessed",
+      "capability": {
+        "policyGroup": "none",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
@@ -403,12 +954,29 @@
         "rendering",
         "cookie-jar"
       ],
-      "status": "inapplicable",
       "spec": "https://html.spec.whatwg.org/",
       "evidenceAndGap": "No browsing context. Cookie parsing remains explicit HTTP middleware",
-      "policy": "none",
       "suiteLead": "browser only",
-      "cost": "none"
+      "cost": "none",
+      "profileDecision": "inapplicable",
+      "availability": "outside-profile",
+      "specification": "not-applicable",
+      "capability": {
+        "policyGroup": "none",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "outside-profile",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     },
     {
       "apis": [
@@ -425,12 +993,35 @@
         "ssh",
         "tui"
       ],
-      "status": "extension",
       "spec": "",
       "evidenceAndGap": "Hull services retain manifest, error and lifecycle contracts. No Web replacements proposed",
-      "policy": "legacy",
       "suiteLead": "local inventory",
-      "cost": "none"
+      "cost": "none",
+      "profileDecision": "extension",
+      "availability": "existing-conditional",
+      "specification": "not-applicable",
+      "capability": {
+        "policyGroup": "legacy",
+        "qualification": "unassessed"
+      },
+      "platforms": {
+        "darwin-arm64": "unqualified",
+        "linux-x86_64": "unqualified",
+        "linux-arm64": "unqualified",
+        "windows": "unqualified",
+        "cosmo": "unqualified",
+        "hull-vm": "unqualified"
+      },
+      "typescript": "unassessed",
+      "luaParity": "unassessed",
+      "nativeVerification": "unassessed",
+      "issues": []
     }
-  ]
+  ],
+  "schemaVersion": 1,
+  "evidence": {
+    "controls": "../../tests/web_platform/upstream.json",
+    "issues": "investigations.md",
+    "platforms": "qualification.md"
+  }
 }

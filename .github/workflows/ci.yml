@@ -158,6 +158,20 @@ jobs:
       - name: Build
         run: make
 
+      - name: Web platform shell controls and pinned negative baseline
+        id: web_controls
+        run: |
+          python3 docs/web_platform/matrix.py --check
+          make -f Makefile -f tests/web_platform/tests.mk web-qualification \
+            WPT_ROOT="$RUNNER_TEMP/hull-wpt" WPT_FETCH=1
+      - name: Retain Web platform evidence
+        if: always() && steps.web_controls.outcome != 'skipped'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: web-controls-${{ matrix.os }}-${{ matrix.cc || 'cc' }}
+          path: build/web-results.json
+          if-no-files-found: error
+
       # a2 base-drop guard (docs/tls_feature.md): the TLS-less app-build base
       # (HL_TLS_FEATURE=1) must build and carry zero mbedTLS. Self-verifying.
       - name: TLS-less base builds + is mbedTLS-free
@@ -3184,6 +3198,8 @@ jobs:
       # fixtures, and every example app as JavaScript (checkJs).
       - name: Type-check the declarations (make check-types)
         run: make check-types
+      - name: Request declaration drift controls
+        run: tests/types/node_modules/.bin/tsc -p tests/web_platform
       - name: hull types E2E
         run: make e2e-types
       # The real-compiler half needs the compiler check-types installed above.
