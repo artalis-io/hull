@@ -9,6 +9,12 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **The cache seal keys are excluded from core dumps (H3).** The two keys that seal the code
+  caches (`~/.hull/cache.key`, `~/.hull/tool-cache.key`) were held in a static array, sharing a
+  page with other data, so the page could not be marked. They now live in a page of their own
+  marked `MADV_DONTDUMP` (Linux), static storage only if that `mmap` fails. Core dumps are already
+  off by default (#1288); this covers an operator who turns them back on. The manifest's secrets
+  get the same treatment in their store (H9).
 - **`--linker=lld-static` makes a static PIE.** The direct `ld.lld` link (Tier B) produced a
   fixed-address static image, the one `hull build` path without ASLR (H5 had left it as a
   follow-up). It now links `-static -pie --no-dynamic-linker` with musl's `rcrt1.o`, keeping full
