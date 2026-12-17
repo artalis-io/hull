@@ -21,6 +21,7 @@
 
 #ifdef HL_ENABLE_JS
 #include "hull/runtime/js.h"
+#include "hull/shared/secret_env.h"   /* H9 */
 #endif
 
 #ifdef HL_ENABLE_LUA
@@ -2166,6 +2167,12 @@ static int hl_serve_wire_caps(HlServerState *s)
         char ref_err[512];
         if (hl_manifest_check_env_refs(&s->manifest, ref_err, sizeof ref_err) != 0) {
             log_error("[hull:c] %s", ref_err);
+            return -1;
+        }
+        /* H9: the declared secrets leave the environment for a sealed,
+         * dump-excluded store that every "$VAR" resolver reads. */
+        if (hl_secret_env_capture(s->manifest.secrets, s->manifest.secrets_count) != 0) {
+            log_error("[hull:c] could not seal the manifest's secrets");
             return -1;
         }
         /* The per-user state directory (shared/state_dir.h, gap 3): resolved,

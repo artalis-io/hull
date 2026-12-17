@@ -11,6 +11,7 @@
 #ifdef HL_ENABLE_DB
 
 #include "hull/cap/db_registry.h"
+#include "hull/shared/secret_env.h"   /* hl_secret_env_get (H9) */
 #include "hull/cap/fs_policy.h"   /* hl_fs_grant_is_state */
 #include "hull/cap/db_dynamic.h"   /* hl_db_dynamic_guard_stale_txns */
 #include "hull/manifest.h"
@@ -554,7 +555,7 @@ static const char *resolve_manifest_dsn(const HlDbRegistry *reg,
         if (strcmp(d->name, name) != 0) continue;
         char var[128];
         if (hl_env_ref(d->dsn, var, sizeof var)) {
-            const char *v = getenv(var);
+            const char *v = hl_secret_env_get(var);
             if (!v || !v[0]) {
                 *err = "database DSN env var is unset";
                 return NULL;
@@ -585,7 +586,7 @@ static const char *lookup_dsn(const HlDbRegistry *reg, const char *name,
             return default_internal_dsn(reg, err);
         char var[128];
         if (d && hl_env_ref(d, var, sizeof var)) {
-            const char *v = getenv(var);
+            const char *v = hl_secret_env_get(var);
             if (!v || !v[0]) {
                 *err = "databases.internal env var is unset";
                 return NULL;
@@ -625,7 +626,7 @@ static int refused_names_file(const HlDbRegistry *reg, const char *name)
     if (!d) return 1;
     char var[128];
     if (hl_env_ref(d, var, sizeof var)) {
-        d = getenv(var);
+        d = hl_secret_env_get(var);
         if (!d || !d[0]) return 0;        /* unset: no database at all */
     }
     const char *f = hl_dsn_file_path(d);

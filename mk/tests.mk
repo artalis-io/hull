@@ -801,6 +801,11 @@ $(BUILDDIR)/test_url: $(TESTDIR)/hull/test_url.c $(SRCDIR)/hull/utils/url.h $(SR
 $(BUILDDIR)/test_host: $(TESTDIR)/hull/test_host.c $(HOST_TH_OBJ) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(HOST_TH_OBJ) $(LDFLAGS)
 
+# The manifest's secrets out of the environment (H9): the store, host_match's
+# "$VAR" hook and the seal arena only.
+$(BUILDDIR)/test_secret_env: $(TESTDIR)/hull/test_secret_env.c $(SECRET_ENV_OBJ) $(HOST_MATCH_OBJ) $(SH_SEAL_ARENA_OBJ) | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(SECRET_ENV_OBJ) $(HOST_MATCH_OBJ) $(SH_SEAL_ARENA_OBJ) $(LDFLAGS)
+
 # The TypeScript compiler lookup + its diagnostic line (shared/type_check.c).
 $(BUILDDIR)/test_type_check: $(TESTDIR)/hull/test_type_check.c $(TYPE_CHECK_OBJ) $(HOST_OBJ) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(TYPE_CHECK_OBJ) $(HOST_OBJ) $(LDFLAGS)
@@ -2002,6 +2007,12 @@ e2e-cli-interrupt: $(BUILDDIR)/hull
 .PHONY: e2e-state-dir
 e2e-state-dir: $(BUILDDIR)/hull
 	HULL_BIN=$(BUILDDIR)/hull sh tests/e2e_state_dir.sh
+
+# A declared secret leaves the environment and "$VAR" still resolves, both
+# runners (H9, shared/secret_env.h).
+.PHONY: e2e-secret-env
+e2e-secret-env: $(BUILDDIR)/hull
+	HULL=$(BUILDDIR)/hull sh tests/e2e_secret_env.sh
 
 # Absolute, read-only fs grants (fs_policy.h HL_FS_ROOT_ABSOLUTE) under the
 # kernel sandbox, both runtimes.

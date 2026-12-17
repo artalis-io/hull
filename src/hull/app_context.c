@@ -8,6 +8,7 @@
  */
 
 #include "hull/shared/generation.h"
+#include "hull/shared/secret_env.h"   /* H9 */
 #include "hull/shared/app_entry.h"
 #include "hull/app_context.h"
 #include "hull/cap/run_watchdog.h"   /* hl_run_watchdog_set_app_limits */
@@ -877,6 +878,13 @@ int hl_app_context_init(HlAppContext **out, const HlAppContextOpts *opts)
                 char ref_err[256] = {0};
                 if (hl_manifest_check_env_refs(&m, ref_err, sizeof ref_err) != 0) {
                     hl_eprintf_line("[app-context] manifest: %s", ref_err);
+                    hl_manifest_free(&m);
+                    hl_app_context_free(ctx);
+                    return -1;
+                }
+                /* H9: the declared secrets leave the environment. */
+                if (hl_secret_env_capture(m.secrets, m.secrets_count) != 0) {
+                    hl_eprintf_line("[app-context] could not seal the manifest's secrets");
                     hl_manifest_free(&m);
                     hl_app_context_free(ctx);
                     return -1;
