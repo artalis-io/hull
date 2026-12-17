@@ -172,6 +172,51 @@ esac
 
 rm -rf "$OUT"
 
+# ── 8. A SIMD module is AOT-compiled (#1311) ────────────────────
+# wamrc targets the generic CPU of an arch; on x86-64 (SSE2) it refuses a
+# SIMD128 module, which shipped interpreter-only with a warning. hull build
+# retries such a module with --cpu=x86-64-v2, caches it under that flag set,
+# and the built binary runs it as AOT.
+SIMD_APP="$TMPHOME/simd_app"   # removed with the scratch home
+mkdir -p "$SIMD_APP/compute"
+cp bench/wasm/workloads/simd_dot_product_simd.wasm "$SIMD_APP/compute/dot.wasm"
+cat > "$SIMD_APP/app.lua" <<'L'
+app.manifest({ modules = { "hull/compute@1" } })
+local compute = require("hull.compute")
+app.main(function(ctx)
+    -- [n:u32][a: n x f32][b: n x f32] -> [dot: f64]; 8 x (1.0 * 2.0) = 16
+    local inp = string.pack("<I4", 8) .. string.rep(string.pack("<f", 1.0), 8)
+                .. string.rep(string.pack("<f", 2.0), 8)
+    local out = compute.call("dot", inp)
+    ctx.stdout:write(string.format("dot=%g\n", (string.unpack("<d", out))))
+    return 0
+end)
+L
+SOUT1=$("$HULL" build "$SIMD_APP" -o "$SIMD_APP/app" --no-verify-platform 2>&1) || true
+if echo "$SOUT1" | grep -q "AOT failed for compute/dot.wasm"; then
+    fail "SIMD module AOT-compiled" "$(echo "$SOUT1" | grep -i 'aot' | head -3 | tr '\n' ' ')"
+elif echo "$SOUT1" | grep -q "AOT module(s) compiled"; then
+    pass "SIMD module AOT-compiled"
+else
+    fail "SIMD module AOT-compiled" "no AOT summary in the build output"
+fi
+case "$(uname -m)" in
+    x86_64|amd64)
+        echo "$SOUT1" | grep -q "retrying with --cpu=x86-64-v2" \
+            && pass "x86-64: the SIMD module was retried with --cpu=x86-64-v2" \
+            || fail "x86-64: no --cpu retry for the SIMD module" ;;
+esac
+SOUT2=$("$HULL" build "$SIMD_APP" -o "$SIMD_APP/app" --no-verify-platform 2>&1) || true
+echo "$SOUT2" | grep "compute/dot.wasm" | grep -q "\[cache hit\]" \
+    && pass "SIMD module AOT served from the cache on rebuild" \
+    || fail "SIMD module AOT not served from the cache" "$(echo "$SOUT2" | grep -i 'dot.wasm' | head -2 | tr '\n' ' ')"
+SRUN=$(cd "$SIMD_APP" && ./app 2>&1) || true
+echo "$SRUN" | grep -q "dot=16" \
+    && pass "built binary runs the SIMD AOT module (dot=16)" \
+    || fail "built binary SIMD AOT run" "$(echo "$SRUN" | tail -3 | tr '\n' ' ')"
+echo "$SRUN" | grep -q "running in the fast interpreter" \
+    && fail "SIMD module ran in the interpreter, not AOT" || true
+
 echo ""
 echo "$PASS/$((PASS + FAIL)) e2e AOT cache tests passed"
 [ "$FAIL" -eq 0 ]
