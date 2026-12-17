@@ -9,6 +9,43 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **The cache seal keys are excluded from core dumps (H3).** The two keys that seal the code
+  caches (`~/.hull/cache.key`, `~/.hull/tool-cache.key`) were held in a static array, sharing a
+  page with other data, so the page could not be marked. They now live in a page of their own
+  marked `MADV_DONTDUMP` (Linux), static storage only if that `mmap` fails. Core dumps are already
+  off by default (#1288); this covers an operator who turns them back on. The manifest's secrets
+  get the same treatment in their store (H9).
+
+- **Declared secrets leave the environment (H9).** A `"$VAR"` reference was resolved with `getenv`
+  at every use, so every variable in the manifest's `secrets` stayed in the process's environment
+  block for its whole life. Once the manifest is known, each runner (the server, the `app.main`
+  runner, the app context behind `hull test` / `hull agent`) now copies the declared secrets into a
+  sealed, read-only store excluded from core dumps (`MADV_DONTDUMP` on Linux), overwrites their
+  values inside the environment block and unsets them (`shared/secret_env.c`). Every resolver reads
+  through `hl_secret_env_get`: `hosts` / `databases.dynamic.hosts` / `kv` (through a lookup hook in
+  `host_match`), `databases.named` / `.internal`, the HTTP client's host checks, the ssh user, and `env.get`
+  for a name in both lists. A failure to seal the store stops the runner. `tests/e2e_secret_env.sh`
+  (`make e2e-secret-env`, in CI) checks a `"$VAR"` DSN still resolves on both runners after the
+  scrub; `test_secret_env` checks the bytes are overwritten and `getenv` no longer finds them.
+
+- **The GPU compile helper's sandbox covers every thread (H11).** Its worker initialises the GPU
+  backend before it confines itself, and a driver may start threads of its own; the seccomp filter
+  (`prctl`) and the Landlock domain covered only the calling thread. It now installs seccomp with
+  `SECCOMP_FILTER_FLAG_TSYNC` and Landlock with `RESTRICT_SELF_TSYNC` (ABI 8+), as the server does
+  (vendor/pledge patches 0003 / 0004). Where Landlock cannot reach the other threads (below ABI 8)
+  or only `prctl` exists, and another thread is running, the sandbox is reported partial (the
+  server warns) rather than claimed. Test: a thread the worker starts before the sandbox runs the
+  home / network / io_uring probe after it (`probe_thread` hook, test builds only).
+
+- **A module table that cannot be sealed read-only is never used (H10).** The composed stdlib
+  module table and the pipeline-generation overlay decide which code the loaders run; when
+  `mprotect` failed to seal either, Hull logged a warning and ran with the table writable. Both now
+  fail closed, as every other seal failure already did: `hl_vfs_init_composed` /
+  `hl_platform_vfs_init` return -1 and every caller (the app context, tool mode, JS manifest
+  extraction, the agent's VFS listing) stops, and the overlay is not installed (the app does not
+  start). The composed table's allocation and size-overflow paths, which quietly fell back to the
+  base table without the composed stdlib modules, fail closed too. Unit-tested through an injected
+  seal failure (`vfs_th.o`, `-DHL_VFS_TEST_HOOKS`).
 - **`--linker=lld-static` makes a static PIE.** The direct `ld.lld` link (Tier B) produced a
   fixed-address static image, the one `hull build` path without ASLR (H5 had left it as a
   follow-up). It now links `-static -pie --no-dynamic-linker` with musl's `rcrt1.o`, keeping full
@@ -168,6 +205,23 @@ release-artifact layout).
   requires `mdwe: on` alongside the AOT module running.
 
 ### Added
+- **The security receipt and the `hardened` profile (M3).** After phase 2 every runner logs one
+  `[security]` line naming each protection as on, off or unknown, read back from the kernel rather
+  than inferred: Landlock (ABI, threads restricted, TCP bind / connect, scopes), seccomp on every
+  thread that existed at phase 2, `no_new_privs`, the dumpable flag, the core limit, MDWE, the sealed
+  policy, PIE / RELRO / BIND_NOW / NX stack, the CET or BTI property note and their activation,
+  vendored hardening, the signature; Seatbelt and the Hardened Runtime on macOS.
+  `--security-receipt-fd N` writes the same as one JSON object (with the executable's SHA-256) to an
+  inherited descriptor; `hull doctor --security [--json]` reports the binary and host.
+  `--security-profile hardened` / `HULL_SECURITY_PROFILE=hardened` refuses to start, before any
+  request or `app.main`, unless every mechanism profile version 1 requires is in effect, naming each
+  missing one; it implies `--require-kernel-sandbox`, contradicts `--no-sandbox`,
+  `--allow-degraded-sandbox` and `--allow-core-dumps`, needs `--verify-sig` with the platform layer
+  verified, and is refused on a cosmo APE. On aarch64 it requires the BTI ELF marking (not BTI
+  activation), so the current Ubuntu-built `hull-linux-aarch64` cannot use it: it refuses naming
+  `binary.bti_marking`. Design: `docs/design/security_receipt.md`; tests:
+  `test_posture` (including seccomp counted only when every thread has it),
+  `tests/e2e_security_profile.sh` (`make e2e-security-profile`, both runners).
 
 - **Absolute, read-only `fs.read` grants.** An `fs.read` entry may now be an absolute path
   (`"/etc/myservice/infer/"`, `"/var/lib/myservice/credentials.json"`,
@@ -228,6 +282,11 @@ release-artifact layout).
   (`make e2e-unix-exchange`).
 
 ### Changed
+- **One zeroizer (H9).** Twelve private copies of the volatile byte-clear loop (`secure_zero` in
+  `release.c`, `sign_release.c` and both runtimes' `mod_buffer.h`, `hull_secure_zero`, `key_zero`,
+  `smtp_secure_zero`, `smtp_op_secure_zero`, `my_secure_zero`, `pg_secure_zero`, the two
+  `scrub_free`s and an inline loop in `hl_my_dsn_scrub`) are folded into `hl_secure_zero` /
+  `hl_secure_free_str` (`include/hull/utils/secure_zero.h`), now NULL-safe. No behaviour change.
 
 - **Built on Keel's 4.0 development line.** Hull's vendored Keel moves from 3.6.0 to Keel main.
   Two behaviours change with it, both Keel's:
@@ -247,6 +306,14 @@ release-artifact layout).
   with its execution-context checks on.
 
 ### Fixed
+- **A SIMD compute module is AOT-compiled on x86-64** (#1311). `wamrc` targets the generic CPU of
+  an arch, SSE2 on x86-64, and refuses a SIMD128 module there, so `hull build` shipped it
+  interpreter-only with a warning (15-45x slower). A failed x86-64 compile is now retried once
+  with `--cpu=x86-64-v2` (SSE4.2: every x86-64 server CPU since 2009; SIMD code needs SSE4.1
+  anyway). A module that compiles for the generic CPU keeps it, so the CPU floor rises only for a
+  module that needs more. Each flag set is its own AOT cache key. aarch64 is unaffected (NEON is
+  baseline). `e2e-aot-cache` covers it and now runs in the CI job that has a `wamrc` (it skipped
+  everywhere before).
 
 - **Deep recursion in `worker.dispatch` throws instead of crashing (JS, macOS).** A worker's JS
   stack limit was the app's (1 MiB by default), but Keel's pool threads have the platform default

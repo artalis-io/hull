@@ -5,6 +5,7 @@
 
 #include "mod_buffer.h"
 #include "hull/cap/crypto.h"
+#include "hull/utils/secure_zero.h"
 #include "hull/cap/crypto_key.h"
 #include "hull/cap/env.h"
 #include "hull/limits/core.h"
@@ -225,8 +226,8 @@ static int lua_crypto_hash_password(lua_State *L)
     snprintf(result, sizeof(result), "pbkdf2:%d:%s:%s",
              iterations, salt_hex, hash_hex);
 
-    secure_zero(hash, sizeof(hash));
-    secure_zero(salt, sizeof(salt));
+    hl_secure_zero(hash, sizeof(hash));
+    hl_secure_zero(salt, sizeof(salt));
 
     lua_pushstring(L, result);
     return 1;
@@ -313,9 +314,9 @@ static int lua_crypto_verify_password(lua_State *L)
     for (int i = 0; i < 32; i++)
         diff |= computed[i] ^ stored_hash[i];
 
-    secure_zero(computed, sizeof(computed));
-    secure_zero(stored_hash, sizeof(stored_hash));
-    secure_zero(salt, sizeof(salt));
+    hl_secure_zero(computed, sizeof(computed));
+    hl_secure_zero(stored_hash, sizeof(stored_hash));
+    hl_secure_zero(salt, sizeof(salt));
 
     lua_pushboolean(L, diff == 0);
     return 1;
@@ -355,13 +356,13 @@ static int crypto_push_keypair(lua_State *L, const char *pub, size_t publen,
 {
     CryptoPushArgs args = { pub, publen, sec, seclen };
     if (!lua_checkstack(L, 4)) {
-        secure_zero(sec, seclen);
+        hl_secure_zero(sec, seclen);
         return luaL_error(L, "crypto: stack");
     }
     lua_pushcfunction(L, crypto_push_values);
     lua_pushlightuserdata(L, &args);
     int st = lua_pcall(L, 1, 2, 0);
-    secure_zero(sec, seclen);
+    hl_secure_zero(sec, seclen);
     if (st != LUA_OK) return lua_error(L);
     return 2;
 }
@@ -548,7 +549,7 @@ static int lua_crypto_rsa_private_pem(lua_State *L)
     /* Protected, and scrubbed either way: a push that raised left the
      * private key in this stack buffer. */
     int pushed = hl_lua_pushlstring_safe(L, pem, pem_len);
-    secure_zero(pem, pem_len);
+    hl_secure_zero(pem, pem_len);
     if (pushed != 0) return luaL_error(L, "not enough memory for the key");
     return 1;
 }
@@ -794,7 +795,7 @@ static int lua_crypto_x25519(lua_State *L)
         return luaL_error(L, "x25519 failed");
     /* Protected, and scrubbed either way (see rsa_private_pem). */
     int pushed = hl_lua_pushlstring_safe(L, (const char *)shared, sizeof shared);
-    secure_zero(shared, sizeof shared);
+    hl_secure_zero(shared, sizeof shared);
     if (pushed != 0) return luaL_error(L, "not enough memory for the secret");
     return 1;
 }
@@ -968,7 +969,7 @@ static int lua_sha256_hasher_gc(lua_State *L)
     /* If digest() wasn't called, scrub the in-flight state - it may
      * contain partial input bytes. _final zeros the ctx on success;
      * do the same here for the abandoned-without-final path. */
-    if (!h->done) secure_zero(&h->ctx, sizeof(h->ctx));
+    if (!h->done) hl_secure_zero(&h->ctx, sizeof(h->ctx));
     h->done = 1;   /* nothing runs on it after this */
     return 0;
 }
@@ -1291,8 +1292,8 @@ static int lua_crypto_bcrypt_pbkdf_env(lua_State *L)
      * protected one. */
     CryptoPushArg arg = { (const char *)derived, (size_t)outlen };
     if (!lua_checkstack(L, 3)) {
-        secure_zero(copy, n); free(copy);
-        secure_zero(derived, (size_t)outlen); free(derived);
+        hl_secure_zero(copy, n); free(copy);
+        hl_secure_zero(derived, (size_t)outlen); free(derived);
         return luaL_error(L, "crypto.bcrypt_pbkdf_env: stack");
     }
     lua_pushcfunction(L, crypto_push_bytes);
@@ -1301,12 +1302,12 @@ static int lua_crypto_bcrypt_pbkdf_env(lua_State *L)
     int rc = hl_cap_crypto_bcrypt_pbkdf(copy, n, salt, salt_len,
                                         (unsigned int)rounds, derived,
                                         (size_t)outlen);
-    secure_zero(copy, n);
+    hl_secure_zero(copy, n);
     free(copy);
 
     if (rc != 0) {
         lua_pop(L, 2);                    /* the staged function + argument */
-        secure_zero(derived, (size_t)outlen);
+        hl_secure_zero(derived, (size_t)outlen);
         free(derived);
         return luaL_error(L, "crypto.bcrypt_pbkdf_env: derivation failed");
     }
@@ -1314,7 +1315,7 @@ static int lua_crypto_bcrypt_pbkdf_env(lua_State *L)
     int st = lua_pcall(L, 1, 1, 0);
     /* Unconditional, and before the error is re-raised: this is the whole
      * point of the protected call. */
-    secure_zero(derived, (size_t)outlen);
+    hl_secure_zero(derived, (size_t)outlen);
     free(derived);
     if (st != LUA_OK) return lua_error(L);   /* re-raise, message intact */
     return 1;

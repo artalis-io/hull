@@ -29,12 +29,12 @@
  * explicit strong empty (mirroring runtime/factory_none.c for the factory seam)
  * rather than reintroduce a shadowing weak default here. */
 
-void hl_platform_vfs_init(HlVfs *vfs, void **out_owned)
+int hl_platform_vfs_init(HlVfs *vfs, void **out_owned)
 {
     extern const HlEntry hl_stdlib_entries[];
     size_t fc = 0;
     const HlEntry *const *feats = hl_stdlib_feature_entries(&fc);
-    hl_vfs_init_composed(vfs, hl_stdlib_entries, feats, fc, NULL, out_owned);
+    return hl_vfs_init_composed(vfs, hl_stdlib_entries, feats, fc, NULL, out_owned);
 }
 
 void hl_platform_vfs_dispose(void *owned)

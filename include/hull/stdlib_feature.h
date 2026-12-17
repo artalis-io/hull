@@ -45,8 +45,10 @@ const HlEntry *const *hl_stdlib_feature_entries(size_t *count);
  * @param vfs       Storage to initialize.
  * @param out_owned Receives an opaque handle (the sealed arena) to free, or NULL
  *                  when the static base was borrowed (no runtime feature).
+ * @return 0, or -1 when the composed table cannot be built or sealed read-only
+ *         (#hl_vfs_init_composed): the caller must not run app code on it.
  */
-void hl_platform_vfs_init(HlVfs *vfs, void **out_owned);
+int hl_platform_vfs_init(HlVfs *vfs, void **out_owned);
 
 /** @brief Free an opaque handle from #hl_platform_vfs_init (NULL-safe). */
 void hl_platform_vfs_dispose(void *owned);

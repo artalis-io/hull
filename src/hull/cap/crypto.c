@@ -9,6 +9,7 @@
  */
 
 #include "hull/cap/crypto.h"
+#include "hull/utils/secure_zero.h"
 #include "hull/limits/core.h"   /* HL_PBKDF2_MAX_ITERATIONS */
 #include "hull/tls_feature.h"
 #include "tweetnacl.h"
@@ -24,13 +25,6 @@
 #if defined(__linux__) || defined(__COSMOPOLITAN__)
 #include <sys/random.h>
 #endif
-
-/* Compiler-safe memory zeroing that won't be optimized away */
-static void hull_secure_zero(void *p, size_t n)
-{
-    volatile unsigned char *vp = (volatile unsigned char *)p;
-    while (n--) *vp++ = 0;
-}
 
 /* ── SHA-256 ────────────────────────────────────────────────────────────
  *
@@ -651,8 +645,8 @@ int hl_cap_crypto_sha256_final(HlSha256Ctx *ctx, uint8_t out[32])
      * partial input back through the context after free - with a store the
      * compiler keeps: both are dead after this, so a plain memset could be
      * (and at -O2 was) dropped. */
-    hull_secure_zero(block, sizeof block);
-    hull_secure_zero(ctx, sizeof(*ctx));
+    hl_secure_zero(block, sizeof block);
+    hl_secure_zero(ctx, sizeof(*ctx));
     return 0;
 }
 
@@ -1045,7 +1039,7 @@ int hl_cap_crypto_aes256gcm_open(uint8_t *out,
         /* Belt and braces: the backend already clears on failure, but this is
          * the boundary a caller sees, and plaintext that was never
          * authenticated must not survive a missed return check. */
-        hull_secure_zero(out, ct_len);
+        hl_secure_zero(out, ct_len);
     }
     return rc;
 }
@@ -1092,7 +1086,7 @@ int hl_cap_crypto_asym_sign(const HlCryptoAsymBackend *backend,
     int rc = backend->sign(privkey_pem, privkey_len, alg, data, data_len,
                            out, out_size, out_len);
     if (rc != 0) {
-        hull_secure_zero(out, out_size);
+        hl_secure_zero(out, out_size);
         *out_len = 0;
     }
     return rc;
@@ -1118,7 +1112,7 @@ int hl_cap_crypto_rsa_private_pem(const HlCryptoRsaParts *parts,
         return -2;
     int rc = b->rsa_private_pem(parts, out, out_size, out_len);
     if (rc != 0) {
-        hull_secure_zero(out, out_size);
+        hl_secure_zero(out, out_size);
         *out_len = 0;
     }
     return rc;
@@ -1138,7 +1132,7 @@ int hl_cap_crypto_rsa_oaep_sha1_encrypt(const void *pubkey_pem, size_t pubkey_le
     int rc = b->rsa_oaep_sha1_encrypt(pubkey_pem, pubkey_len, in, in_len,
                                       out, out_size, out_len);
     if (rc != 0) {
-        hull_secure_zero(out, out_size);
+        hl_secure_zero(out, out_size);
         *out_len = 0;
     }
     return rc;
@@ -1255,7 +1249,7 @@ int hl_cap_crypto_hmac_sha256_verify(const uint8_t *key, size_t key_len,
 
     uint8_t computed[32];
     if (hl_cap_crypto_hmac_sha256(key, key_len, msg, msg_len, computed) != 0) {
-        hull_secure_zero(computed, sizeof(computed));
+        hl_secure_zero(computed, sizeof(computed));
         return -1;
     }
 
@@ -1265,7 +1259,7 @@ int hl_cap_crypto_hmac_sha256_verify(const uint8_t *key, size_t key_len,
     for (int i = 0; i < 32; i++)
         diff |= computed[i] ^ expected[i];
 
-    hull_secure_zero(computed, sizeof(computed));
+    hl_secure_zero(computed, sizeof(computed));
     return (diff == 0) ? 0 : -1;
 }
 
@@ -1298,7 +1292,7 @@ int hl_cap_crypto_pbkdf2(const char *password, size_t pw_len,
     size_t key_len = pw_len;
     if (pw_len > 64) {
         if (hl_cap_crypto_sha256(password, pw_len, pw_hash) != 0) {
-            hull_secure_zero(pw_hash, sizeof(pw_hash));
+            hl_secure_zero(pw_hash, sizeof(pw_hash));
             return -1;
         }
         key = pw_hash;
@@ -1322,9 +1316,9 @@ int hl_cap_crypto_pbkdf2(const char *password, size_t pw_len,
         uint8_t u[32], t[32];
         if (hl_cap_crypto_hmac_sha256(key, key_len,
                         work, salt_len + 4, u) != 0) {
-            hull_secure_zero(u, sizeof(u));
-            hull_secure_zero(t, sizeof(t));
-            hull_secure_zero(pw_hash, sizeof(pw_hash));
+            hl_secure_zero(u, sizeof(u));
+            hl_secure_zero(t, sizeof(t));
+            hl_secure_zero(pw_hash, sizeof(pw_hash));
             return -1;
         }
         memcpy(t, u, 32);
@@ -1332,9 +1326,9 @@ int hl_cap_crypto_pbkdf2(const char *password, size_t pw_len,
         for (int i = 1; i < iterations; i++) {
             if (hl_cap_crypto_hmac_sha256(key, key_len,
                             u, 32, u) != 0) {
-                hull_secure_zero(u, sizeof(u));
-                hull_secure_zero(t, sizeof(t));
-                hull_secure_zero(pw_hash, sizeof(pw_hash));
+                hl_secure_zero(u, sizeof(u));
+                hl_secure_zero(t, sizeof(t));
+                hl_secure_zero(pw_hash, sizeof(pw_hash));
                 return -1;
             }
             for (int j = 0; j < 32; j++)
@@ -1346,14 +1340,14 @@ int hl_cap_crypto_pbkdf2(const char *password, size_t pw_len,
             to_copy = 32;
         memcpy(out + offset, t, to_copy);
 
-        hull_secure_zero(u, sizeof(u));
-        hull_secure_zero(t, sizeof(t));
+        hl_secure_zero(u, sizeof(u));
+        hl_secure_zero(t, sizeof(t));
 
         offset += to_copy;
         block_num++;
     }
 
-    hull_secure_zero(pw_hash, sizeof(pw_hash));
+    hl_secure_zero(pw_hash, sizeof(pw_hash));
     return 0;
 }
 
@@ -1436,7 +1430,7 @@ int hl_cap_crypto_ed25519_verify(const uint8_t *msg, size_t msg_len,
 
     /* Scrub the signed-message scratch (sig || msg and recovered msg)
      * before releasing it. Covers both the stack and heap buffers. */
-    hull_secure_zero(sm, sm_len * 2);
+    hl_secure_zero(sm, sm_len * 2);
     if (heap)
         free(sm);
 
@@ -1469,7 +1463,7 @@ int hl_cap_crypto_ed25519_sign(const uint8_t *msg, size_t msg_len,
 
     /* Scrub the signed-message scratch before releasing it. Covers both
      * the stack and heap buffers. */
-    hull_secure_zero(sm, sm_len);
+    hl_secure_zero(sm, sm_len);
     if (sm != stack_sm)
         free(sm);
 
@@ -1483,12 +1477,12 @@ int hl_cap_crypto_ed25519_keypair(uint8_t out_pk[32], uint8_t out_sk[64])
 
     uint8_t seed[32];
     if (hl_cap_crypto_random(seed, sizeof seed) != 0) {
-        hull_secure_zero(seed, sizeof seed);
-        hull_secure_zero(out_sk, 64);   /* never a key from stale memory */
+        hl_secure_zero(seed, sizeof seed);
+        hl_secure_zero(out_sk, 64);   /* never a key from stale memory */
         return -1;
     }
     int rc = hl_cap_crypto_ed25519_seed_keypair(seed, out_pk, out_sk);
-    hull_secure_zero(seed, sizeof seed);
+    hl_secure_zero(seed, sizeof seed);
     return rc;
 }
 
@@ -1515,7 +1509,7 @@ int hl_cap_crypto_ed25519_password_sign(const void *password, size_t pw_len,
                        (unsigned long long)pw_len);
     int rc = crypto_sign_ed25519_tweet_sign_expanded(
         out_sig, msg ? msg : empty, (unsigned long long)msg_len, az);
-    hull_secure_zero(az, sizeof az);
+    hl_secure_zero(az, sizeof az);
     return rc == 0 ? 0 : -1;
 }
 
@@ -1670,10 +1664,10 @@ static int hmac_sha256_portable(const uint8_t *key, size_t key_len,
     /* Scrub the key-equivalent material (k = key or H(key); ki/ko = key XOR
      * pad) before return, matching this file's hull_secure_zero convention
      * and the at-rest behavior of the mbedTLS HMAC backend. */
-    hull_secure_zero(k, sizeof(k));
-    hull_secure_zero(ki, sizeof(ki));
-    hull_secure_zero(ko, sizeof(ko));
-    hull_secure_zero(inner, sizeof(inner));
+    hl_secure_zero(k, sizeof(k));
+    hl_secure_zero(ki, sizeof(ki));
+    hl_secure_zero(ko, sizeof(ko));
+    hl_secure_zero(inner, sizeof(inner));
     return 0;
 }
 
@@ -1697,10 +1691,10 @@ static int hmac_sha1_portable(const uint8_t *key, size_t key_len,
     sha1_update(&c, inner, 20);
     sha1_final(&c, out);
 
-    hull_secure_zero(k, sizeof(k));
-    hull_secure_zero(ki, sizeof(ki));
-    hull_secure_zero(ko, sizeof(ko));
-    hull_secure_zero(inner, sizeof(inner));
+    hl_secure_zero(k, sizeof(k));
+    hl_secure_zero(ki, sizeof(ki));
+    hl_secure_zero(ko, sizeof(ko));
+    hl_secure_zero(inner, sizeof(inner));
     return 0;
 }
 
@@ -1775,8 +1769,8 @@ static void sha512_prefixed(uint8_t out[64], const uint8_t prefix[128],
     crypto_hashblocks_sha512(h, x, (unsigned long long)blen);
 
     memcpy(out, h, 64);
-    hull_secure_zero(x, sizeof x);           /* may hold the key block's tail */
-    hull_secure_zero(h, sizeof h);
+    hl_secure_zero(x, sizeof x);           /* may hold the key block's tail */
+    hl_secure_zero(h, sizeof h);
 }
 
 static int hmac_sha512(const uint8_t *key, size_t key_len,
@@ -1813,11 +1807,11 @@ static int hmac_sha512(const uint8_t *key, size_t key_len,
     memcpy(outer_buf + 128, inner_hash, 64);
     crypto_hash_sha512(out, outer_buf, 192);
 
-    hull_secure_zero(k_ipad, sizeof(k_ipad));
-    hull_secure_zero(k_opad, sizeof(k_opad));
-    hull_secure_zero(tk, sizeof(tk));
-    hull_secure_zero(inner_hash, sizeof(inner_hash));
-    hull_secure_zero(outer_buf, sizeof(outer_buf));
+    hl_secure_zero(k_ipad, sizeof(k_ipad));
+    hl_secure_zero(k_opad, sizeof(k_opad));
+    hl_secure_zero(tk, sizeof(tk));
+    hl_secure_zero(inner_hash, sizeof(inner_hash));
+    hl_secure_zero(outer_buf, sizeof(outer_buf));
     return 0;
 }
 
@@ -1831,7 +1825,7 @@ int hl_cap_crypto_auth(const void *msg, size_t msg_len,
     if (hmac_sha512(key, 32, (const uint8_t *)msg, msg_len, full) != 0)
         return -1;
     memcpy(out, full, 32); /* truncate to 256 bits */
-    hull_secure_zero(full, sizeof(full));
+    hl_secure_zero(full, sizeof(full));
     return 0;
 }
 
@@ -1849,7 +1843,7 @@ int hl_cap_crypto_auth_verify(const uint8_t tag[32],
     /* Constant-time comparison; the expected tag is a valid MAC for this
      * message - not left on the stack for the next frame to read. */
     int rc = crypto_verify_32(computed, tag);
-    hull_secure_zero(computed, sizeof computed);
+    hl_secure_zero(computed, sizeof computed);
     return rc;
 }
 
@@ -1896,7 +1890,7 @@ int hl_cap_crypto_secretbox(uint8_t *out, const void *msg, size_t msg_len,
 
     /* Scrub plaintext from scratch (covers both stack and heap buffers)
      * before releasing it. Matches the HMAC scrub convention above. */
-    hull_secure_zero(buf, padded_len * 2);
+    hl_secure_zero(buf, padded_len * 2);
     free(heap);
     return rc;
 }
@@ -1935,7 +1929,7 @@ int hl_cap_crypto_secretbox_open(uint8_t *out, const void *ct, size_t ct_len,
 
     /* Scrub the decrypted plaintext from scratch (covers both stack and
      * heap buffers) before releasing it. */
-    hull_secure_zero(buf, padded_len * 2);
+    hl_secure_zero(buf, padded_len * 2);
     free(heap);
     return rc;
 }
@@ -1979,7 +1973,7 @@ int hl_cap_crypto_box(uint8_t *out, const void *msg, size_t msg_len,
 
     /* Scrub plaintext from scratch (covers both stack and heap buffers)
      * before releasing it. */
-    hull_secure_zero(buf, padded_len * 2);
+    hl_secure_zero(buf, padded_len * 2);
     free(heap);
     return rc;
 }
@@ -2019,7 +2013,7 @@ int hl_cap_crypto_box_open(uint8_t *out, const void *ct, size_t ct_len,
 
     /* Scrub the decrypted plaintext from scratch (covers both stack and
      * heap buffers) before releasing it. */
-    hull_secure_zero(buf, padded_len * 2);
+    hl_secure_zero(buf, padded_len * 2);
     free(heap);
     return rc;
 }
@@ -2033,7 +2027,7 @@ int hl_cap_crypto_box_keypair(uint8_t out_pk[32], uint8_t out_sk[32])
      * copy, so we implement it directly: random secret key + derive
      * public key via Curve25519 base-point multiplication. */
     if (hl_cap_crypto_random(out_sk, 32) != 0) {
-        hull_secure_zero(out_sk, 32);
+        hl_secure_zero(out_sk, 32);
         return -1;                      /* never a key from stale memory */
     }
     return crypto_scalarmult_base(out_pk, out_sk);
@@ -2060,7 +2054,7 @@ int hl_cap_crypto_x25519(uint8_t out[32], const uint8_t sk[32],
     for (int i = 0; i < 32; i++)
         acc |= out[i];
     if (acc == 0) {
-        hull_secure_zero(out, 32);
+        hl_secure_zero(out, 32);
         return -2;
     }
     return 0;

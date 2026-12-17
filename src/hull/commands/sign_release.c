@@ -13,6 +13,7 @@
  */
 
 #include "hull/commands/sign_release.h"
+#include "hull/utils/secure_zero.h"
 #include "hull/release.h"
 
 #include <stdio.h>
@@ -28,12 +29,6 @@ static void usage(void)
         "  <secret_key_path> (the .key file from `hull keygen`). Writes the\n"
         "  signature to <manifest_path>.sig as 128 hex chars + newline\n"
         "  (override with --output).\n");
-}
-
-static void secure_zero(volatile void *p, size_t n)
-{
-    volatile unsigned char *q = (volatile unsigned char *)p;
-    while (n--) *q++ = 0;
 }
 
 static int read_file(const char *path, char **out_buf, size_t *out_len)
@@ -117,7 +112,7 @@ int hl_cmd_sign_release(int argc, char **argv, const HlCommandEnv *env)
     char sig_hex[129];
     int rc = hl_release_sign_manifest(manifest, manifest_len, sk,
                                       sig_hex, sizeof(sig_hex));
-    secure_zero(sk, sizeof(sk));
+    hl_secure_zero(sk, sizeof(sk));
     free(manifest);
     if (rc != 0) {
         fprintf(stderr, "hull sign-release: signing failed\n");

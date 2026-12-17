@@ -43,6 +43,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <dirent.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -940,18 +941,40 @@ static void ll_allow(int ruleset, const char *path, uint64_t access)
     close(pfd);
 }
 
+/* Threads in this process other than the caller: -1 when /proc/self/task
+ * cannot be read. */
+static int other_threads(void)
+{
+    DIR *d = opendir("/proc/self/task");
+    if (!d) return -1;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL)
+        if (e->d_name[0] != '.') n++;
+    closedir(d);
+    return n > 0 ? n - 1 : 0;
+}
+
+#define HL_LL_RESTRICT_SELF_TSYNC (1u << 3)   /* Landlock ABI 8+ */
+
 static int worker_sandbox(void)
 {
     int rc = 0;
+    /* The GPU backend was initialised before this, and a driver may have
+     * started threads of its own. Both layers are applied to every thread
+     * (H11): seccomp with TSYNC, Landlock with RESTRICT_SELF_TSYNC where the
+     * kernel has it. Where one cannot reach the other threads, the sandbox
+     * is reported partial (not HGC_FLAG_SANDBOXED), so the server warns. */
+    int others = other_threads();
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) rc = -1;
     /* Landlock: every filesystem right this ABI knows is handled; the only
      * grants are reading the system trees a GPU driver may still read
      * while it compiles (libraries, ICD / driver configuration, /proc,
      * /sys) and reading and writing existing device nodes. Nothing can be
      * created or removed anywhere, and the user's home (and the app's
-     * files) cannot be read. It covers the calling thread and the compile
-     * thread it starts (threads the backend started during init are not:
-     * Landlock domains are per thread without TSYNC). */
+     * files) cannot be read. On ABI 8+ it is applied to every thread
+     * (RESTRICT_SELF_TSYNC); below, only to this one and the threads it
+     * starts later, so a driver thread already running stays outside it. */
     int abi = (int)syscall(__NR_landlock_create_ruleset, NULL, 0, 1u);
     if (abi >= 1) {
         uint64_t mask = (1ull << 13) - 1;          /* ABI 1: 13 rights */
@@ -981,8 +1004,16 @@ static int worker_sandbox(void)
             ll_allow(fd, "/dev", (rd | HL_LL_WRITE_FILE | HL_LL_IOCTL_DEV)
                                  & mask);
         }
-        if (fd < 0 || syscall(__NR_landlock_restrict_self, fd, 0u) != 0)
+        if (fd < 0) {
             rc = -1;
+        } else if (abi >= 8) {
+            if (syscall(__NR_landlock_restrict_self, fd,
+                        HL_LL_RESTRICT_SELF_TSYNC) != 0)
+                rc = -1;
+        } else {
+            if (syscall(__NR_landlock_restrict_self, fd, 0u) != 0 || others != 0)
+                rc = -1;                  /* partial: other threads unconfined */
+        }
         if (fd >= 0) close(fd);
     } else {
         rc = -1;
@@ -1018,7 +1049,20 @@ static int worker_sandbox(void)
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
     };
     struct sock_fprog prog = { (unsigned short)(sizeof f / sizeof f[0]), f };
-    if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) != 0) rc = -1;
+    /* TSYNC: the filter (and no_new_privs) on every thread at once. A
+     * positive return names a thread that could not be synced: a failure.
+     * Only a kernel without seccomp(2) falls back to prctl, this thread only. */
+    long src = syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER,
+                       SECCOMP_FILTER_FLAG_TSYNC, &prog);
+    if (src != 0) {
+        if (src < 0 && errno == ENOSYS) {
+            if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) != 0 ||
+                others != 0)
+                rc = -1;
+        } else {
+            rc = -1;
+        }
+    }
 #endif
     /* No new processes for this user from here (fork / clone of a process
      * fails; threads are not counted against it). */
@@ -1100,6 +1144,66 @@ static void worker_limit_data(uint64_t bytes)
 #endif
 }
 
+#ifdef HL_GPU_HELPER_TEST_HOOKS
+/* What the worker's sandbox denies: reading the user's home, reaching the
+ * network, io_uring. 1 when any of them worked. */
+static int probe_leaks(void)
+{
+    int leaked = 0;
+    const char *home = hl_host_home();
+    if (home && home[0] == '/') {
+        int hfd = open(home, O_RDONLY | O_DIRECTORY);
+        if (hfd >= 0) { leaked = 1; close(hfd); }
+    }
+    int so = socket(AF_INET, SOCK_STREAM, 0);
+    if (so >= 0) {
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons(9);
+        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (connect(so, (struct sockaddr *)&sa, sizeof sa) == 0 ||
+            errno == ECONNREFUSED)
+            leaked = 1;      /* the connect reached the stack */
+        close(so);
+    }
+#if defined(__linux__)
+    /* io_uring would make a socket (IORING_OP_SOCKET) without the
+     * socket() call seccomp checks. */
+    unsigned char params[120];
+    memset(params, 0, sizeof params);
+    long ur = syscall(__NR_io_uring_setup, 1u, params);
+    if (ur >= 0) { leaked = 1; close((int)ur); }
+#endif
+    return leaked;
+}
+
+/* probe_thread (H11): a thread started BEFORE the sandbox, as a GPU driver's
+ * would be, runs the probe once the worker has applied it. */
+static int g_probe_thread_started;
+static int g_probe_go[2], g_probe_res[2];
+static void *probe_thread_main(void *unused)
+{
+    (void)unused;
+    char go;
+    if (read(g_probe_go[0], &go, 1) != 1) return NULL;
+    int leaked = probe_leaks();
+    (void)!write(g_probe_res[1], &leaked, sizeof leaked);
+    return NULL;
+}
+static void probe_thread_start(void)
+{
+    const char *hook = getenv("HULL_TEST_GPU_HELPER");
+    if (!hook || strcmp(hook, "probe_thread") != 0) return;
+    pthread_t t;
+    if (pipe(g_probe_go) == 0 && pipe(g_probe_res) == 0 &&
+        pthread_create(&t, NULL, probe_thread_main, NULL) == 0) {
+        pthread_detach(t);
+        g_probe_thread_started = 1;
+    }
+}
+#endif
+
 static void worker_reply(uint32_t id, int status, const void *extra,
                          size_t extra_len)
 {
@@ -1137,6 +1241,9 @@ static int worker_main(void)
     int fd = 3;
     hl_chan_set_nosigpipe(fd);
 
+#ifdef HL_GPU_HELPER_TEST_HOOKS
+    probe_thread_start();     /* before the sandbox, as a driver thread */
+#endif
     /* The GPU backend, before the sandbox (it opens the device). A failure
      * is reported after the request arrives, as UNAVAILABLE. */
     const HlGpuBackend *be = helper_backend();
@@ -1167,6 +1274,20 @@ static int worker_main(void)
     worker_limit_data(mem + (uint64_t)stack);
 
 #ifdef HL_GPU_HELPER_TEST_HOOKS
+    if (g_probe_thread_started) {
+        /* probe_thread: the thread started before the sandbox runs the
+         * probe; it must be confined like this one (H11). */
+        char go = 1;
+        int leaked = 1;
+        if (write(g_probe_go[1], &go, 1) == 1 &&
+            read(g_probe_res[0], &leaked, sizeof leaked) != (ssize_t)sizeof leaked)
+            leaked = 1;
+        worker_reply(id, leaked ? HL_GPU_HELPER_SHADER : HL_GPU_HELPER_OK,
+                     NULL, 0);
+        _exit(0);
+    }
+#endif
+#ifdef HL_GPU_HELPER_TEST_HOOKS
     /* Test hooks (HULL_TEST_GPU_HELPER), compiled only into test builds
      * (-DHL_GPU_HELPER_TEST_HOOKS: the unit tests and the GPU e2e): they
      * exercise the supervision without an adversarial shader, and one of
@@ -1192,34 +1313,7 @@ static int worker_main(void)
     if (hook && strcmp(hook, "silent") == 0)
         _exit(0);
     if (hook && strcmp(hook, "probe") == 0) {
-        /* What the sandbox denies: reading the user's home, reaching the
-         * network. OK when both are refused, SHADER when either worked. */
-        int leaked = 0;
-        const char *home = hl_host_home();
-        if (home && home[0] == '/') {
-            int hfd = open(home, O_RDONLY | O_DIRECTORY);
-            if (hfd >= 0) { leaked = 1; close(hfd); }
-        }
-        int so = socket(AF_INET, SOCK_STREAM, 0);
-        if (so >= 0) {
-            struct sockaddr_in sa;
-            memset(&sa, 0, sizeof sa);
-            sa.sin_family = AF_INET;
-            sa.sin_port = htons(9);
-            sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            if (connect(so, (struct sockaddr *)&sa, sizeof sa) == 0 ||
-                errno == ECONNREFUSED)
-                leaked = 1;      /* the connect reached the stack */
-            close(so);
-        }
-#if defined(__linux__)
-        /* io_uring would make a socket (IORING_OP_SOCKET) without the
-         * socket() call seccomp checks. */
-        unsigned char params[120];
-        memset(params, 0, sizeof params);
-        long ur = syscall(__NR_io_uring_setup, 1u, params);
-        if (ur >= 0) { leaked = 1; close((int)ur); }
-#endif
+        int leaked = probe_leaks();
         worker_reply(id, leaked ? HL_GPU_HELPER_SHADER : HL_GPU_HELPER_OK,
                      NULL, 0);
         _exit(0);

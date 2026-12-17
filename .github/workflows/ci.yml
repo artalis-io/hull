@@ -211,6 +211,10 @@ jobs:
         timeout-minutes: 3
         run: make e2e-state-dir
 
+      - name: Declared secrets leave the environment; "$VAR" still resolves (H9)
+        timeout-minutes: 3
+        run: make e2e-secret-env
+
       - name: Absolute read-only fs grants under the sandbox
         timeout-minutes: 3
         run: make e2e-fs-absolute
@@ -320,6 +324,10 @@ jobs:
       - name: Rootless built tool E2E test (everything under @state/, run from ~ and /; gap 3)
         timeout-minutes: 4
         run: make e2e-state-dir-built
+
+      - name: Security receipt and the hardened profile (M3)
+        timeout-minutes: 4
+        run: make e2e-security-profile
 
       - name: Self identity E2E test (built binary's SHA-256, process ids, fs.stat owner)
         timeout-minutes: 4
@@ -1214,6 +1222,23 @@ jobs:
           grep -qE "compute-aot-shared-heap: 5 passed, 0 failed" aotsh.log \
             || { echo "::error::AOT shared-heap e2e did not run its 5 checks to pass"; exit 1; }
           echo "compute AOT read spans + segments correctly under a real wamrc .aot."
+
+      # e2e-aot-cache also runs in the build matrix, which has no wamrc, so
+      # it skipped there - here it runs for real, including the SIMD module
+      # x86-64 needs --cpu=x86-64-v2 for (#1311).
+      - name: AOT cache + SIMD AOT E2E (must NOT skip)
+        timeout-minutes: 12
+        run: |
+          set -o pipefail
+          sh tests/ci_ensure_wamrc.sh
+          sh tests/e2e_aot_cache.sh 2>&1 | tee aotcache.log
+          rc=${PIPESTATUS[0]}
+          [ "$rc" -eq 0 ] || { echo "::error::AOT cache e2e failed (rc=$rc)"; exit "$rc"; }
+          if grep -qE '\bSKIP\b' aotcache.log; then
+            echo "::error::AOT cache e2e skipped (no wamrc)"; exit 1
+          fi
+          grep -q "SIMD module AOT-compiled" aotcache.log \
+            || { echo "::error::the SIMD AOT case did not run"; exit 1; }
 
       - name: Compute AOT bounds-check E2E (audit 31, must NOT skip)
         timeout-minutes: 12

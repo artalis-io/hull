@@ -225,7 +225,7 @@ All primitives backed by vendored TweetNaCl (770 lines, public domain):
 - HMAC-SHA512/256 (authentication)
 - `/dev/urandom` random bytes
 
-Key material is zeroed from stack buffers after use via `hull_secure_zero()` (volatile memset, not optimizable away).
+Key material is zeroed from stack buffers after use via `hl_secure_zero()` (volatile memset, not optimizable away).
 
 ### Time (`cap/time.c`)
 
