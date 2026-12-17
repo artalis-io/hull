@@ -9,6 +9,14 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **The GPU compile helper's sandbox covers every thread (H11).** Its worker initialises the GPU
+  backend before it confines itself, and a driver may start threads of its own; the seccomp filter
+  (`prctl`) and the Landlock domain covered only the calling thread. It now installs seccomp with
+  `SECCOMP_FILTER_FLAG_TSYNC` and Landlock with `RESTRICT_SELF_TSYNC` (ABI 8+), as the server does
+  (vendor/pledge patches 0003 / 0004). Where Landlock cannot reach the other threads (below ABI 8)
+  or only `prctl` exists, and another thread is running, the sandbox is reported partial (the
+  server warns) rather than claimed. Test: a thread the worker starts before the sandbox runs the
+  home / network / io_uring probe after it (`probe_thread` hook, test builds only).
 - **`--linker=lld-static` makes a static PIE.** The direct `ld.lld` link (Tier B) produced a
   fixed-address static image, the one `hull build` path without ASLR (H5 had left it as a
   follow-up). It now links `-static -pie --no-dynamic-linker` with musl's `rcrt1.o`, keeping full
