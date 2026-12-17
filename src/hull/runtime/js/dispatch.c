@@ -237,20 +237,15 @@ int hl_js_dispatch(HlJS *js, int handler_id,
     /* Not suspended: an open res.stream() ends with the handler, cleanly or
      * (it failed) cut short. Its holder completes inside this handler's
      * frame; Keel sends or closes when the frame returns. */
-    if (result != 1)
-        (void)hl_js_res_stream_finish(life, result == 0 && !undriven);
-    /* §3: the run is over - completed, or failed. A handler left waiting on
-     * a promise Hull does not drive ended now: its code after that await is
-     * the run's, and must not run once req.state says it is over. */
     if (result != 1) {
+        (void)hl_js_res_stream_finish(life, result == 0 && !undriven);
+        /* A handler left waiting on a promise Hull does not drive ended
+         * now. Its code after that await must not run after commit. */
         (void)hl_req_life_commit(life, result == 0 && !undriven
                                        ? HL_REQ_COMPLETED : HL_REQ_FAILED, NULL);
-    }
-
-    /* Suspended: the continuations hold the life now. Otherwise the handler
-     * is done with its request. Either way dispatch drops its own ref. */
-    if (result != 1)
         hl_req_life_kill(life);
+    }
+    /* Suspended continuations hold the life. Drop dispatch's ref either way. */
     hl_req_life_release(life);
 
     /* result == 1: handler suspended; async resume completes it (and

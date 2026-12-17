@@ -203,6 +203,20 @@ app.get("/stash2", (req, res) => {
 });
 app.get("/errafterclose", (req, res) => { const s = res.stream(); s.write("done"); s.close(); throw new Error("late"); });
 app.get("/errafterclose2", async (req, res) => { const s = res.stream(); await s.write("done"); s.close(); await hull.sleep(5); throw new Error("late"); });
+app.get("/bytes", async (req, res) => {
+    const s = res.stream();
+    let coerced = false;
+    for (const bad of [42, { toString() { coerced = true; return "wrong"; } }]) {
+        let refused = false;
+        try { s.write(bad); } catch (e) { refused = e instanceof TypeError; }
+        if (!refused || coerced) throw new Error("invalid byte input accepted or coerced");
+    }
+    const a = new Uint8Array([65, 66, 67]);
+    const written = s.write(a.subarray(1, 2));
+    a[1] = 88;
+    await written;
+    await s.write(a.buffer);
+});
 let observed = "unreached";
 app.get("/observed", (req, res) => res.text(observed));
 app.get("/busy", async (req, res) => {
@@ -354,6 +368,8 @@ for rt in js lua; do
             "$(C GET /handover full)" "ended=1 body=b'ab'"
         expect_line "js: a stream waiting on nothing Hull drives is cut short" \
             "$(C GET /nondriven full)" "ended=0 body=b'before'"
+        expect_line "js: invalid bytes refused, borrowed slice copied, whole buffer accepted" \
+            "$(C GET /bytes full)" "ended=1 body=b'BAXC'"
         expect_line "js: completed write permits a second write" \
             "$(C GET '/busy?control=1' full)" "ended=1 body=b'onesecond fulfilled none'"
         expect_line "js: pending write refuses overlap and res.json, then drains exactly" \

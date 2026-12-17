@@ -449,6 +449,18 @@ static int copy_reserve(JSContext *ctx, HlJsResStream *r, size_t n,
     return 0;
 }
 
+/* The unified probe initializes both string outputs and never coerces
+ * objects. Only return borrowed bytes, never a temporary C string. */
+static int write_object_view(JSContext *ctx, JSValueConst obj, HlBufferView *view)
+{
+    const char *str;
+    int needs_free;
+    if (js_get_buffer(ctx, obj, view, &str, &needs_free) && !str)
+        return 1;
+    if (needs_free && str) JS_FreeCString(ctx, str);
+    return 0;
+}
+
 static JSValue js_rs_write(JSContext *ctx, JSValueConst this_val, int argc,
                            JSValueConst *argv)
 {
@@ -473,15 +485,12 @@ static JSValue js_rs_write(JSContext *ctx, JSValueConst this_val, int argc,
         JS_FreeCString(ctx, s);
     } else {
         HlBufferView view = { 0 };
-        const char *sv = NULL;
-        int sfree = 0;
-        size_t tlen = 0;
-        const uint8_t *tp = NULL;
-        if (JS_IsObject(argv[0]) && js_get_buffer(ctx, argv[0], &view, &sv, &sfree) && !sv) {
+        size_t tlen;
+        const uint8_t *tp;
+        if (JS_IsObject(argv[0]) && write_object_view(ctx, argv[0], &view)) {
             tp = view.data;
             tlen = view.len;
         } else {
-            if (sfree && sv) JS_FreeCString(ctx, sv);
             tp = hl_js_bytes_view(ctx, &tlen, argv[0]);
             if (!tp)
                 return JS_ThrowTypeError(ctx, "stream.write: data must be a string, "
