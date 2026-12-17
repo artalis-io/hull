@@ -1,0 +1,38 @@
+name: TLA+ models
+# Q4 (hardware security assessment): model-check docs/design/tla on every
+# change to a model, its tooling or this workflow - the models clean, every
+# reachability predicate reached, every mutant caught (scripts/check_tla.sh,
+# TLC pinned to tla2tools v1.7.4, SHA-256 verified). Modelled on Keel's
+# tla.yml. A model-sync gate (Keel's tools/check_tla_sync.sh: the code each
+# spec models, checksummed against a reviewed base) is not ported yet: it
+# needs each spec's Models: block written by the gateway work that owns the
+# modelled code.
+on:
+  pull_request:
+    paths:
+      - 'docs/design/tla/**'
+      - 'scripts/check_tla.sh'
+      - '.github/workflows/tla.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/design/tla/**'
+      - 'scripts/check_tla.sh'
+      - '.github/workflows/tla.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tla:
+    name: TLA+ models (TLC)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+        with:
+          persist-credentials: false
+      - name: TLC (pinned tla2tools v1.7.4, SHA-256 verified)
+        timeout-minutes: 25
+        run: |
+          java -version
+          make check-tla
