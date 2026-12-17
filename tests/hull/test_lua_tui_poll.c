@@ -11,6 +11,7 @@
 #include "../../src/hull/runtime/lua/mod_tui.c"
 
 #include "lualib.h"
+#include <stdlib.h>
 
 /* ── Seams ─────────────────────────────────────────────────────────── */
 
@@ -94,6 +95,14 @@ HlAsyncCtx *hl_async_ctx_create(KlHttpServer *server, HlNetBackendCtx *net,
 void hl_async_ctx_free(HlAsyncCtx *ctx) { (void)ctx; }
 void hl_async_ctx_track(HlAsyncCtx *ctx, HlAsyncTeardown **list)
 { (void)ctx; (void)list; }
+/* The blocking fixture cannot create a context or continuation. Reaching
+ * the production ownership handoff would invalidate that contract. */
+void hl_lua_async_track(HlLua *lua, HlAsyncCtx *ctx)
+{
+    (void)lua;
+    (void)ctx;
+    abort();
+}
 void hl_async_ctx_resume_detached(HlAsyncCtx *ctx) { (void)ctx; }
 HlAsyncCont *hl_lua_async_cont_create(HlLua *lua, HlAllocator *alloc,
                                       HlLuaPushResultFn fn)
