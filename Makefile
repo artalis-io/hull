@@ -4032,6 +4032,8 @@ check-types: $(TYPES_TSC) $(BUILDDIR)/hull
 	@mkdir -p $(BUILDDIR)/types
 	sh tests/types/inventory.sh $(BUILDDIR)/hull > $(BUILDDIR)/types/inventory.jsonl
 	node tests/types/drift.mjs $(BUILDDIR)/types/inventory.jsonl $(BUILDDIR)/types/drift.ts
+	python3 tests/types/receivers.py $(BUILDDIR)/hull > $(BUILDDIR)/types/receivers.json
+	node tests/types/receiver-drift.mjs $(BUILDDIR)/types/receivers.json >> $(BUILDDIR)/types/drift.ts
 	$(TYPES_TSC) -p tests/types/tsconfig.json
 	$(TYPES_TSC) -p tests/types/tsconfig.examples.json
 	sh tests/types/scaffolds.sh $(BUILDDIR)/hull $(TYPES_TSC) $(BUILDDIR)/types/scaffolds

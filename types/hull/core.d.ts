@@ -18,8 +18,23 @@ declare namespace Hull {
      */
     interface RequestContext { [key: string]: Data }
 
+    type RequestState = "active" | "completed" | "aborted" | "failed";
+
+    /** Hull's request lifecycle notification. No DOM event interface. */
+    interface RequestSignal {
+        readonly aborted: boolean;
+        readonly reason: string | undefined;
+        get onabort(): ((reason: string) => unknown) | null;
+        set onabort(value: ((reason: string) => unknown) | null | undefined);
+        /** Remains pending on normal completion. Abandoned request jobs can be suppressed. */
+        readonly promise: Promise<string>;
+    }
+
     /** An inbound HTTP request (route handlers and middleware). */
     interface Request {
+        /** Present on route dispatch, absent from middleware and SSE requests. */
+        readonly state?: RequestState;
+        readonly signal?: RequestSignal;
         /** HTTP method, upper case (`"GET"`, `"POST"`, ...). */
         method: string;
         /** Request path without the query string (`"/invoices/42"`). */
@@ -52,8 +67,13 @@ declare namespace Hull {
         multipart?: () => MultipartIterator;
     }
 
+    interface RouteRequest extends Request {
+        readonly state: RequestState;
+        readonly signal: RequestSignal;
+    }
+
     /** The request of a streaming-multipart route: `multipart()` is always there. */
-    interface MultipartRequest extends Request {
+    interface MultipartRequest extends RouteRequest {
         /** Iterate the streaming `multipart/form-data` body (the route has no `body`). */
         multipart: () => MultipartIterator;
     }
@@ -144,7 +164,7 @@ declare namespace Hull {
     }
 
     /** A route handler; a returned Promise is awaited before the response is sent. */
-    type Handler = (req: Request, res: Response) => unknown;
+    type Handler = (req: RouteRequest, res: Response) => unknown;
     /**
      * A middleware: return 0 (or nothing) to continue, 1 when it answered the request.
      * Middleware is synchronous: a returned Promise answers 500.

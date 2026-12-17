@@ -30,7 +30,7 @@ Suite names are selection leads. A qualified test harness confers no API status.
 | [Headers](https://fetch.spec.whatwg.org/#headers-class) | planned | absent | unassessed | VM / unassessed | all unqualified | outside-profile | unassessed | unassessed | - |
 | [Request, Response, Body](https://fetch.spec.whatwg.org/#request-class) | planned | absent | unassessed | bytes / unassessed | all unqualified | outside-profile | unassessed | unassessed | - |
 | [fetch](https://fetch.spec.whatwg.org/#fetch-method) | planned | absent | unassessed | net / unassessed | all unqualified | outside-profile | unassessed | unassessed | - |
-| [inbound-routing, response-stream, server-SSE, server-WebSocket](https://fetch.spec.whatwg.org/) | extension | existing-conditional | not-applicable | server / unassessed | all unqualified | known-gaps | unassessed | unassessed | W0-SIGNAL-1, W0-TYPES-STATE, W0-TYPES-SIGNAL |
+| [inbound-routing, response-stream, server-SSE, server-WebSocket](https://fetch.spec.whatwg.org/) | extension | existing-conditional | not-applicable | server / unassessed | all unqualified | route request and signal checked locally | unassessed | unassessed | W0-SIGNAL-1 |
 | [WebSocket](https://websockets.spec.whatwg.org/) | planned | absent | unassessed | socket / unassessed | all unqualified | outside-profile | unassessed | unassessed | - |
 | [EventSource](https://html.spec.whatwg.org/multipage/server-sent-events.html) | planned | absent | unassessed | net / unassessed | all unqualified | outside-profile | unassessed | unassessed | - |
 | [crypto, crypto.getRandomValues, crypto.randomUUID](https://www.w3.org/TR/webcrypto/) | planned | absent | unassessed | crypto / unassessed | all unqualified | outside-profile | unassessed | unassessed | - |

@@ -733,13 +733,16 @@
         "cosmo": "unqualified",
         "hull-vm": "unqualified"
       },
-      "typescript": "known-gaps",
+      "typescript": "route request and signal checked locally",
+      "declarationEvidence": {
+        "scope": "developer changes over d6b15eccd, independent of the pinned runtime",
+        "tests": ["tests/types/receivers.py", "tests/types/receiver-drift.mjs", "tests/web_platform/request.ts"],
+        "resolvedLocally": ["W0-TYPES-STATE", "W0-TYPES-SIGNAL"]
+      },
       "luaParity": "unassessed",
       "nativeVerification": "unassessed",
       "issues": [
-        "W0-SIGNAL-1",
-        "W0-TYPES-STATE",
-        "W0-TYPES-SIGNAL"
+        "W0-SIGNAL-1"
       ]
     },
     {
