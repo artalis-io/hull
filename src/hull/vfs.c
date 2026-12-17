@@ -55,7 +55,21 @@ static size_t hl_entry_count(const HlEntry *a)
     return n;
 }
 
-void hl_vfs_init_composed(HlVfs *vfs, const HlEntry *base,
+/* Seal a table arena. Test builds (vfs_th.o, -DHL_VFS_TEST_HOOKS) can make
+ * the next seal fail, to test that a failed seal is fatal (H10). */
+#ifdef HL_VFS_TEST_HOOKS
+static int g_vfs_test_fail_seal;
+void hl_vfs_test_fail_next_seal(void) { g_vfs_test_fail_seal = 1; }
+#endif
+static int vfs_seal(ShSealArena *arena)
+{
+#ifdef HL_VFS_TEST_HOOKS
+    if (g_vfs_test_fail_seal) { g_vfs_test_fail_seal = 0; return -1; }
+#endif
+    return sh_seal_arena_seal(arena);
+}
+
+int hl_vfs_init_composed(HlVfs *vfs, const HlEntry *base,
                           const HlEntry *const *feat_arrays, size_t feat_count,
                           const char *root_dir, void **out_owned)
 {
@@ -72,17 +86,17 @@ void hl_vfs_init_composed(HlVfs *vfs, const HlEntry *base,
      * This is the common base build and stays byte-identical to hl_vfs_init. */
     if (nf == 0) {
         hl_vfs_init(vfs, base, root_dir);
-        return;
+        return 0;
     }
 
     size_t nb    = hl_entry_count(base);
     size_t total = nb + nf;
 
     /* Overflow guard on the byte size (total is bounded by embedded module
-     * counts, so this is defensive; degrade to base if it ever trips). */
+     * counts, so this is defensive; fails closed like the paths below). */
     if (total + 1 > SIZE_MAX / sizeof(HlEntry)) {
         hl_vfs_init(vfs, base, root_dir);
-        return;
+        return -1;
     }
     size_t bytes = (total + 1) * sizeof(HlEntry);
 
@@ -94,10 +108,11 @@ void hl_vfs_init_composed(HlVfs *vfs, const HlEntry *base,
     if (arena && sh_seal_arena_init(arena, bytes, "platform_vfs") == 0)
         merged = sh_seal_arena_alloc(arena, bytes, _Alignof(HlEntry));
     if (!merged) {
-        /* Degrade to the base set rather than crash (OOM / mmap failure). */
+        /* Fail closed (H10): the base alone would run without the composed
+         * stdlib modules. The caller stops. */
         if (arena) { sh_seal_arena_destroy(arena); free(arena); }
         hl_vfs_init(vfs, base, root_dir);
-        return;
+        return -1;
     }
 
     size_t k = 0;
@@ -117,16 +132,20 @@ void hl_vfs_init_composed(HlVfs *vfs, const HlEntry *base,
      * binary search stays correct. Sort BEFORE sealing (the seal makes it RO). */
     qsort(merged, total, sizeof(*merged), hl_entry_name_cmp);
 
-    /* Seal RO. If mprotect fails the table is still valid, just writable -
-     * no worse than the pre-seal heap version, so startup continues. But the
-     * stdlib entry table is a code-substitution target, so the loss of that
-     * protection is reported rather than swallowed. */
-    if (sh_seal_arena_seal(arena) != 0)
-        fprintf(stderr, "hull: could not seal the embedded module table "
-                        "read-only; it stays writable for this run\n");
+    /* Seal RO. The stdlib entry table decides which code the module loaders
+     * run, so a table that cannot be made read-only is not used: the caller
+     * stops, as every other seal failure does (H10; it used to warn and run
+     * with the table writable). */
+    if (vfs_seal(arena) != 0) {
+        sh_seal_arena_destroy(arena);
+        free(arena);
+        hl_vfs_init(vfs, base, root_dir);
+        return -1;
+    }
 
     if (out_owned) *out_owned = arena;
     hl_vfs_init(vfs, merged, root_dir);
+    return 0;
 }
 
 void hl_vfs_composed_free(void *owned)
@@ -406,10 +425,13 @@ int hl_vfs_overlay_install(const HlEntry *entries, size_t n)
         }
     }
     /* Read-only from here on: the table decides which code the loaders
-     * run. A failed seal leaves it valid but writable, said once. */
-    if (sh_seal_arena_seal(arena) != 0)
-        fprintf(stderr, "hull: could not seal the generation overlay "
-                        "read-only; it stays writable for this run\n");
+     * run. A table that cannot be sealed is not installed, so the app does
+     * not start (H10; it used to warn and run with the overlay writable). */
+    if (vfs_seal(arena) != 0) {
+        sh_seal_arena_destroy(arena);
+        free(arena);
+        return -1;
+    }
     g_overlay_arena = arena;
     hl_vfs_init(&g_overlay, t, NULL);
     g_overlay_active = 1;

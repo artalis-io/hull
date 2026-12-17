@@ -628,6 +628,51 @@ error. It is not a downgrade, so a built binary takes it bare. It does not
 change what a complete backend enforces: on OpenBSD and a cosmo APE on Linux,
 `bind(2)` stays under the `inet` promise as described above.
 
+### The security receipt and the `hardened` profile
+
+What took effect is reported, not inferred (M3,
+[design/security_receipt.md](design/security_receipt.md)). After phase 2
+every runner logs one `[security]` INFO line naming each mechanism as on, off
+or unknown, read back from the kernel where it can say: `NoNewPrivs`,
+`Seccomp` and `Seccomp_filters` of the main thread and of every thread that
+existed at phase 2, the Landlock ABI and which rights and scopes it handled,
+`PR_GET_DUMPABLE`, `RLIMIT_CORE`, `PR_GET_MDWE`, the main object's program
+headers and GNU property note (PIE, RELRO, BIND_NOW, NX stack, CET IBT +
+SHSTK / BTI), the shadow-stack and BTI state of the process, `sandbox_check`
+and `MH_PIE` on macOS. `--security-receipt-fd N` also writes the same facts
+as one JSON object to an inherited descriptor, with the SHA-256 of the
+running executable; `hull doctor --security [--json]` prints what the binary
+and host provide (activation is a running app's).
+
+`--security-profile hardened` (or `HULL_SECURITY_PROFILE=hardened`) makes the
+runner refuse to start, before any request or `app.main`, unless every
+mechanism the profile requires is observed in effect; each missing one is
+named. It implies `--require-kernel-sandbox`, contradicts `--no-sandbox`,
+`--allow-degraded-sandbox` and `--allow-core-dumps`, and is refused outright
+on a cosmo APE. Version 1 requires, on Linux: Landlock with every thread
+restricted, TCP bind / connect handled, abstract-unix and signal scopes
+(ABI 6+), seccomp on every thread, `no_new_privs`, not dumpable, core limit
+0, MDWE where the kernel has it, the sealed policy, PIE / RELRO / BIND_NOW /
+NX stack, the CET (x86_64) or BTI (aarch64) property note, vendored code
+built hardened, and a `--verify-sig` that verified both the app and the
+platform layer (`--no-verify-platform` does not count). On macOS: Seatbelt,
+core limit 0, the sealed policy, PIE, vendored hardening and the signature.
+Not required yet, only reported: `mseal` (M4), the macOS Hardened Runtime
+(M6) and shadow-stack / BTI activation (the libc decides). The receipt is
+self-reported, so it is evidence for operators and CI, not attestation.
+
+**ARM64: the marking is required, the activation is not.** `binary.bti_marking`
+(the ELF's GNU property note carries BTI) is required on aarch64;
+`bti.active` (the CPU, kernel and libc turned it on) is only reported. A
+binary linked against Ubuntu's crt objects has no BTI marking, because those
+objects carry none and the linker ANDs the notes. So **the current release
+`hull-linux-aarch64`, built on Ubuntu, cannot use the hardened profile**: it
+refuses to start with `[security] hardened profile: binary.bti_marking not in
+effect (ELF not marked: gnu property bti=0 pac=0)`. It becomes eligible once
+the release is linked against marked startup files; the requirement is not
+relaxed for the current toolchain. x86_64 has the same split:
+`binary.cet_marking` required, `cet.shstk_active` reported.
+
 On those hosts the **C capability layer is the boundary**: the manifest's
 fs/env/hosts gates, checked in C before every operation, exactly as on any
 platform with no kernel backend. That is a real boundary against the app's own

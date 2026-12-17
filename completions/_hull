@@ -287,7 +287,8 @@ _hull() {
                     _arguments \
                         '--json[Machine-readable JSON output]' \
                         '--tui[Interactive terminal UI]' \
-                        '--fix[Install missing Hull-managed prerequisites]'
+                        '--fix[Install missing Hull-managed prerequisites]' \
+                        '--security[Security posture of this binary and host]'
                     ;;
 
                 version)

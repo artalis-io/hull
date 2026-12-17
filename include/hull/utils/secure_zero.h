@@ -10,8 +10,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The one zeroizer: every secret buffer Hull scrubs goes through it (twelve
+ * private copies were folded into it, H9). NULL-safe. */
 static inline void hl_secure_zero(void *p, size_t n)
 {
+    if (!p) return;
     volatile unsigned char *v = (volatile unsigned char *)p;
     while (n--) *v++ = 0;
 }

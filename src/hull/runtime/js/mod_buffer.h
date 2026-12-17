@@ -12,6 +12,7 @@
 #define HULL_JS_MOD_BUFFER_H
 
 #include "hull/runtime/js.h"
+#include "hull/utils/secure_zero.h"
 #include "hull/utils/buffer.h"
 #include "hull/cap/fs.h"
 #include "hull/module_registry.h"
@@ -46,13 +47,6 @@ extern JSClassID js_wasm_buf_class_id;
 static inline HlJS *get_hl_js(JSContext *ctx)
 {
     return (HlJS *)JS_GetContextOpaque(ctx);
-}
-
-/* Compiler-safe memory zeroing that won't be optimized away */
-static inline void secure_zero(void *p, size_t n)
-{
-    volatile unsigned char *vp = (volatile unsigned char *)p;
-    while (n--) *vp++ = 0;
 }
 
 /* An ArrayBuffer's bytes, or NULL with NO exception pending. For a probe

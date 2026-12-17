@@ -122,7 +122,16 @@ static int extract_js_in_process_impl(const char *path,
      * (hull:tui, not in the base VFS) still hits the stub. Disposed in cleanup. */
     HlVfs pvfs;
     void *pvfs_owned = NULL;
-    hl_platform_vfs_init(&pvfs, &pvfs_owned);
+    if (hl_platform_vfs_init(&pvfs, &pvfs_owned) != 0) {
+        /* H10: the stdlib table could not be built or sealed read-only. */
+        hl_js_free(js);
+        free(js);
+        if (out_err) *out_err = strdup_safe("cannot build or seal the stdlib module table");
+        if (early_result_path)
+            (void)hl_manifest_extract_write_result(early_result_path, "err",
+                                                   "cannot seal the stdlib module table", 35);
+        return -1;
+    }
     js->base.platform_vfs = &pvfs;
 
     /* Only reading app.manifest(): tolerate an unresolvable `hull:*` import (a
