@@ -61,9 +61,29 @@ cat > "$T/client.py" <<'EOF'
 import hashlib, socket, sys, time
 port, method, path, mode = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 arg = int(sys.argv[5]) if len(sys.argv) > 5 else 0
-s = socket.create_connection(("127.0.0.1", port))
+if mode == "overlap":
+    # Bound the receive window before the handshake. Do not drain even the
+    # head until the server has attempted the second write.
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32768)
+    s.settimeout(10)
+    s.connect(("127.0.0.1", port))
+else:
+    s = socket.create_connection(("127.0.0.1", port))
 s.settimeout(10)
 s.sendall(f"{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
+if mode == "overlap":
+    import http.client
+    # The first response has started. The same event loop must finish its
+    # current JS checkpoint before it can dispatch the control request.
+    if not s.recv(1, socket.MSG_PEEK): sys.exit("stream never started")
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request("GET", "/observed")
+    reply = c.getresponse()
+    observed = reply.read()
+    c.close()
+    if reply.status != 200 or observed != b"pending busy":
+        sys.exit("missing overlap witness: %r" % observed)
 t0 = time.time()
 raw = b""
 def read_some(n=65536):
@@ -111,7 +131,10 @@ if b"transfer-encoding: chunked" in head.lower():
     body, ended = dechunk(raw)
 else:   # a buffered answer (res.text): the body as sent
     body, ended = raw, True
-if mode == "full":
+if mode == "overlap":
+    expected = b"x" * (8 * 1048576) + b" busy=busy res=refused"
+    print("ended=%d exact=%d" % (ended, body == expected))
+elif mode == "full":
     print("ended=%d body=%r" % (ended, body))
 else:
     print("ended=%d len=%d sha=%s ms=%d" % (ended, len(body),
@@ -180,12 +203,26 @@ app.get("/stash2", (req, res) => {
 });
 app.get("/errafterclose", (req, res) => { const s = res.stream(); s.write("done"); s.close(); throw new Error("late"); });
 app.get("/errafterclose2", async (req, res) => { const s = res.stream(); await s.write("done"); s.close(); await hull.sleep(5); throw new Error("late"); });
+let observed = "unreached";
+app.get("/observed", (req, res) => res.text(observed));
 app.get("/busy", async (req, res) => {
     const s = res.stream();
-    const first = s.write("x".repeat(4 * 1048576));
+    const control = req.query.control === "1";
+    const first = s.write(control ? "one" : "x".repeat(8 * 1048576));
+    let state = "pending";
+    first.then(() => { state = "fulfilled"; }, () => { state = "rejected"; });
+    // A settled write queues its observer before this continuation. There
+    // is no intervening Keel turn between sampling and the overlap attempt.
+    await Promise.resolve();
+    const before = state;
     let code = "none";
     try { s.write("second"); } catch (e) { code = e.code; }
+    observed = before + " " + code;
     await first;
+    if (control) {
+        await s.write(" " + observed);
+        return;
+    }
     let resCode = "none";
     try { res.json({ a: 1 }); } catch (e) { resCode = "refused"; }
     await s.write(" busy=" + code + " res=" + resCode);
@@ -317,9 +354,10 @@ for rt in js lua; do
             "$(C GET /handover full)" "ended=1 body=b'ab'"
         expect_line "js: a stream waiting on nothing Hull drives is cut short" \
             "$(C GET /nondriven full)" "ended=0 body=b'before'"
-        got=$(C GET /busy full)
-        case "$got" in ended=1\ *busy=busy\ res=refused\') pass "js: a second write in progress is refused busy; res.json refused" ;;
-                       *) fail "js: busy / res refusal" "$(printf '%s' "$got" | tail -c 80)" ;; esac
+        expect_line "js: completed write permits a second write" \
+            "$(C GET '/busy?control=1' full)" "ended=1 body=b'onesecond fulfilled none'"
+        expect_line "js: pending write refuses overlap and res.json, then drains exactly" \
+            "$(C GET /busy overlap)" "ended=1 exact=1"
     else
         expect_line "lua: a failing handler with a stream is cut short" \
             "$(C GET /nondriven full)" "ended=0 body=b'before'"
