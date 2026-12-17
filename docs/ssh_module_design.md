@@ -85,7 +85,7 @@ detail.
 | Async / event loop | `hull.sleep`, coroutine yield; `db.async`, `compute.async` precedent | partial | reuse; see 5.1 for stream readiness |
 | Deadlines | `app.every` / `app.daily` timers, `time.now_ms` | yes | reuse |
 | Cancellation | per-op in C caps; nothing script-visible for a stream | **no** | folds into the `hull/net` proposal |
-| Secure zeroization | `hull_secure_zero` is C-internal; no script binding | **no** (minor) | see 5.3, may be deferred |
+| Secure zeroization | `hl_secure_zero` is C-internal; no script binding | **no** (minor) | see 5.3, may be deferred |
 | Capability host/port gate | `hl_host_match_any_env` shared matcher; `databases.dynamic` / `kv.dynamic` manifest precedent | yes | **extend, do not invent** |
 | Structured errors | stdlib convention: coded errors (`email.send` throws `.code`) | yes | reuse |
 | SQLite trust store | `hull/db` | yes | reuse, app-owned |

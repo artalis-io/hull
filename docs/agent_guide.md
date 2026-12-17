@@ -543,7 +543,7 @@ that's a bug:
    allowlist (max 32 entries).
 6. **No shell invocation in user code**. `tool.spawn()` is build-mode only
    (CLI tools), uses an explicit compiler allowlist, never `system()`/`popen()`.
-7. **Key material zeroed**. `hull_secure_zero()` (volatile memset) scrubs
+7. **Key material zeroed**. `hl_secure_zero()` (volatile memset) scrubs
    crypto material from stack buffers before return.
 8. **Instruction limits**. Lua via `lua_sethook(LUA_MASKCOUNT)`, JS via
    `JS_SetInterruptHandler`. Default 100M/req. Override with

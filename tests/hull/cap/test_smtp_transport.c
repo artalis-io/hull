@@ -295,7 +295,7 @@ UTEST(smtp_parser, lf_without_cr_rejected)
  * gated test seam (-DHL_SMTP_TEST_HOOKS): smtp_test_auth_send REPLACES the live
  * smtp_command() so no server is needed, and captures the built command to
  * prove the live secret was present; smtp_test_auth_probe fires at the very end
- * of cleanup (after the three smtp_secure_zero calls) to prove BOTH exits reach
+ * of cleanup (after the three hl_secure_zero calls) to prove BOTH exits reach
  * cleanup and every secret buffer is zeroed.
  * ════════════════════════════════════════════════════════════════════ */
 

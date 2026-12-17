@@ -6,6 +6,7 @@
 #define HULL_LUA_MOD_BUFFER_H
 
 #include "hull/runtime/lua.h"
+#include "hull/utils/secure_zero.h"
 #include "hull/utils/buffer.h"
 
 #include "lua.h"
@@ -27,13 +28,6 @@ static inline HlLua *get_hl_lua(lua_State *L)
     HlLua *lua = (HlLua *)lua_touserdata(L, -1);
     lua_pop(L, 1);
     return lua;
-}
-
-/* Compiler-safe memory zeroing that won't be optimized away */
-static inline void secure_zero(void *p, size_t n)
-{
-    volatile unsigned char *vp = (volatile unsigned char *)p;
-    while (n--) *vp++ = 0;
 }
 
 /* ── Unified buffer protocol ──────────────────────────────────────── */

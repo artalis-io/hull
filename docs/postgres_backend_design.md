@@ -175,7 +175,7 @@ untrusted. Treatment:
 - **const vtable.** `const HlDbBackend hl_db_backend_postgres` lands in
   `.rodata` (RO-mapped, CFI-clean), identical to the SQLite instance.
 - **Credential zeroing.** The DSN password is secret material:
-  `hull_secure_zero` after the handshake, never logged, never placed in
+  `hl_secure_zero` after the handshake, never logged, never placed in
   an error string.
 - **Host allowlist.** The Postgres host must appear in
   `manifest.hosts`, checked at connect time, consistent with

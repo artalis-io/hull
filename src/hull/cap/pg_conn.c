@@ -10,6 +10,7 @@
  */
 
 #include "hull/cap/pg_conn.h"
+#include "hull/utils/secure_zero.h"
 #include "hull/shared/dispatch_meter.h"   /* excluded waits */
 #include "hull/cap/pgwire.h"
 #include "../utils/base64.h"
@@ -61,13 +62,6 @@
 #define HL_STR2(x) #x
 #define HL_STR(x)  HL_STR2(x)
 
-
-/* Overwrite memory the optimizer cannot elide (secret scrub). */
-static void pg_secure_zero(void *p, size_t n)
-{
-    volatile unsigned char *v = (volatile unsigned char *)p;
-    while (n--) *v++ = 0;
-}
 
 static void set_err(char *dst, size_t cap, const char *msg)
 {
@@ -217,7 +211,7 @@ int hl_pg_dsn_parse(const char *dsn, HlPgDsn *out, char *errbuf, size_t errlen)
 
 void hl_pg_dsn_scrub(HlPgDsn *dsn)
 {
-    if (dsn) pg_secure_zero(dsn->password, sizeof dsn->password);
+    if (dsn) hl_secure_zero(dsn->password, sizeof dsn->password);
 }
 
 /* ── Connection layer (Keel v3 transport) ─────────────────────────────
@@ -1153,9 +1147,9 @@ static int scram_pbkdf2(const char *pw, size_t pw_len,
     memcpy(out, t, 32);
     ret = 0;
 out:
-    pg_secure_zero(u, sizeof u);
-    pg_secure_zero(t, sizeof t);
-    pg_secure_zero(next, sizeof next);
+    hl_secure_zero(u, sizeof u);
+    hl_secure_zero(t, sizeof t);
+    hl_secure_zero(next, sizeof next);
     return ret;
 }
 
@@ -1186,11 +1180,11 @@ int hl_pg_scram_proof(const char *password, size_t pw_len,
 out:
     /* Scrub the derived secrets on every path - stored_key and client_sig
      * too, and the early failures (audit 29). */
-    pg_secure_zero(salted, sizeof salted);
-    pg_secure_zero(client_key, sizeof client_key);
-    pg_secure_zero(stored_key, sizeof stored_key);
-    pg_secure_zero(client_sig, sizeof client_sig);
-    pg_secure_zero(server_key, sizeof server_key);
+    hl_secure_zero(salted, sizeof salted);
+    hl_secure_zero(client_key, sizeof client_key);
+    hl_secure_zero(stored_key, sizeof stored_key);
+    hl_secure_zero(client_sig, sizeof client_sig);
+    hl_secure_zero(server_key, sizeof server_key);
     return ret;
 }
 #endif /* HL_PG_NO_SCRAM */
