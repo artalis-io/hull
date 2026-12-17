@@ -20,6 +20,25 @@ release-artifact layout).
   for a name in both lists. A failure to seal the store stops the runner. `tests/e2e_secret_env.sh`
   (`make e2e-secret-env`, in CI) checks a `"$VAR"` DSN still resolves on both runners after the
   scrub; `test_secret_env` checks the bytes are overwritten and `getenv` no longer finds them.
+
+- **The GPU compile helper's sandbox covers every thread (H11).** Its worker initialises the GPU
+  backend before it confines itself, and a driver may start threads of its own; the seccomp filter
+  (`prctl`) and the Landlock domain covered only the calling thread. It now installs seccomp with
+  `SECCOMP_FILTER_FLAG_TSYNC` and Landlock with `RESTRICT_SELF_TSYNC` (ABI 8+), as the server does
+  (vendor/pledge patches 0003 / 0004). Where Landlock cannot reach the other threads (below ABI 8)
+  or only `prctl` exists, and another thread is running, the sandbox is reported partial (the
+  server warns) rather than claimed. Test: a thread the worker starts before the sandbox runs the
+  home / network / io_uring probe after it (`probe_thread` hook, test builds only).
+
+- **A module table that cannot be sealed read-only is never used (H10).** The composed stdlib
+  module table and the pipeline-generation overlay decide which code the loaders run; when
+  `mprotect` failed to seal either, Hull logged a warning and ran with the table writable. Both now
+  fail closed, as every other seal failure already did: `hl_vfs_init_composed` /
+  `hl_platform_vfs_init` return -1 and every caller (the app context, tool mode, JS manifest
+  extraction, the agent's VFS listing) stops, and the overlay is not installed (the app does not
+  start). The composed table's allocation and size-overflow paths, which quietly fell back to the
+  base table without the composed stdlib modules, fail closed too. Unit-tested through an injected
+  seal failure (`vfs_th.o`, `-DHL_VFS_TEST_HOOKS`).
 - **`--linker=lld-static` makes a static PIE.** The direct `ld.lld` link (Tier B) produced a
   fixed-address static image, the one `hull build` path without ASLR (H5 had left it as a
   follow-up). It now links `-static -pie --no-dynamic-linker` with musl's `rcrt1.o`, keeping full
@@ -234,6 +253,11 @@ release-artifact layout).
   (`make e2e-unix-exchange`).
 
 ### Changed
+- **One zeroizer (H9).** Twelve private copies of the volatile byte-clear loop (`secure_zero` in
+  `release.c`, `sign_release.c` and both runtimes' `mod_buffer.h`, `hull_secure_zero`, `key_zero`,
+  `smtp_secure_zero`, `smtp_op_secure_zero`, `my_secure_zero`, `pg_secure_zero`, the two
+  `scrub_free`s and an inline loop in `hl_my_dsn_scrub`) are folded into `hl_secure_zero` /
+  `hl_secure_free_str` (`include/hull/utils/secure_zero.h`), now NULL-safe. No behaviour change.
 
 - **Built on Keel's 4.0 development line.** Hull's vendored Keel moves from 3.6.0 to Keel main.
   Two behaviours change with it, both Keel's:
@@ -253,6 +277,14 @@ release-artifact layout).
   with its execution-context checks on.
 
 ### Fixed
+- **A SIMD compute module is AOT-compiled on x86-64** (#1311). `wamrc` targets the generic CPU of
+  an arch, SSE2 on x86-64, and refuses a SIMD128 module there, so `hull build` shipped it
+  interpreter-only with a warning (15-45x slower). A failed x86-64 compile is now retried once
+  with `--cpu=x86-64-v2` (SSE4.2: every x86-64 server CPU since 2009; SIMD code needs SSE4.1
+  anyway). A module that compiles for the generic CPU keeps it, so the CPU floor rises only for a
+  module that needs more. Each flag set is its own AOT cache key. aarch64 is unaffected (NEON is
+  baseline). `e2e-aot-cache` covers it and now runs in the CI job that has a `wamrc` (it skipped
+  everywhere before).
 
 - **Deep recursion in `worker.dispatch` throws instead of crashing (JS, macOS).** A worker's JS
   stack limit was the app's (1 MiB by default), but Keel's pool threads have the platform default

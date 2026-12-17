@@ -1990,7 +1990,7 @@ static int pgb_start(HlDbHandle *h, HlDbPgCtx *ctx, int sv[2], HlPgWriter *s)
 static void pgb_free(HlDbPgCtx *ctx, HlPgWriter *s, int sv[2])
 {
     hl_pg_conn_close(&ctx->conn);
-    scrub_free(ctx->dsn);
+    hl_secure_free_str(ctx->dsn);
     hl_pg_writer_free(s);
     close(sv[0]);
 }

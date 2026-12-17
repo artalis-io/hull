@@ -114,7 +114,7 @@ int hl_release_sign_manifest(const void *manifest, size_t manifest_len,
  * @param[in]  path    Path to the hex secret-key file.
  * @param[out] out_sk  64-byte buffer, filled on success.
  * @return 0 on success, -1 on file I/O or parse error.
- * @warning Caller must `hull_secure_zero()` `out_sk` after use.
+ * @warning Caller must `hl_secure_zero()` `out_sk` after use.
  */
 int hl_release_load_secret_key(const char *path, uint8_t out_sk[64]);
 

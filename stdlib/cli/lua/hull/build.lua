@@ -383,6 +383,25 @@ end
 local AOT_WAMRC_FLAGS = {"--enable-shared-heap", "--bounds-checks=1",
                          "--stack-bounds-checks=1"}
 
+-- The flag sets to try, in order, for one target arch (#1311). wamrc targets
+-- the generic CPU of an arch by default; on x86-64 that is SSE2, and wamrc
+-- refuses a module that uses SIMD128 ("SIMD compatibility check failed"), so
+-- such a module shipped interpreter-only. A failed x86-64 compile is retried
+-- once with --cpu=x86-64-v2 (SSE4.2, every x86-64 server CPU since 2009 - SIMD
+-- code needs SSE4.1 anyway). Modules that compile for the generic CPU keep it:
+-- the CPU floor rises only for a module that needs it. aarch64 has NEON in its
+-- baseline. Each set is its own AOT cache key (the flags are in it).
+local function aot_flag_sets(arch)
+    local sets = { AOT_WAMRC_FLAGS }
+    if arch == "x86_64" then
+        local v2 = {}
+        for _, f in ipairs(AOT_WAMRC_FLAGS) do v2[#v2 + 1] = f end
+        v2[#v2 + 1] = "--cpu=x86-64-v2"
+        sets[2] = v2
+    end
+    return sets
+end
+
 -- WAMR picks its loader by these four bytes ("\0aot"), not by the file name,
 -- so AOT code saved as compute/<name>.wasm runs as AOT (round 7).
 local function has_aot_magic_data(data)
@@ -2827,14 +2846,21 @@ local function main()
                         local mem64 = is_memory64_wasm(wasm_path)
 
                         -- Cache lookup. Key folds in wasm content,
-                        -- arch, memory64 flag, and wamrc identity -
-                        -- anything that can change the AOT bytes.
-                        local key, hit
+                        -- arch, memory64 flag, wamrc identity and the
+                        -- flag set - anything that can change the AOT
+                        -- bytes. Every flag set this arch may use is
+                        -- looked up (a SIMD module is cached under the
+                        -- set with --cpu, #1311).
+                        local flag_sets = aot_flag_sets(arch)
+                        local hit
                         if cache_enabled then
-                            key = aot_cache.key(wasm_path, arch, mem64, wamrc_id,
-                                                  AOT_WAMRC_FLAGS)
-                            if key then
-                                hit = aot_cache.lookup(key, aot_path)
+                            for _, fs in ipairs(flag_sets) do
+                                local k = aot_cache.key(wasm_path, arch, mem64,
+                                                        wamrc_id, fs)
+                                if k and aot_cache.lookup(k, aot_path) then
+                                    hit = true
+                                    break
+                                end
                             end
                         end
 
@@ -2862,17 +2888,26 @@ local function main()
                             -- from the module's (memory i64) type. (There is no
                             -- --enable-memory64 flag in the vendored WAMR; passing
                             -- it prints usage and fails -- the #336 bug this fixes.)
-                            local wamrc_args = {wamrc, "--target=" .. arch}
-                            for _, f in ipairs(AOT_WAMRC_FLAGS) do
-                                wamrc_args[#wamrc_args + 1] = f
-                            end
-                            wamrc_args[#wamrc_args + 1] = "-o"
-                            wamrc_args[#wamrc_args + 1] = aot_path
-                            wamrc_args[#wamrc_args + 1] = wasm_path
                             print("hull build: AOT " .. rel ..
                                   " -> " .. arch ..
                                   (mem64 and " (memory64)" or ""))
-                            ok = tool.spawn(wamrc_args)
+                            local used_flags
+                            for si, fs in ipairs(flag_sets) do
+                                local wamrc_args = {wamrc, "--target=" .. arch}
+                                for _, f in ipairs(fs) do
+                                    wamrc_args[#wamrc_args + 1] = f
+                                end
+                                wamrc_args[#wamrc_args + 1] = "-o"
+                                wamrc_args[#wamrc_args + 1] = aot_path
+                                wamrc_args[#wamrc_args + 1] = wasm_path
+                                if si > 1 then
+                                    print("hull build: AOT " .. rel .. " -> " .. arch ..
+                                          ": retrying with " .. fs[#fs] ..
+                                          " (the module needs more than the generic CPU, e.g. SIMD)")
+                                end
+                                ok = tool.spawn(wamrc_args)
+                                if ok then used_flags = fs; break end
+                            end
                             -- An unpatched wamrc (no terminate-check stamp),
                             -- an older patched one (stamp version 1), or one
                             -- that ignored the bounds-check flags (audit 31):
@@ -2889,7 +2924,9 @@ local function main()
                                 unpatched_wamrc = true
                                 break
                             end
-                            if ok and cache_enabled and key then
+                            local key = ok and cache_enabled and used_flags and
+                                aot_cache.key(wasm_path, arch, mem64, wamrc_id, used_flags)
+                            if key then
                                 if aot_cache.store(key, aot_path) then
                                     cache_writes = cache_writes + 1
                                 end

@@ -7,6 +7,7 @@
  */
 
 #include "hull/cap/smtp_op.h"
+#include "hull/utils/secure_zero.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -26,17 +27,6 @@ static void  op_release(void *p) { if (smtp_op_test_free) smtp_op_test_free(p); 
 #define op_alloc(n)   malloc(n)
 #define op_release(p) free(p)
 #endif
-
-/* Volatile-memset scrub, mirroring smtp.c's smtp_secure_zero (static per file):
- * the store is through a volatile pointer so the compiler cannot elide it. */
-static void smtp_op_secure_zero(void *p, size_t n)
-{
-    if (!p || n == 0)
-        return;
-    volatile unsigned char *v = (volatile unsigned char *)p;
-    while (n--)
-        *v++ = 0;
-}
 
 /* strdup that maps NULL -> NULL (an omitted optional field stays omitted). */
 static char *dup_str(const char *s)
@@ -58,11 +48,11 @@ static void op_destroy(HlSmtpOp *op)
     if (!op)
         return;
     if (op->username)
-        smtp_op_secure_zero(op->username, strlen(op->username));
+        hl_secure_zero(op->username, strlen(op->username));
     if (op->password)
-        smtp_op_secure_zero(op->password, strlen(op->password));
+        hl_secure_zero(op->password, strlen(op->password));
     if (op->body)
-        smtp_op_secure_zero(op->body, strlen(op->body));
+        hl_secure_zero(op->body, strlen(op->body));
     op_release(op->username);
     op_release(op->password);
     op_release(op->body);

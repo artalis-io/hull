@@ -9,6 +9,7 @@
  */
 
 #include "hull/release.h"
+#include "hull/utils/secure_zero.h"
 #include "hull/cap/crypto.h"
 #include "utils/hex.h"
 
@@ -37,12 +38,6 @@ static size_t strip_trailing_ws(const char *buf, size_t len)
             break;
     }
     return len;
-}
-
-static void secure_zero(volatile void *p, size_t n)
-{
-    volatile unsigned char *q = (volatile unsigned char *)p;
-    while (n--) *q++ = 0;
 }
 
 /* ── Public API ────────────────────────────────────────────────────── */
@@ -90,7 +85,7 @@ int hl_release_verify_manifest_sig(const void *manifest, size_t manifest_len,
 
     int rc = hl_cap_crypto_ed25519_verify((const uint8_t *)manifest,
                                           manifest_len, sig, pk);
-    secure_zero(pk_buf, sizeof(pk_buf));
+    hl_secure_zero(pk_buf, sizeof(pk_buf));
     return rc == 0 ? 0 : -1;
 }
 
@@ -106,12 +101,12 @@ int hl_release_sign_manifest(const void *manifest, size_t manifest_len,
     int rc = hl_cap_crypto_ed25519_sign((const uint8_t *)manifest,
                                         manifest_len, secret_key, sig);
     if (rc != 0) {
-        secure_zero(sig, sizeof(sig));
+        hl_secure_zero(sig, sizeof(sig));
         return -1;
     }
 
     hl_hex_encode(sig, sizeof(sig), out_sig_hex, out_sig_hex_size);
-    secure_zero(sig, sizeof(sig));
+    hl_secure_zero(sig, sizeof(sig));
     return 0;
 }
 
@@ -130,19 +125,19 @@ int hl_release_load_secret_key(const char *path, uint8_t out_sk[64])
     int read_err = ferror(f);
     fclose(f);
     if (read_err) {
-        secure_zero(buf, sizeof(buf));
+        hl_secure_zero(buf, sizeof(buf));
         return -1;
     }
     buf[n] = '\0';
 
     size_t hex_len = strip_trailing_ws(buf, n);
     if (hex_len != 128) {
-        secure_zero(buf, sizeof(buf));
+        hl_secure_zero(buf, sizeof(buf));
         return -1;
     }
 
     int rc = hl_hex_decode(buf, hex_len, out_sk, 64) == 64 ? 0 : -1;
-    secure_zero(buf, sizeof(buf));
+    hl_secure_zero(buf, sizeof(buf));
     return rc;
 }
 

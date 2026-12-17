@@ -84,8 +84,11 @@ void hl_vfs_init(HlVfs *vfs, const HlEntry *entries, const char *root_dir);
  * @param root_dir    Filesystem root for dev-mode fallback, or NULL.
  * @param out_owned   Receives an opaque handle to free at teardown, or NULL when
  *                    the static base was borrowed. May be NULL to discard.
+ * @return 0, or -1 when the merged table cannot be built or SEALED read-only:
+ *         the caller must not run with it (H10). @p vfs then holds the static
+ *         base only, so a caller that only lists entries can still print them.
  */
-void hl_vfs_init_composed(HlVfs *vfs, const HlEntry *base,
+int hl_vfs_init_composed(HlVfs *vfs, const HlEntry *base,
                           const HlEntry *const *feat_arrays, size_t feat_count,
                           const char *root_dir, void **out_owned);
 

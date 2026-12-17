@@ -4330,6 +4330,37 @@ UTEST(hull_cap_gpu_helper, worker_sandbox_denies_home_and_network)
     mock_free(ctx);
 }
 
+/* H11: a thread that existed before the sandbox (as a GPU driver's would)
+ * is confined too: seccomp TSYNC, Landlock RESTRICT_SELF_TSYNC. The
+ * "probe_thread" hook starts one before the backend init and runs the probe
+ * on it after the sandbox. Where the kernel cannot reach it (Landlock below
+ * ABI 8), the sandbox must be reported partial (the server warns) - never
+ * claimed while that thread is unconfined. */
+UTEST(hull_cap_gpu_helper, worker_sandbox_covers_preexisting_threads)
+{
+    AGH_NEED_HELPER();
+    HlGpuBackend be;
+    HlVfs vfs;
+    HlGpuCtx *ctx = agh_ctx(&be, &vfs);
+    ASSERT_TRUE(ctx != NULL);
+    ASSERT_EQ(0, ach_start("probe_thread"));
+    HlGpuHelperStats a, b;
+    hl_gpu_helper_stats(&a);
+    int rc = hl_cap_gpu_compile(ctx, -1, "pt", AC_OTHER, strlen(AC_OTHER));
+    hl_gpu_helper_stats(&b);
+    if (b.unsandboxed == a.unsandboxed) {
+        /* Claimed sandboxed: the pre-existing thread was confined. */
+        EXPECT_EQ(HL_GPU_OK, rc);
+    } else {
+        printf("  helper: sandbox partial on this host (warned)\n");
+    }
+#ifdef __APPLE__
+    EXPECT_EQ(a.unsandboxed, b.unsandboxed);
+#endif
+    hl_gpu_helper_stop();
+    mock_free(ctx);
+}
+
 UTEST(hull_cap_gpu_helper, lost_supervisor_fails_closed)
 {
     AGH_NEED_HELPER();
