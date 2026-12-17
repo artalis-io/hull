@@ -13,6 +13,7 @@
 #include "utest.h"
 #include "hull/posture.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -326,6 +327,60 @@ UTEST(posture, binary_facts_of_the_test_binary)
     ASSERT_EQ(p.fd_status, -1);
 }
 
+#endif
+
+#if defined(__APPLE__) && !defined(__COSMOPOLITAN__)
+#include <mach-o/dyld.h>
+#include <sys/wait.h>
+
+/* Run a copy of this test binary re-signed with `codesign -o <opt>` in its
+ * print mode; return the predicate it printed, or -2. */
+static int hr_under(const char *opt)
+{
+    char self[4096];
+    uint32_t sz = sizeof self;
+    if (_NSGetExecutablePath(self, &sz) != 0) return -2;
+    char copy[] = "/tmp/hull_test_posture_hr_XXXXXX";
+    int fd = mkstemp(copy);
+    if (fd < 0) return -2;
+    close(fd);
+    unlink(copy);   /* cp onto mkstemp's 0600 file would keep it unexecutable */
+    char cmd[8192];
+    snprintf(cmd, sizeof cmd,
+             "cp '%s' '%s' && codesign -f -s - %s%s '%s' >/dev/null 2>&1 && "
+             "HL_POSTURE_PRINT_HR=1 '%s'", self, copy,
+             opt[0] ? "-o " : "", opt, copy, copy);
+    FILE *f = popen(cmd, "r");
+    int v = -2;
+    if (f) {
+        if (fscanf(f, "hr=%d", &v) != 1) v = -2;
+        pclose(f);
+    }
+    unlink(copy);
+    return v;
+}
+
+UTEST(posture, macos_hardened_runtime_is_cs_runtime)
+{
+    /* -o runtime sets CS_RUNTIME (and CS_HARD); -o hard sets CS_HARD alone,
+     * which the old check took for the Hardened Runtime. */
+    ASSERT_EQ(hr_under("runtime"), 1);
+    ASSERT_EQ(hr_under("hard"), 0);
+    ASSERT_EQ(hr_under(""), 0);
+}
+#endif
+
+/* Print mode for the macOS test above: a re-signed copy reports the
+ * predicate for its own signature. */
+#if defined(__APPLE__) && !defined(__COSMOPOLITAN__)
+__attribute__((constructor)) static void hr_print_mode(void)
+{
+    if (getenv("HL_POSTURE_PRINT_HR")) {
+        printf("hr=%d\n", hl_posture_macos_hardened_runtime());
+        fflush(stdout);
+        _exit(0);
+    }
+}
 #endif
 
 UTEST_MAIN();
