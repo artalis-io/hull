@@ -16,6 +16,14 @@ PASS=0; FAIL=0; SKIP=0
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
 skip() { echo "  SKIP: $1"; SKIP=$((SKIP + 1)); }
+# A probe missing from the build is a skip locally, a failure where the caller
+# built with the hooks and says so (CI: HULL_REQUIRE_TEST_HOOKS=1). A test step
+# that re-ran make without the hook flags relinked a hull without them, and
+# the gates were skipped silently.
+hook_missing() {
+    if [ "${HULL_REQUIRE_TEST_HOOKS:-0}" = 1 ]; then fail "$1 (HULL_REQUIRE_TEST_HOOKS=1)"
+    else skip "$1"; fi
+}
 
 if [ "$(uname -s)" != "Linux" ]; then
     echo "e2e_sandbox_gates: Linux only (skipped)"; exit 0
@@ -91,7 +99,7 @@ start "$PORT" || { fail "probe server did not start: $(tail -3 "$W/srv.$PORT.log
 if [ -n "$SPID" ]; then
     if [ "$(curl -s "http://127.0.0.1:$PORT/has")" != true ]; then
         kill "$SPID" 2>/dev/null; SPID=""
-        skip "MDWE probe needs make HL_SANDBOX_TEST_HOOKS=1"
+        hook_missing "MDWE probe needs make HL_SANDBOX_TEST_HOOKS=1"
     else
         got=$(curl -s "http://127.0.0.1:$PORT/mdwe")
         KREL=$(uname -r | awk -F. '{ printf "%d", $1 * 100 + $2 }')
@@ -162,7 +170,7 @@ else
         fail "scope server did not start: $(tail -3 "$W/scope.$P3.log")"; SPID=""
     elif [ "$(curl -s "http://127.0.0.1:$P3/has")" != true ]; then
         kill "$SPID" 2>/dev/null; SPID=""
-        skip "scope probes need make HL_SANDBOX_TEST_HOOKS=1"
+        hook_missing "scope probes need make HL_SANDBOX_TEST_HOOKS=1"
     else
         ABI=$(sed -n 's/.*landlock: abi \([0-9]*\).*/\1/p' "$W/scope.$P3.log" | head -1)
         if [ -z "$ABI" ] || [ "$ABI" -lt 6 ]; then

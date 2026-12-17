@@ -29,6 +29,7 @@
 
 #include "internal.h"
 
+#include "hull/keel_calls.h"
 #include "hull/utils/alloc.h"
 #include "hull/shared/async.h"
 #include "hull/cap/body.h"
@@ -296,8 +297,16 @@ static int mp_park_and_yield(lua_State *L, HlMpIter *it,
     /* Keel 3.x streaming-async: park and keep reading the request body; Keel
      * re-enters via the body reader's on_data. Replaces the pre-3.0 internal
      * conn->state = KL_HTTP_CONN_READING_BODY; kl_http_request_await_body is the
-     * public "park, keep reading" call added in 3.0.0-rc.2. */
-    kl_http_request_await_body(it->lua->active_req);
+     * public "park, keep reading" call added in 3.0.0-rc.2. A refusal (-1,
+     * nothing changed: keel_calls.h) means no on_data will come: undo the
+     * park and fail the read rather than yield for ever. The park did not
+     * fire inline: the stream state was checked above. */
+    if (hl_kl_await_body(it->lua->active_req) != 0) {
+        (void)hl_cap_multipart_park(it->wrapper, NULL, NULL);
+        cont->destroy(cont);
+        return luaL_error(L, "req:multipart(): the server refused to read more "
+                             "of the request body");
+    }
 
     return lua_yieldk(L, 0, kctx, kfunc);
 }

@@ -3014,14 +3014,30 @@ jobs:
           persist-credentials: false
           submodules: true
       # hull._test_sandbox (HL_SANDBOX_TEST_HOOKS) probes MDWE and an exec gain
-      # from inside a running app; a release build never has it.
-      - name: Build with the sandbox probe
-        run: make -j"$(nproc)" HL_SANDBOX_TEST_HOOKS=1
+      # from inside a running app; HULL_TEST_KEEL_REFUSE
+      # (HL_KEEL_REFUSE_TEST_HOOKS) makes Keel's await_body / send_response
+      # refuse. A release build has neither.
+      - name: Build with the sandbox probe and the Keel refusal hook
+        run: make -j"$(nproc)" HL_SANDBOX_TEST_HOOKS=1 HL_KEEL_REFUSE_TEST_HOOKS=1
       # A required kernel sandbox refuses to start without Landlock; MDWE is on
       # after phase 2 and an exec gain there is refused; a --no-sandbox control.
+      # The test steps pass the same flags as the build: without them make sees
+      # a different config, relinks build/hull without the hooks, and the
+      # probes were skipped (the MDWE and scope gates read "2 skipped" on main
+      # while the job passed). HULL_REQUIRE_TEST_HOOKS makes a missing hook a
+      # failure, never a skip.
       - name: Sandbox release gates
         timeout-minutes: 5
-        run: make e2e-sandbox-gates
+        env:
+          HULL_REQUIRE_TEST_HOOKS: "1"
+        run: make HL_SANDBOX_TEST_HOOKS=1 HL_KEEL_REFUSE_TEST_HOOKS=1 e2e-sandbox-gates
+      # A refused await_body fails the multipart read (500, never a hang or a
+      # truncated 200); a refused send_response is logged. Both runtimes.
+      - name: Keel refusals are handled
+        timeout-minutes: 3
+        env:
+          HULL_REQUIRE_TEST_HOOKS: "1"
+        run: make HL_SANDBOX_TEST_HOOKS=1 HL_KEEL_REFUSE_TEST_HOOKS=1 e2e-keel-refusals
 
   exec-broker-macos:
     needs: [classify]

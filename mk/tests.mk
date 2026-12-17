@@ -1988,6 +1988,12 @@ e2e-seatbelt: $(BUILDDIR)/hull
 # `make HL_SANDBOX_TEST_HOOKS=1`; skipped without it).
 e2e-sandbox-gates: $(BUILDDIR)/hull
 	sh tests/e2e_sandbox_gates.sh
+# A refused kl_http_request_await_body / send_response is handled
+# (include/hull/keel_calls.h; needs `make HL_KEEL_REFUSE_TEST_HOOKS=1`,
+# skipped without it).
+.PHONY: e2e-keel-refusals
+e2e-keel-refusals: $(BUILDDIR)/hull
+	HULL=$(BUILDDIR)/hull sh tests/e2e_keel_refusals.sh
 
 e2e-examples: $(BUILDDIR)/hull
 	RUNTIME=$(RUNTIME) sh tests/e2e_examples.sh

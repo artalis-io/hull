@@ -11,6 +11,7 @@
  */
 
 #include "log.h"
+#include "hull/keel_calls.h"
 #include "hull/runtime/js.h"      /* HlJS, KlHttpResponse, hl_js_make_response */
 #include "hull/shared/req_life.h"
 #include "hull/net_life.h"         /* hl_life_response: Keel's authority contract */
@@ -618,19 +619,19 @@ void hl_js_http_resume_send(struct HlJS *js, struct KlHttpConn *conn,
     hl_js_res_answered(js, res);   /* answered: its kept headers go */
     if (res && res->body_mode == KL_HTTP_BODY_STREAM)
         kl_http_response_end_stream(res);
-    kl_http_request_send_response(req);
+    (void)hl_kl_send_response_logged(req, "js resume");
 }
 
 void hl_js_http_resume_error_limit(struct HlJS *js, struct KlHttpConn *conn,
                                    struct KlHttpRequest *req, int limit)
 {
     js_error_response(js, kl_http_conn_response(conn), limit);
-    kl_http_request_send_response(req);
+    (void)hl_kl_send_response_logged(req, "js resume (limit)");
 }
 
 void hl_js_http_resume_error(struct HlJS *js, struct KlHttpConn *conn,
                              struct KlHttpRequest *req)
 {
     hl_js_http_error_response(js, kl_http_conn_response(conn));
-    kl_http_request_send_response(req);
+    (void)hl_kl_send_response_logged(req, "js resume (error)");
 }

@@ -1118,6 +1118,15 @@ HL_EXEC_TEST_HOOKS ?= 0
 ifeq ($(HL_EXEC_TEST_HOOKS),1)
   CFLAGS += -DHL_EXEC_TEST_HOOKS
 endif
+# The Keel refusal hook (include/hull/keel_calls.h): HULL_TEST_KEEL_REFUSE
+# makes every kl_http_request_await_body / send_response refuse, so Hull's
+# handling of a refusal is exercised end to end. Only with
+# `make HL_KEEL_REFUSE_TEST_HOOKS=1` (tests/e2e_keel_refusals.sh); never in a
+# release.
+HL_KEEL_REFUSE_TEST_HOOKS ?= 0
+ifeq ($(HL_KEEL_REFUSE_TEST_HOOKS),1)
+  CFLAGS += -DHL_KEEL_REFUSE_TEST_HOOKS
+endif
 # The sandbox release gates' probe (hull._test_sandbox, runtime/lua/async.c):
 # from inside a running app, reads PR_GET_MDWE and attempts an exec gain.
 # Only with `make HL_SANDBOX_TEST_HOOKS=1` (tests/e2e_sandbox_gates.sh);
@@ -2343,6 +2352,7 @@ BUILD_FINGERPRINT := \
   GPU=$(HL_ENABLE_GPU)|\
   GPU_HELPER_HOOKS=$(HL_GPU_HELPER_TEST_HOOKS)|\
   EXEC_HOOKS=$(HL_EXEC_TEST_HOOKS)|\
+  KEEL_REFUSE_HOOKS=$(HL_KEEL_REFUSE_TEST_HOOKS)|\
   ASAN_VENDOR=$(ASAN_VENDOR)|\
   SANDBOX_HOOKS=$(HL_SANDBOX_TEST_HOOKS)|\
   TUI=$(HL_ENABLE_TUI)|\
