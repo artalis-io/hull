@@ -103,6 +103,7 @@ INV-6  src/hull/commands/cache.c:hl_cmd_cache  # CLI subcommand output: Hull con
 INV-6  src/hull/commands/check.c:hl_cmd_check  # CLI subcommand output: Hull constants, the operator's argv / paths, Hull-encoded JSON (app text goes through hl_log_fputs_escaped)
 INV-6  src/hull/commands/dev.c:hl_cmd_dev  # CLI subcommand output: Hull constants, the operator's argv / paths, Hull-encoded JSON (app text goes through hl_log_fputs_escaped)
 INV-6  src/hull/commands/doctor.c:hl_cmd_doctor  # CLI subcommand output: Hull constants, the operator's argv / paths, Hull-encoded JSON (app text goes through hl_log_fputs_escaped)
+INV-6  src/hull/commands/doctor.c:doctor_security  # `hull doctor --security` text: Hull mechanism names, Hull-formatted details, the hex hash - no app or tree text
 INV-6  src/hull/commands/extract_manifest_js.c:hl_cmd_extract_manifest_js  # CLI subcommand output: Hull constants, the operator's argv / paths, Hull-encoded JSON (app text goes through hl_log_fputs_escaped)
 INV-6  src/hull/commands/feature.c:feature_cache_dir  # release / install output: Hull constants, asset names from the signed manifest, operator-supplied paths
 INV-6  src/hull/commands/feature.c:install_asset  # release / install output: Hull constants, asset names from the signed manifest, operator-supplied paths

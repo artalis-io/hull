@@ -389,4 +389,41 @@ UTEST(vfs, disk_gate_bad_arm_fails_closed)
     hl_vfs_disk_gate_reset();
 }
 
+/* H10: a table that cannot be sealed read-only is never used. The seal
+ * failure is injected by vfs_th.o (-DHL_VFS_TEST_HOOKS). */
+void hl_vfs_test_fail_next_seal(void);
+
+UTEST(vfs_h10, composed_table_seal_failure_is_fatal)
+{
+    static const HlEntry base[] = { {"a.lua", (const unsigned char *)"A", 1}, {0, 0, 0} };
+    static const HlEntry feat[] = { {"b.lua", (const unsigned char *)"B", 1}, {0, 0, 0} };
+    const HlEntry *const feats[] = { feat };
+    HlVfs vfs;
+    void *owned = (void *)1;
+
+    /* Sealed: both entries, an owned arena. */
+    ASSERT_EQ(hl_vfs_init_composed(&vfs, base, feats, 1, NULL, &owned), 0);
+    ASSERT_TRUE(owned != NULL);
+    ASSERT_TRUE(hl_vfs_find(&vfs, "b.lua") != NULL);
+    hl_vfs_composed_free(owned);
+
+    /* Seal fails: -1, no arena handed out, only the static base served. */
+    owned = (void *)1;
+    hl_vfs_test_fail_next_seal();
+    ASSERT_EQ(hl_vfs_init_composed(&vfs, base, feats, 1, NULL, &owned), -1);
+    ASSERT_TRUE(owned == NULL);        /* no arena handed out */
+    ASSERT_TRUE(hl_vfs_find(&vfs, "a.lua") != NULL);
+    ASSERT_TRUE(hl_vfs_find(&vfs, "b.lua") == NULL);
+}
+
+UTEST(vfs_h10, overlay_seal_failure_is_fatal)
+{
+    static const HlEntry gen[] = { {"./app.lua", (const unsigned char *)"x", 1} };
+    ASSERT_FALSE(hl_vfs_overlay_active());
+    hl_vfs_test_fail_next_seal();
+    ASSERT_EQ(hl_vfs_overlay_install(gen, 1), -1);
+    ASSERT_FALSE(hl_vfs_overlay_active());
+    ASSERT_TRUE(hl_vfs_overlay_find("app.lua") == NULL);
+}
+
 UTEST_MAIN();

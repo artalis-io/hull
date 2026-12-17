@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "hull/cap/ssh_policy.h"
+#include "hull/shared/secret_env.h"   /* hl_secret_env_get (H9) */
 #include "hull/cap/net_policy.h"
 #include "hull/utils/env_ref.h"   /* hl_env_ref: the "$VAR" parser hosts use */
 
@@ -41,7 +42,7 @@ static HlSshAuth from_reach(HlNetReach r, int tunnel)
  * to the shape of one Unix account name and nothing wider. */
 static const char *user_from_env(const char *var)
 {
-    const char *v = getenv(var);
+    const char *v = hl_secret_env_get(var);
     if (!v || !v[0]) return NULL;
     size_t n = 0;
     for (const unsigned char *p = (const unsigned char *)v; *p; p++, n++) {

@@ -114,7 +114,7 @@ Each step is independently shippable. (b) is the highest-leverage next move once
 
 Pure C command. Reads `<manifest>` (typically `hull.sha256`), signs with the Ed25519 private key from `<private_key>` (the `.key` file format produced by `hull keygen`), writes `<manifest>.sig` (hex-encoded, 128 chars + newline).
 
-Implementation: `src/hull/commands/sign_release.c`. Reuses `hl_cap_crypto_ed25519_sign()`. ~80 lines including key loading + hex encoding + `hull_secure_zero()` on the secret.
+Implementation: `src/hull/commands/sign_release.c`. Reuses `hl_cap_crypto_ed25519_sign()`. ~80 lines including key loading + hex encoding + `hl_secure_zero()` on the secret.
 
 Why a new command (vs reusing `sign-platform`): different signed object (raw manifest vs canonical JSON), different output format (hex vs JSON), different operational ownership (release engineer vs gethull.dev maintainer). Keeping them separate is cheaper than overloading.
 

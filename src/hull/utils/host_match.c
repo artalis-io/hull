@@ -356,6 +356,16 @@ int hl_host_match_any(const char *const *patterns, int n, const char *host)
     return 0;
 }
 
+/* How a "$VAR" is resolved: getenv unless a runner installed a lookup
+ * (hl_secret_env_capture installs hl_secret_env_get, so a declared secret
+ * is read from its sealed store after it left the environment - H9). */
+static HlHostEnvLookup g_env_lookup;
+
+void hl_host_match_set_env_lookup(HlHostEnvLookup fn)
+{
+    g_env_lookup = fn;
+}
+
 int hl_host_match_any_env_port(const char *const *patterns, int n,
                                const char *host, int port)
 {
@@ -366,7 +376,7 @@ int hl_host_match_any_env_port(const char *const *patterns, int n,
         /* "$VAR" / "${VAR}" resolves from the environment; anything else
          * (including a literal that merely contains '$') is matched as-is. */
         if (hl_env_ref(pat, var, sizeof var)) {
-            const char *v = getenv(var);
+            const char *v = g_env_lookup ? g_env_lookup(var) : getenv(var);
             if (v && v[0] && hl_host_match_port(v, host, port)) return 1;
         } else if (hl_host_match_port(pat, host, port)) {
             return 1;

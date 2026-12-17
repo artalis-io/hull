@@ -350,6 +350,13 @@ Grouped by purpose. Run `hull <cmd> --help` for full per-command flags.
 --require-kernel-sandbox
                      Refuse to start unless a kernel sandbox applies with
                      nothing DEGRADED (also HULL_REQUIRE_SANDBOX=1)
+--security-profile hardened
+                     Refuse to start unless every mechanism the hardened
+                     profile requires is observed in effect (also
+                     HULL_SECURITY_PROFILE=hardened; docs/security.md)
+--security-receipt-fd N
+                     Write the security receipt (one JSON object) to
+                     inherited descriptor N after phase 2
 --audit              Enable capability audit JSON logging
 --max-instructions N Override instruction limit (default 100m)
 --max-connections N  Max concurrent connections (default 256)
@@ -543,7 +550,7 @@ that's a bug:
    allowlist (max 32 entries).
 6. **No shell invocation in user code**. `tool.spawn()` is build-mode only
    (CLI tools), uses an explicit compiler allowlist, never `system()`/`popen()`.
-7. **Key material zeroed**. `hull_secure_zero()` (volatile memset) scrubs
+7. **Key material zeroed**. `hl_secure_zero()` (volatile memset) scrubs
    crypto material from stack buffers before return.
 8. **Instruction limits**. Lua via `lua_sethook(LUA_MASKCOUNT)`, JS via
    `JS_SetInterruptHandler`. Default 100M/req. Override with

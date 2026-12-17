@@ -16,6 +16,7 @@
  */
 
 #include "hull/sandbox.h"
+#include "hull/posture.h"
 #include "hull/shared/cache_dir.h"
 #include "hull/cap/fs_policy.h"    /* hl_fs_grant_is_state */
 #include "hull/cap/exec.h"
@@ -52,6 +53,23 @@
 #endif
 #include <time.h>      /* tzset (hl_sandbox_preload_tz) */
 #include <unistd.h>    /* isatty / STDIN_FILENO (controlling-terminal probe) */
+
+/* What phase 2 actually applied, for the security receipt
+ * (hl_sandbox_posture; docs/design/security_receipt.md). Set only at a
+ * successful return of hl_sandbox_apply. */
+static struct {
+    int applied;          /* 1 = hl_sandbox_apply returned 0 */
+    int kind;             /* 0 none, 1 Seatbelt, 2 Landlock + seccomp,
+                           * 3 seccomp only (degraded), 4 cosmo libc */
+    int landlock_abi;
+    int allow_bind;
+    int network_outbound;
+    int mdwe_supported;   /* 1, 0 (EINVAL: kernel < 6.3), -1 unknown */
+    int mdwe_on;          /* read back with PR_GET_MDWE */
+    /* PR_GET_DUMPABLE read back right after hl_sandbox_no_core_dumps set
+     * it, before phase 1 (whose filter refuses the read): -1 = not read. */
+    int dumpable;
+} g_sb_applied = { 0, 0, 0, 0, 0, -1, 0, -1 };
 
 /* Buffer size for cross-platform path resolution. Big enough to
  * hold any realpath() output (PATH_MAX-bound) and any reasonable
@@ -1107,6 +1125,72 @@ static int sb_supported(void) { return 0; }
 
 int hl_sandbox_kernel_available(void) { return sb_supported(); }
 
+#if defined(__APPLE__) && !defined(__COSMOPOLITAN__)
+/* 1 when Seatbelt confines @p pid (operation NULL, SANDBOX_FILTER_NONE). */
+extern int sandbox_check(pid_t pid, const char *operation, int type, ...);
+#endif
+
+void hl_sandbox_posture(HlPosture *p)
+{
+    int sup = sb_supported();
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+    if (g_sb_applied.dumpable >= 0)
+        hl_posture_set(p, HL_PM_DUMPABLE, 1, 1, g_sb_applied.dumpable == 0,
+                       g_sb_applied.dumpable == 0 ? "PR_SET_DUMPABLE 0"
+                                                  : "process is dumpable");
+    else
+        hl_posture_set(p, HL_PM_DUMPABLE, 1, 1, 0,
+                       "not set (--allow-core-dumps?)");
+#endif
+    if (!g_sb_applied.applied) {
+        hl_posture_set(p, HL_PM_SANDBOX_KERNEL, sup, sup, 0,
+                       "phase 2 not applied (--no-sandbox?)");
+        return;
+    }
+#if defined(__linux__) && !defined(__COSMOPOLITAN__)
+    char d[72];
+    const char *thr = hull_unveil_sync_mode == 1 ? "tsync"
+                    : hull_unveil_sync_mode == 2 ? "signal" : "single";
+    int ll = g_sb_applied.kind == 2;
+    if (ll)
+        snprintf(d, sizeof d, "landlock abi %d, threads %s%s",
+                 g_sb_applied.landlock_abi, thr,
+                 hull_unveil_unsynced_threads ? ", UNSYNCED threads" : "");
+    else
+        snprintf(d, sizeof d, "seccomp only (no Landlock)");
+    hl_posture_set(p, HL_PM_SANDBOX_KERNEL, 1, ll, ll &&
+                   hull_unveil_unsynced_threads == 0, d);
+    int bind_ok = g_sb_applied.allow_bind || hull_unveil_net_bind_handled;
+    int conn_ok = g_sb_applied.network_outbound || hull_unveil_net_connect_handled;
+    snprintf(d, sizeof d, "bind %s, connect %s",
+             hull_unveil_net_bind_handled ? "refused"
+             : g_sb_applied.allow_bind ? "granted" : "open",
+             hull_unveil_net_connect_handled ? "refused"
+             : g_sb_applied.network_outbound ? "granted" : "open");
+    hl_posture_set(p, HL_PM_SANDBOX_NET, 1, g_sb_applied.landlock_abi >= 4,
+                   ll && bind_ok && conn_ok, d);
+    int sc = hull_unveil_scope_abstract_unix_handled &&
+             hull_unveil_scope_signal_handled;
+    snprintf(d, sizeof d, "abstract-unix %s, signal %s",
+             hull_unveil_scope_abstract_unix_handled ? "scoped" : "open",
+             hull_unveil_scope_signal_handled ? "scoped" : "open");
+    hl_posture_set(p, HL_PM_SANDBOX_SCOPES, 1, g_sb_applied.landlock_abi >= 6,
+                   ll && sc, d);
+    hl_posture_set(p, HL_PM_MDWE, 1, g_sb_applied.mdwe_supported,
+                   g_sb_applied.mdwe_on,
+                   g_sb_applied.mdwe_on ? "refuse exec gain"
+                   : g_sb_applied.mdwe_supported == 0 ? "kernel < 6.3"
+                   : "not in effect");
+#elif defined(__APPLE__) && !defined(__COSMOPOLITAN__)
+    int on = g_sb_applied.kind == 1 && sandbox_check(getpid(), NULL, 0) == 1;
+    hl_posture_set(p, HL_PM_SANDBOX_KERNEL, 1, 1, on,
+                   on ? "seatbelt" : "seatbelt not reported by sandbox_check");
+#else
+    hl_posture_set(p, HL_PM_SANDBOX_KERNEL, 1, sup, g_sb_applied.kind == 4,
+                   "cosmo libc pledge/unveil (calling thread only)");
+#endif
+}
+
 int hl_sandbox_require_resolve(int flag, int no_sandbox, int allow_degraded,
                                int *out_required)
 {
@@ -1318,6 +1402,7 @@ int hl_sandbox_std_tty(int fd)
 /* Set once a pledge is in force: phase 1 or phase 2 succeeded on a pledge
  * host. Phase 2 sets it too - an embedder may skip the optional phase 1
  * (include/hull/embed.h), and SQLite's fchown no-op keys off it (audit 30). */
+
 static int g_pledged = 0;
 
 int hl_sandbox_pledged(void)
@@ -1360,6 +1445,9 @@ int hl_sandbox_no_core_dumps(void)
         log_warn("[sandbox] could not make the process non-dumpable");
         rc = -1;
     }
+    /* Read back for the security receipt: phase 1's filter refuses this
+     * prctl later, and nothing can make the process dumpable again. */
+    g_sb_applied.dumpable = prctl(PR_GET_DUMPABLE, 0, 0, 0, 0);
 #endif
     /* A cosmo APE on a Linux kernel gets only the core limit: cosmo's
      * libc does not declare prctl in this build mode. */
@@ -1698,6 +1786,10 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
                  policy->fs_read_count, policy->fs_write_count,
                  policy->network_outbound ? ", network-outbound" : "",
                  policy->allow_bind ? "allowed" : "refused");
+        g_sb_applied.applied = 1;
+        g_sb_applied.kind = 1;
+        g_sb_applied.allow_bind = policy->allow_bind;
+        g_sb_applied.network_outbound = policy->network_outbound;
         return 0;
     }
 #endif /* __APPLE__ */
@@ -2183,9 +2275,15 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
      * asked for dynamic code was refused above. pledge HULL PATCH 0008 admits
      * the prctl under the phase-1 filter. Kernels before 6.3 return EINVAL. */
     const char *mdwe = "unsupported";
-    if (prctl(PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN, 0L, 0L, 0L) == 0
-        && prctl(PR_GET_MDWE, 0L, 0L, 0L, 0L) == PR_MDWE_REFUSE_EXEC_GAIN)
-        mdwe = "on";
+    if (prctl(PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN, 0L, 0L, 0L) == 0) {
+        g_sb_applied.mdwe_supported = 1;
+        if (prctl(PR_GET_MDWE, 0L, 0L, 0L, 0L) == PR_MDWE_REFUSE_EXEC_GAIN) {
+            mdwe = "on";
+            g_sb_applied.mdwe_on = 1;
+        }
+    } else if (errno == EINVAL) {
+        g_sb_applied.mdwe_supported = 0;
+    }
 #endif
     if (pledge(promises, NULL) != 0) {
         log_error("[sandbox] pledge failed");
@@ -2262,6 +2360,15 @@ int hl_sandbox_apply(const HlSandboxPolicy *policy, const char *app_dir,
 #endif
     }
 
+    g_sb_applied.applied = 1;
+#if defined(__COSMOPOLITAN__)
+    g_sb_applied.kind = 4;
+#elif defined(__linux__)
+    g_sb_applied.kind = landlock_abi >= 1 ? 2 : 3;
+    g_sb_applied.landlock_abi = landlock_abi;
+#endif
+    g_sb_applied.allow_bind = policy->allow_bind;
+    g_sb_applied.network_outbound = policy->network_outbound;
     return 0;
 }
 

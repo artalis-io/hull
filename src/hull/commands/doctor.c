@@ -45,6 +45,8 @@
 #include "hull/tool.h"
 #include "hull/tools_install.h"
 #include "hull/sandbox.h"
+#include "hull/posture.h"
+#include "hull/shared/json_term_safe.h"
 #ifdef HL_ENABLE_HTTP_CLIENT
 #include "hull/commands/tools.h"
 #endif
@@ -1034,18 +1036,76 @@ void hl_doctor_collect_json(FILE *f)
 
 /* ── Handler ─────────────────────────────────────────────────────── */
 
+/* `hull doctor --security` (M3, docs/design/security_receipt.md): the
+ * security posture of THIS hull binary and host - what is compiled in and what
+ * the host supports. What is in effect is a property of a running app's
+ * process, after its phase-2 sandbox: read it from that app's receipt
+ * (--security-receipt-fd) or its "[security]" startup line. */
+static int doctor_security(int json)
+{
+    HlPosture p;
+    hl_posture_init(&p);
+    hl_posture_prepare(&p, 0, 1);
+    hl_posture_observe(&p);
+    int ksup = hl_sandbox_kernel_available();
+    hl_posture_set(&p, HL_PM_SANDBOX_KERNEL, 1, ksup, -1,
+                   ksup ? "available on this host" : "no kernel sandbox on this host");
+    if (json) {
+        char buf[8192];
+        int n = hl_posture_json(&p, HL_PROFILE_DEFAULT, buf, sizeof buf);
+        if (n < 0) return 1;
+        if (hl_json_fwrite_terminal_safe(stdout, buf, (size_t)n) != 0)
+            return 1;
+        fputc('\n', stdout);
+        return 0;
+    }
+    printf("Security posture (%s; this hull binary and host)\n",
+           hl_posture_platform_name(p.platform));
+    if (p.binary_sha256[0])
+        printf("  binary sha256: %s\n", p.binary_sha256);
+    printf("  hardened profile: %s\n",
+           hl_posture_platform_eligible(p.platform) ? "eligible build"
+                                                    : "NOT eligible on this build");
+    for (int i = 0; i < HL_PM_COUNT; i++) {
+        if (!hl_posture_applies(p.platform, (HlPostureId)i))
+            continue;
+        const HlPostureMech *m = &p.m[i];
+        const char *mark = m->activated == 1 ? "✓"
+                         : m->activated == 0 ? "✗" : "○";
+        int req = hl_posture_required(HL_PROFILE_HARDENED, p.platform, (HlPostureId)i);
+        printf("  %s %-24s %s%s\n", mark, hl_posture_name((HlPostureId)i),
+               m->activated < 0 ? "reported by a running app" : m->detail,
+               req ? "  [hardened]" : "");
+    }
+    printf("\nWhat is in effect is a running app's: start it with "
+           "--security-receipt-fd N\nfor the receipt, or "
+           "--security-profile hardened to refuse to start without it.\n");
+    return 0;
+}
+
 int hl_cmd_doctor(int argc, char **argv, const HlCommandEnv *env)
 {
     int json = 0;
     int tui  = 0;
     int fix  = 0;
+    int security = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--json") == 0)
             json = 1;
+        else if (strcmp(argv[i], "--security") == 0)
+            security = 1;
         else if (strcmp(argv[i], "--tui") == 0)
             tui = 1;
         else if (strcmp(argv[i], "--fix") == 0)
             fix = 1;
+    }
+
+    if (security) {
+        if (fix || tui) {
+            fprintf(stderr, "hull doctor: --security takes only --json\n");
+            return 2;
+        }
+        return doctor_security(json);
     }
 
     if (fix && json) {

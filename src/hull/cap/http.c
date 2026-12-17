@@ -8,6 +8,7 @@
  */
 
 #include "hull/cap/http.h"
+#include "hull/shared/secret_env.h"   /* hl_secret_env_get (H9) */
 #include "hull/shared/dispatch_meter.h"   /* excluded waits */
 #include "hull/cap/run_watchdog.h"     /* hl_run_deadline_clamp_ms (§6.2) */
 #include "hull/cap/audit.h"
@@ -92,7 +93,7 @@ int hl_http_url_denied(const HlHttpConfig *cfg, const char *url,
     char var[128];
     for (int i = 0; cfg && i < cfg->count && !ported; i++) {
         const char *pat = cfg->allowed_hosts[i];
-        if (pat && hl_env_ref(pat, var, sizeof var)) pat = getenv(var);
+        if (pat && hl_env_ref(pat, var, sizeof var)) pat = hl_secret_env_get(var);
         ported = pat && hl_host_pattern_has_port(pat);
     }
     size_t n = parsed.host_len < sizeof out->host - 1 ? parsed.host_len
@@ -114,7 +115,7 @@ int hl_http_url_denied(const HlHttpConfig *cfg, const char *url,
     for (int i = 0; cfg && i < cfg->count; i++) {
         const char *pat = cfg->allowed_hosts[i];
         if (!pat || !hl_env_ref(pat, var, sizeof var)) continue;
-        const char *v = getenv(var);
+        const char *v = hl_secret_env_get(var);
         if (v && v[0]) continue;
         snprintf(out->unset_ref, sizeof out->unset_ref, "%s", pat);
         break;

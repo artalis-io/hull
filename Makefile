@@ -1177,6 +1177,10 @@ CAP_OBJS += $(MAIN_SIGNAL_OBJ)
 # CAP_OBJS like host.
 STATE_DIR_OBJ := $(BUILDDIR)/state_dir.o
 CAP_OBJS += $(STATE_DIR_OBJ)
+# secret_env holds the manifest's declared secrets out of the environment
+# (shared/secret_env.h, H9); rides CAP_OBJS like state_dir.
+SECRET_ENV_OBJ := $(BUILDDIR)/secret_env.o
+CAP_OBJS += $(SECRET_ENV_OBJ)
 # http_unix checks and resolves manifest http.unix_sockets, the AF_UNIX
 # sockets an http+unix:// URL may dial (shared/http_unix.h, #1228): the
 # manifest's load check and the HTTP feature's dial paths. libc-only; rides
@@ -1219,6 +1223,14 @@ CAP_OBJS += $(DEV_LAST_ERROR_OBJ)
 # (shared/app_entry.h). libc-only; rides CAP_OBJS like host.
 APP_ENTRY_OBJ := $(BUILDDIR)/app_entry.o
 CAP_OBJS += $(APP_ENTRY_OBJ)
+# posture records the process's security posture, read back from the
+# kernel, writes the receipt and admits the `hardened` profile (M3;
+# shared/posture.h, docs/design/security_receipt.md). libc + the cap
+# SHA-256; rides CAP_OBJS like app_entry. HL_VENDOR_HARDENED is the build
+# fact the receipt reports: the vendored TUs got VENDOR_HARDEN's baseline.
+POSTURE_OBJ := $(BUILDDIR)/posture.o
+CAP_OBJS += $(POSTURE_OBJ)
+POSTURE_DEFS := $(if $(or $(HULL_DISABLE_HARDENING),$(COSMO)),,-DHL_VENDOR_HARDENED=1)
 # type_check finds the TypeScript compiler the app or the user installed and
 # reads its diagnostic line (`hull check --types`, `hull dev`;
 # shared/type_check.h). libc + host; rides CAP_OBJS like app_entry.
@@ -3504,6 +3516,8 @@ $(MAIN_SIGNAL_OBJ): $(SRCDIR)/hull/shared/main_signal.c $(INCDIR)/hull/shared/ma
 
 $(STATE_DIR_OBJ): $(SRCDIR)/hull/shared/state_dir.c $(INCDIR)/hull/shared/state_dir.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+$(SECRET_ENV_OBJ): $(SRCDIR)/hull/shared/secret_env.c $(INCDIR)/hull/shared/secret_env.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 $(HTTP_UNIX_OBJ): $(SRCDIR)/hull/shared/http_unix.c $(INCDIR)/hull/shared/http_unix.h $(INCDIR)/hull/shared/unix_path.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
@@ -3525,6 +3539,9 @@ $(DEV_LAST_ERROR_OBJ): $(SRCDIR)/hull/shared/dev_last_error.c $(INCDIR)/hull/sha
 
 $(APP_ENTRY_OBJ): $(SRCDIR)/hull/shared/app_entry.c $(INCDIR)/hull/shared/app_entry.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
+$(POSTURE_OBJ): $(SRCDIR)/hull/shared/posture.c $(INCDIR)/hull/posture.h $(INCDIR)/hull/cap/crypto.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(POSTURE_DEFS) $(INCLUDES) -c -o $@ $<
 
 $(TYPE_CHECK_OBJ): $(SRCDIR)/hull/shared/type_check.c $(INCDIR)/hull/shared/type_check.h $(INCDIR)/hull/shared/host.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
