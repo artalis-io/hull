@@ -28,6 +28,7 @@
  */
 
 #include "hull/shared/generation.h"
+#include "hull/shared/secret_env.h"   /* H9 */
 #include "hull/shared/app_entry.h"
 #include "hull/shared/term_escape.h"  /* hl_eprintf_line */
 #include "hull/app_context.h"
@@ -816,6 +817,11 @@ int hull_serve(int argc, char **argv)
     char ref_err[512];
     if (hl_manifest_check_env_refs(&manifest, ref_err, sizeof ref_err) != 0) {
         log_error("[hull:cli] %s", ref_err);
+        return cli_fail(ctx, rt, be, async_ctx, pool, &manifest, NULL, NULL);
+    }
+    /* H9: the declared secrets leave the environment (shared/secret_env.h). */
+    if (hl_secret_env_capture(manifest.secrets, manifest.secrets_count) != 0) {
+        log_error("[hull:cli] could not seal the manifest's secrets");
         return cli_fail(ctx, rt, be, async_ctx, pool, &manifest, NULL, NULL);
     }
     ShSealArena seal_arena;

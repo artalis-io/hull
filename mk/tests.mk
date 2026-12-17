@@ -801,6 +801,11 @@ $(BUILDDIR)/test_url: $(TESTDIR)/hull/test_url.c $(SRCDIR)/hull/utils/url.h $(SR
 $(BUILDDIR)/test_host: $(TESTDIR)/hull/test_host.c $(HOST_TH_OBJ) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(HOST_TH_OBJ) $(LDFLAGS)
 
+# The manifest's secrets out of the environment (H9): the store, host_match's
+# "$VAR" hook and the seal arena only.
+$(BUILDDIR)/test_secret_env: $(TESTDIR)/hull/test_secret_env.c $(SECRET_ENV_OBJ) $(HOST_MATCH_OBJ) $(SH_SEAL_ARENA_OBJ) | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(SECRET_ENV_OBJ) $(HOST_MATCH_OBJ) $(SH_SEAL_ARENA_OBJ) $(LDFLAGS)
+
 # The TypeScript compiler lookup + its diagnostic line (shared/type_check.c).
 $(BUILDDIR)/test_type_check: $(TESTDIR)/hull/test_type_check.c $(TYPE_CHECK_OBJ) $(HOST_OBJ) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(TYPE_CHECK_OBJ) $(HOST_OBJ) $(LDFLAGS)
@@ -1014,8 +1019,12 @@ $(BUILDDIR)/test_migrate: $(TESTDIR)/hull/test_migrate.c $(MIGRATE_OBJ) $(TEST_C
 		$(MIGRATE_OBJ) $(TEST_COMMON_LIBS) $(LDFLAGS)
 
 # VFS test - standalone module, no runtime deps
-$(BUILDDIR)/test_vfs: $(TESTDIR)/hull/test_vfs.c $(VFS_OBJ) $(PATH_NORM_OBJ) $(THREAD_AFFINITY_OBJ) $(SH_SEAL_ARENA_OBJ) | $(BUILDDIR)
-	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(VFS_OBJ) $(PATH_NORM_OBJ) $(THREAD_AFFINITY_OBJ) $(SH_SEAL_ARENA_OBJ) $(LDFLAGS)
+# vfs.c with its seal-failure hook (H10): test_vfs only.
+VFS_TH_OBJ := $(BUILDDIR)/vfs_th.o
+$(VFS_TH_OBJ): $(SRCDIR)/hull/vfs.c $(INCDIR)/hull/vfs.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) -DHL_VFS_TEST_HOOKS $(INCLUDES) -c -o $@ $<
+$(BUILDDIR)/test_vfs: $(TESTDIR)/hull/test_vfs.c $(VFS_TH_OBJ) $(PATH_NORM_OBJ) $(THREAD_AFFINITY_OBJ) $(SH_SEAL_ARENA_OBJ) | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(VFS_TH_OBJ) $(PATH_NORM_OBJ) $(THREAD_AFFINITY_OBJ) $(SH_SEAL_ARENA_OBJ) $(LDFLAGS)
 
 # Object emitter test - standalone (obj_emit.o + utest only). Validates the
 # ELF/Mach-O/COFF app_registry serialization structurally; the link+run
@@ -1451,8 +1460,8 @@ fuzz/fuzz_log_escape: fuzz/fuzz_log_escape.c $(SRCDIR)/hull/shared/cli_log.c $(V
 # cross-origin redirect-safe header list, each against a reference. Keel's
 # url.c is linked for real (the oracle compares with its parse); the request
 # functions are stubbed in the harness, so no Keel client / mbedTLS link.
-fuzz/fuzz_http_guard: fuzz/fuzz_http_guard.c fuzz/fuzz_http_guard_stubs.c fuzz/fuzz_meter_stubs.c $(SRCDIR)/hull/cap/http.c $(SRCDIR)/hull/cap/audit.c $(SRCDIR)/hull/utils/alloc.c $(SRCDIR)/hull/utils/host_match.c $(SRCDIR)/hull/shared/http_unix.c $(SRCDIR)/hull/shared/unix_path.c $(SH_JSON_DIR)/sh_json.c $(SH_ARENA_DIR)/sh_arena.c $(VENDDIR)/log.c/log.c vendor/keel/src/url.c vendor/keel/src/kl_cstr.c
-	$(CC) $(FUZZ_CFLAGS) -Ivendor/keel/include -Ivendor/keel/src -I$(VENDDIR)/log.c -o $@ $^
+fuzz/fuzz_http_guard: fuzz/fuzz_http_guard.c fuzz/fuzz_http_guard_stubs.c fuzz/fuzz_meter_stubs.c $(SRCDIR)/hull/cap/http.c $(SRCDIR)/hull/cap/audit.c $(SRCDIR)/hull/utils/alloc.c $(SRCDIR)/hull/utils/host_match.c $(SRCDIR)/hull/shared/http_unix.c $(SRCDIR)/hull/shared/unix_path.c $(SRCDIR)/hull/shared/secret_env.c $(VENDDIR)/sh_seal_arena/sh_seal_arena.c $(SH_JSON_DIR)/sh_json.c $(SH_ARENA_DIR)/sh_arena.c $(VENDDIR)/log.c/log.c vendor/keel/src/url.c vendor/keel/src/kl_cstr.c
+	$(CC) $(FUZZ_CFLAGS) -Ivendor/keel/include -Ivendor/keel/src -I$(VENDDIR)/log.c -I$(VENDDIR)/sh_seal_arena -o $@ $^
 
 # DSN redaction for error messages (cap/db_select.c, audits 9 / 10): the
 # password marker must never survive; bounds and truncation are checked at
@@ -2002,6 +2011,12 @@ e2e-cli-interrupt: $(BUILDDIR)/hull
 .PHONY: e2e-state-dir
 e2e-state-dir: $(BUILDDIR)/hull
 	HULL_BIN=$(BUILDDIR)/hull sh tests/e2e_state_dir.sh
+
+# A declared secret leaves the environment and "$VAR" still resolves, both
+# runners (H9, shared/secret_env.h).
+.PHONY: e2e-secret-env
+e2e-secret-env: $(BUILDDIR)/hull
+	HULL=$(BUILDDIR)/hull sh tests/e2e_secret_env.sh
 
 # Absolute, read-only fs grants (fs_policy.h HL_FS_ROOT_ABSOLUTE) under the
 # kernel sandbox, both runtimes.

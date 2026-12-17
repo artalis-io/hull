@@ -18,6 +18,7 @@
 #ifdef HL_ENABLE_MYSQL
 
 #include "hull/cap/db_backend.h"
+#include "hull/utils/secure_zero.h"
 #include "hull/cap/db_mysql.h"
 #include "hull/cap/mysql_conn.h"
 #include "hull/cap/mysqlwire.h"
@@ -210,14 +211,6 @@ static int sql_is_commit(const char *sql)
 {
     return my_sql_single_statement(sql) &&
            my_sql_txn_kind(sql) == HL_SQL_TXN_COMMIT;
-}
-
-static void scrub_free(char *s)
-{
-    if (!s) return;
-    volatile char *p = s;
-    while (*p) *p++ = 0;
-    free(s);
 }
 
 /* Before any use: replace a connection left out of step (HlMyConn.broken), as
@@ -734,7 +727,7 @@ static int mysql_open(void **out_ctx, const char *dsn, HlAllocator *alloc)
     if (!s) return -1;
     s->dsn = strdup(dsn);
     if (!s->dsn || my_connect(&s->conn, dsn) != 0) {
-        scrub_free(s->dsn);
+        hl_secure_free_str(s->dsn);
         free(s);
         return -1;
     }
@@ -747,7 +740,7 @@ static void mysql_close(HlDbHandle *h)
     if (!h || !h->ctx) return;
     HlDbMyCtx *s = h->ctx;
     hl_my_conn_close(&s->conn);
-    scrub_free(s->dsn);
+    hl_secure_free_str(s->dsn);
     free(s);
     h->ctx = NULL;
 }

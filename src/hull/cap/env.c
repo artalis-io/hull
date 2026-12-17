@@ -8,6 +8,7 @@
  */
 
 #include "hull/cap/env.h"
+#include "hull/shared/secret_env.h"   /* hl_secret_env_get (H9) */
 #include "hull/cap/audit.h"
 #include <stdlib.h>
 #include <string.h>
@@ -40,7 +41,7 @@ const char *hl_cap_env_get(const HlEnvConfig *cfg, const char *name)
     /* Check if the requested variable is in the allowlist */
     for (int i = 0; i < cfg->count; i++) {
         if (cfg->allowed[i] && strcmp(cfg->allowed[i], name) == 0) {
-            const char *val = getenv(name);
+            const char *val = hl_secret_env_get(name);   /* in env AND secrets */
             ShJsonWriter w = hl_audit_begin("env.get");
             audit_name(&w, name);
             sh_json_write_kv_string(&w, "result", val ? "ok" : "missing");

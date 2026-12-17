@@ -68,7 +68,11 @@ int hl_agent_vfs_ctx(HlAppContext *ctx, ShJsonBuf *out)
     /* stdlib = base U each composed runtime's stdlib (merged, sorted). */
     HlVfs stdlib_vfs;
     void    *stdlib_owned = NULL;
-    hl_platform_vfs_init(&stdlib_vfs, &stdlib_owned);
+    if (hl_platform_vfs_init(&stdlib_vfs, &stdlib_owned) != 0) {
+        /* H10: a table that cannot be sealed is not reported as Hull's. */
+        fprintf(stderr, "hull: could not build or seal the stdlib module table\n");
+        return -1;
+    }
     emit_entries(&w, stdlib_vfs.entries, NULL, "stdlib");
     hl_platform_vfs_dispose(stdlib_owned);
 
@@ -90,7 +94,11 @@ int hl_agent_vfs(const char *app_dir, ShJsonBuf *out)
     /* stdlib = base U each composed runtime's stdlib (merged, sorted). */
     HlVfs stdlib_vfs;
     void    *stdlib_owned = NULL;
-    hl_platform_vfs_init(&stdlib_vfs, &stdlib_owned);
+    if (hl_platform_vfs_init(&stdlib_vfs, &stdlib_owned) != 0) {
+        /* H10: a table that cannot be sealed is not reported as Hull's. */
+        fprintf(stderr, "hull: could not build or seal the stdlib module table\n");
+        return -1;
+    }
     emit_entries(&w, stdlib_vfs.entries, NULL, "stdlib");
     hl_platform_vfs_dispose(stdlib_owned);
 

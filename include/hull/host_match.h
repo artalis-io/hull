@@ -71,6 +71,12 @@ int hl_host_match_any(const char *const *patterns, int n, const char *host);
  * so it works whether or not the manifest was sealed. */
 int hl_host_match_any_env(const char *const *patterns, int n, const char *host);
 
+/* How a "$VAR" pattern is resolved. Unset (NULL), getenv. A runner installs
+ * hl_secret_env_get (shared/secret_env.h) once the manifest's secrets have
+ * left the environment (H9). Set before any thread starts. */
+typedef const char *(*HlHostEnvLookup)(const char *name);
+void hl_host_match_set_env_lookup(HlHostEnvLookup fn);
+
 /* hl_host_match_any_env for a destination on @p port: what every outbound
  * check calls (http / ws / smtp / ssh / db.open / kv.open). */
 int hl_host_match_any_env_port(const char *const *patterns, int n,
