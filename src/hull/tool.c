@@ -483,7 +483,11 @@ int hull_tool(const char *module, int argc, char **argv, const char *hull_exe)
     extern const HlEntry hl_app_entries[];
     HlVfs platform_vfs, app_vfs;
     void    *platform_vfs_owned = NULL;
-    hl_platform_vfs_init(&platform_vfs, &platform_vfs_owned);
+    if (hl_platform_vfs_init(&platform_vfs, &platform_vfs_owned) != 0) {
+        /* H10: the stdlib table could not be built or sealed read-only. */
+        fprintf(stderr, "hull: could not build or seal the stdlib module table\n");
+        return 1;
+    }
     hl_vfs_init(&app_vfs, hl_app_entries, app_dir ? app_dir : ".");
 
     HlLua lua;
