@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="hull_logo.svg" alt="Hull" width="480">
+  <a href="logo.png"><img src="logo-small.png" alt="Hull" width="200"></a>
 </p>
 
 # Hull
