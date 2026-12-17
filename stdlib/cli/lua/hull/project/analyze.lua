@@ -197,7 +197,10 @@ local function analyze_unprotected(root_in, opts)
                             diagnostics = { diag("project.unreadable", "cannot read source file", rel) } }
                     else
                         local entry = analyze_one(fe, row, src, rel, handles, ctx, units)
-                        if units[rel] then units[rel].status = entry.status end
+                        if units[rel] then
+                            units[rel].status = entry.status
+                            units[rel].language = row.language
+                        end
                         if hash and entry.status == "analyzed" then hashes[rel] = hash(src) end
                         per_source[#per_source + 1] = entry
                     end
@@ -360,6 +363,36 @@ function M.unit_scope(disc, path)
     local called, scope, ferr = pcall(r.frontend.scope, r.unit)
     if not called then return nil, diag("project.internal", "frontend scope raised: " .. tostring(scope), path) end
     return scope, ferr
+end
+
+-- Diagnostic hints for a single JS/TS unit. The caller supplies its reviewed
+-- global-name -> feature map. Absence of a hint never proves link-time absence.
+-- No traversal, module admission, manifest update or permission is implied.
+function M.feature_references(disc, path, features)
+    local scope, err = M.unit_scope(disc, path)
+    if not scope then return nil, err end
+    local language = disc._units[path].language
+    if language ~= "javascript" and language ~= "typescript" then
+        return nil, diag("project.operation_unsupported", "requires a JavaScript or TypeScript source", path)
+    end
+    if type(features) ~= "table" or type(scope.refs) ~= "table" or scope.ok ~= true then
+        return nil, diag("project.internal", "missing feature map or scope references", path)
+    end
+    local hints, unknown = {}, {}
+    for _, ref in ipairs(scope.refs) do
+        if ref.kind == "global" and ref.access == "read" then
+            local name = ref.name
+            if name == "globalThis" or name == "eval" or name == "Function" then
+                unknown[#unknown + 1] = { name = name, range = ref.range }
+            elseif features[name] then
+                hints[#hints + 1] = { name = name, feature = features[name], range = ref.range }
+            end
+        end
+    end
+    for _, range in ipairs(scope.dynamicImports or {}) do
+        unknown[#unknown + 1] = { name = "import", range = range }
+    end
+    return { path = path, candidates = hints, unknown = unknown }
 end
 
 -- analyze.type_erasure(disc, path) -> ({ spans, refusals }, nil) | (nil, Diagnostic). The

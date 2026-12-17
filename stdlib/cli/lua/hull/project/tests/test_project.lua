@@ -736,7 +736,7 @@ do
         t.frontend_scope = function(_, token, uid)
             track.scoped = track.units[uid]
             assert(token == 7)
-            return json.encode({ ok = true, bindings = {}, refs = track.refs or {} })
+            return json.encode({ ok = true, bindings = {}, refs = track.refs or {}, dynamicImports = track.imports })
         end
         t.frontend_erased_source = function(lang, token, unit_id)
             track.erased_src = track.units[unit_id]
@@ -786,6 +786,26 @@ do
         local _, e = analyze.unit_scope(disc, path)
         eq(e and e.code, "project.handle_invalid", "invalid unit path")
     end
+    local features = { fetch = "http-client", crypto = "crypto" }
+    trk.refs = {
+        { name = "fetch", kind = "global", access = "read", range = { start = 2, stop = 7 } },
+        { name = "fetch", kind = "closure", access = "read" },
+        { name = "fetch", kind = "local", access = "read" },
+        { name = "crypto", kind = "global", access = "write" },
+        { name = "globalThis", kind = "global", access = "read" }
+    }
+    trk.imports = { { start = 12, stop = 27 } }
+    local hints = analyze.feature_references(disc, "app.ts", features)
+    eq(#hints.candidates, 1, "only free value reads are candidates")
+    eq(hints.candidates[1].feature, "http-client", "feature hint supplied by caller")
+    eq(hints.candidates[1].range.start, 2, "reference byte range")
+    eq(#hints.unknown, 2, "global object and dynamic imports are unresolved")
+    eq(hints.unknown[2].name, "import", "import is unresolved even for a literal")
+    ok(not hints.grants and not hints.modules and not hints.hosts, "no permissions inferred")
+    local _, unsupported = analyze.feature_references(disc, "q.lua", features)
+    eq(unsupported.code, "project.operation_unsupported", "JS globals never classified in Lua")
+    trk.refs, trk.imports = {}, nil
+    eq(#analyze.feature_references(disc, "old.js", features).candidates, 0, "fresh JS unit")
     local res, err = analyze.type_erasure(disc, "app.ts")
     ok(res ~= nil and err == nil, "type_erasure resolves for a .ts source that declares nothing")
     eq(trk.erased, "app.ts", "type_erasure reached app.ts's own unit")
