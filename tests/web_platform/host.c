@@ -2,6 +2,7 @@
  * No application, OS sandbox, network loop or module imports needed.
  * SPDX-License-Identifier: AGPL-3.0-or-later */
 #include "internal.h"
+#include "hull/shared/req_life.h"
 #include "hull/stdlib_feature.h"
 #include "hull/vfs.h"
 #include <stdio.h>
@@ -91,6 +92,66 @@ static int signal_probe(HlJS *js, int abandon)
         "JSON.stringify({hit,settled:true})", "observe", 1);
 }
 
+/* Ordinary user-visible observers and continuations share an owner. The
+ * second live run witnesses settlement even when that owner has retired. */
+static int observer_probe(HlJS *js, int abandon)
+{
+    hl_js_run_tag_new(js);
+    uint64_t owner = js->entry_tag;
+    if (evaluate(js->ctx,
+        "var done=[], resolve, p=new Promise(r=>resolve=r);"
+        "p.then(()=>done.push('then'));"
+        "Promise.prototype.then.call(p,()=>done.push('borrowed'));"
+        "(async()=>{await p;done.push('await')})();"
+        "p.then(async()=>{await 0;done.push('asyncThen')});"
+        "p.finally(()=>done.push('finally'));"
+        "Promise.race([p]).then(()=>done.push('race'));"
+        "new Promise(r=>p.then(r)).then(()=>done.push('forward'));"
+        "p.then(x=>x).then(()=>done.push('chain'));"
+        "Promise.resolve({then:r=>p.then(r)}).then(()=>done.push('adopt'));",
+        "observers", 0)) return 1;
+    hl_js_run_jobs(js); /* attach the thenable before the terminal decision */
+    if (JS_IsJobPending(js->rt) || js->budget_tripped) return 1;
+    if (abandon) hl_js_run_tag_abandon(js, owner);
+    hl_js_run_tag_new(js);
+    if (evaluate(js->ctx, "p.then(()=>done.push('other'));resolve('gone');"
+                 "p.then(()=>done.push('late'));", "live", 0)) return 1;
+    hl_js_run_jobs(js);
+    if (JS_IsJobPending(js->rt) || js->budget_tripped) return 1;
+    const char *expected = abandon ? "late,other" :
+        "adopt,asyncThen,await,borrowed,chain,finally,forward,late,other,race,then";
+    char check[256];
+    snprintf(check, sizeof(check), "if(done.sort().join(',')!=='%s') throw Error(done);"
+             "JSON.stringify(done)", expected);
+    return evaluate(js->ctx, check, "witness", 1);
+}
+
+/* Link the real async wrapper independently of the CLI-only TUI stub. */
+static int tracking_probe(HlJS *js)
+{
+    hl_js_run_tag_new(js);
+    uint64_t other = js->entry_tag;
+    hl_js_run_tag_new(js);
+    HlReqLife life = { .live = 1, .terminal = HL_REQ_ACTIVE, .run_tag = js->entry_tag };
+    HlAsyncTeardown *head = js->base.async_live;
+    int failed = 0;
+    for (int i = 0; i < 4; i++) {
+        HlAsyncCtx op = {0};
+        js->active_life = i ? &life : NULL;
+        if (i == 3) life.terminal = HL_REQ_ABORTED;
+        JS_SetJobTag(js->rt, i == 2 ? other : js->entry_tag);
+        hl_js_async_track(js, &op);
+        if (js->base.async_live != &op.track || !op.track.stop) failed = 1;
+        if (i == 2)
+            printf("foreign tag attached to active life: %d\n", op.track.owner == &life);
+        else if (op.track.owner != (i == 1 ? &life : NULL)) failed = 1;
+        hl_async_teardown_unlink(&op.track);
+        if (js->base.async_live != head || op.track.pprev) failed = 1;
+    }
+    js->active_life = NULL;
+    return failed;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -107,7 +168,11 @@ int main(int argc, char **argv)
     Rejections r = {0};
     JS_SetHostPromiseRejectionTracker(js.rt, track, &r);
     int rc = 0;
-    if (!strcmp(argv[1], "--abandon") || !strcmp(argv[1], "--live")) {
+    if (!strcmp(argv[1], "--tracking")) {
+        rc = tracking_probe(&js);
+    } else if (!strcmp(argv[1], "--observers") || !strcmp(argv[1], "--retired")) {
+        rc = observer_probe(&js, !strcmp(argv[1], "--retired"));
+    } else if (!strcmp(argv[1], "--abandon") || !strcmp(argv[1], "--live")) {
         rc = signal_probe(&js, !strcmp(argv[1], "--abandon"));
     } else {
         hl_js_run_tag_new(&js);
