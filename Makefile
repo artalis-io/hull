@@ -1177,6 +1177,10 @@ CAP_OBJS += $(MAIN_SIGNAL_OBJ)
 # CAP_OBJS like host.
 STATE_DIR_OBJ := $(BUILDDIR)/state_dir.o
 CAP_OBJS += $(STATE_DIR_OBJ)
+# secret_env holds the manifest's declared secrets out of the environment
+# (shared/secret_env.h, H9); rides CAP_OBJS like state_dir.
+SECRET_ENV_OBJ := $(BUILDDIR)/secret_env.o
+CAP_OBJS += $(SECRET_ENV_OBJ)
 # http_unix checks and resolves manifest http.unix_sockets, the AF_UNIX
 # sockets an http+unix:// URL may dial (shared/http_unix.h, #1228): the
 # manifest's load check and the HTTP feature's dial paths. libc-only; rides
@@ -3503,6 +3507,8 @@ $(MAIN_SIGNAL_OBJ): $(SRCDIR)/hull/shared/main_signal.c $(INCDIR)/hull/shared/ma
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 $(STATE_DIR_OBJ): $(SRCDIR)/hull/shared/state_dir.c $(INCDIR)/hull/shared/state_dir.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+$(SECRET_ENV_OBJ): $(SRCDIR)/hull/shared/secret_env.c $(INCDIR)/hull/shared/secret_env.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 $(HTTP_UNIX_OBJ): $(SRCDIR)/hull/shared/http_unix.c $(INCDIR)/hull/shared/http_unix.h $(INCDIR)/hull/shared/unix_path.h | $(BUILDDIR)

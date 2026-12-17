@@ -9,6 +9,18 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **Declared secrets leave the environment (H9).** A `"$VAR"` reference was resolved with `getenv`
+  at every use, so every variable in the manifest's `secrets` stayed in the process's environment
+  block for its whole life. Once the manifest is known, each runner (the server, the `app.main`
+  runner, the app context behind `hull test` / `hull agent`) now copies the declared secrets into a
+  sealed, read-only store excluded from core dumps (`MADV_DONTDUMP` on Linux), overwrites their
+  values inside the environment block and unsets them (`shared/secret_env.c`). Every resolver reads
+  through `hl_secret_env_get`: `hosts` / `databases.dynamic.hosts` / `kv` (through a lookup hook in
+  `host_match`), `databases.named` / `.internal`, the HTTP client's host checks, the ssh user, and `env.get`
+  for a name in both lists. A failure to seal the store stops the runner. `tests/e2e_secret_env.sh`
+  (`make e2e-secret-env`, in CI) checks a `"$VAR"` DSN still resolves on both runners after the
+  scrub; `test_secret_env` checks the bytes are overwritten and `getenv` no longer finds them.
+
 - **The GPU compile helper's sandbox covers every thread (H11).** Its worker initialises the GPU
   backend before it confines itself, and a driver may start threads of its own; the seccomp filter
   (`prctl`) and the Landlock domain covered only the calling thread. It now installs seccomp with

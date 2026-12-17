@@ -211,6 +211,10 @@ jobs:
         timeout-minutes: 3
         run: make e2e-state-dir
 
+      - name: Declared secrets leave the environment; "$VAR" still resolves (H9)
+        timeout-minutes: 3
+        run: make e2e-secret-env
+
       - name: Absolute read-only fs grants under the sandbox
         timeout-minutes: 3
         run: make e2e-fs-absolute
