@@ -763,7 +763,12 @@ int hl_app_context_init(HlAppContext **out, const HlAppContextOpts *opts)
      * stdlib with each composed runtime's stdlib (via hl_stdlib_feature_entries);
      * in a base build with no runtime feature it borrows the static base. */
     hl_vfs_init(&ctx->app_vfs, hl_app_entries, ctx->app_dir_copy);
-    hl_platform_vfs_init(&ctx->platform_vfs, &ctx->platform_vfs_owned);
+    if (hl_platform_vfs_init(&ctx->platform_vfs, &ctx->platform_vfs_owned) != 0) {
+        /* H10: the stdlib table could not be built or sealed read-only. */
+        log_error("[app-context] could not build or seal the stdlib module table");
+        hl_app_context_free(ctx);
+        return -1;
+    }
 
 #ifdef HL_ENABLE_DB
     /* Run migrations (fail on error to prevent starting with broken schema) */

@@ -9,6 +9,15 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **A module table that cannot be sealed read-only is never used (H10).** The composed stdlib
+  module table and the pipeline-generation overlay decide which code the loaders run; when
+  `mprotect` failed to seal either, Hull logged a warning and ran with the table writable. Both now
+  fail closed, as every other seal failure already did: `hl_vfs_init_composed` /
+  `hl_platform_vfs_init` return -1 and every caller (the app context, tool mode, JS manifest
+  extraction, the agent's VFS listing) stops, and the overlay is not installed (the app does not
+  start). The composed table's allocation and size-overflow paths, which quietly fell back to the
+  base table without the composed stdlib modules, fail closed too. Unit-tested through an injected
+  seal failure (`vfs_th.o`, `-DHL_VFS_TEST_HOOKS`).
 - **`--linker=lld-static` makes a static PIE.** The direct `ld.lld` link (Tier B) produced a
   fixed-address static image, the one `hull build` path without ASLR (H5 had left it as a
   follow-up). It now links `-static -pie --no-dynamic-linker` with musl's `rcrt1.o`, keeping full
