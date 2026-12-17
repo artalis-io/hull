@@ -733,6 +733,11 @@ do
                 refusals = { { severity = "error", code = "ts.unsupported", message = "m",
                                range = { start = 1, stop = 5, line = 1, col = 1 } } } })
         end
+        t.frontend_scope = function(_, token, uid)
+            track.scoped = track.units[uid]
+            assert(token == 7)
+            return json.encode({ ok = true, bindings = {}, refs = track.refs or {} })
+        end
         t.frontend_erased_source = function(lang, token, unit_id)
             track.erased_src = track.units[unit_id]
             if track.units[unit_id] == "lib/a.mts" then
@@ -772,6 +777,15 @@ do
     for _, d in ipairs(disc.diagnostics) do if d.path == "v.tsx" then tsx_msg = d.message end end
     ok(tsx_msg and tsx_msg:find("TSX", 1, true), "the .tsx diagnostic names TSX")
 
+    ok(analyze.unit_scope(disc, "app.ts") ~= nil, "TS scope without a declaration")
+    eq(trk.scoped, "app.ts", "scope selects exact TS unit")
+    ok(analyze.unit_scope(disc, "old.js") ~= nil, "JS scope without a declaration")
+    eq(trk.scoped, "old.js", "scope selects exact JS unit")
+    ok(analyze.unit_scope(disc, "q.lua") ~= nil, "Lua scope by path")
+    for _, path in ipairs({ "v.tsx", "./app.ts", 1 }) do
+        local _, e = analyze.unit_scope(disc, path)
+        eq(e and e.code, "project.handle_invalid", "invalid unit path")
+    end
     local res, err = analyze.type_erasure(disc, "app.ts")
     ok(res ~= nil and err == nil, "type_erasure resolves for a .ts source that declares nothing")
     eq(trk.erased, "app.ts", "type_erasure reached app.ts's own unit")
@@ -794,6 +808,8 @@ do
     eq(es_js and es_js.code, "project.operation_unsupported", "a .js source reports erased_source unsupported")
     analyze.close(disc)
     local _, es_closed = analyze.erased_source(disc, "app.ts")
+    local _, closed = analyze.unit_scope(disc, "app.ts")
+    eq(closed and closed.code, "project.frontend_closed", "unit scope requires an open lease")
     eq(es_closed and es_closed.code, "project.frontend_closed", "erased_source is refused after close")
     local _, e_closed = analyze.type_erasure(disc, "app.ts")
     eq(e_closed and e_closed.code, "project.frontend_closed", "type_erasure is refused after close")
@@ -801,6 +817,8 @@ do
     local dflt = analyze.analyze("t")
     _G.tool = nil
     local _, e_nr = analyze.type_erasure(dflt, "app.ts")
+    local _, absent = analyze.unit_scope(dflt, "app.ts")
+    eq(absent and absent.code, "project.frontend_not_retained", "unit scope requires retained discovery")
     eq(e_nr and e_nr.code, "project.frontend_not_retained", "type_erasure needs a retained discovery")
     local blob = json.encode(require("hull.project.projection").project(dflt))
     ok(not blob:find("_units", 1, true), "projection drops the per-source unit table")
