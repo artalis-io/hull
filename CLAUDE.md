@@ -2851,7 +2851,11 @@ it with `--no-sandbox`, `--allow-degraded-sandbox`, `--allow-core-dumps` and on 
 implies `--require-kernel-sandbox`) refuses to start, before the watchdog / pool threads, any
 request or `app.main`, unless `hl_posture_admit` (pure) finds every mechanism profile version
 `HL_PROFILE_HARDENED_VERSION` requires activated - unknown counts as missing; MDWE only where the
-kernel has it; the signature only with the platform layer verified. A protection added to phase 2
+kernel has it; the signature only with the platform layer verified; on aarch64 / x86_64 the BTI /
+CET ELF MARKING (`binary.bti_marking` / `binary.cet_marking`), never the activation (`bti.active`
+/ `cet.shstk_active`, reported only) - so the Ubuntu-built `hull-linux-aarch64`, unmarked, cannot run
+`hardened`. The seccomp claim covers exactly the threads step 1 opened and step 2 re-read, and is
+unverified when the kernel's `Threads:` count differs (a thread started after step 1). A protection added to phase 2
 is reported through `hl_sandbox_posture` and, once required, bumps the profile version. Covered by
 `test_posture` (seccomp counted only when every thread carries it) and `tests/e2e_security_profile.sh`
 (`make e2e-security-profile`, both runners, CI `build` matrix).

@@ -44,9 +44,22 @@ make Hull refuse to run when it fell short.
    (`pread` at offset 0 regenerates a `/proc` file), then closes them. No
    kernel grant is added for this. The dumpable flag is read back by
    `hl_sandbox_no_core_dumps` right after it sets it (before phase 1), MDWE by
-   phase 2 right after it sets it. A thread started after phase 2 inherits
-   the filter and the domain, so the threads that existed at phase 2 are the
-   ones to check.
+   phase 2 right after it sets it.
+
+   **Which threads the seccomp claim covers.** Exactly the ones it checked:
+   every thread step 1 opened that is still alive at step 2, each re-read.
+   Step 2 also reads the kernel's own count (`Threads:` in
+   `/proc/self/status`) and requires it to equal the number checked. A thread
+   started after step 1 - in the window before phase 2, or after it - has no
+   status file there, so it makes `seccomp` unverified (not activated), and
+   the detail says `1 of 2 threads checked (UNSEEN threads)`; it is never
+   silently left out. Admission runs before the runner releases the watchdog
+   and the worker pool, so no legitimate thread starts between phase 2 and
+   step 2. (Landlock's own coverage of the threads present at phase 2 is
+   `hull_unveil_unsynced_threads`, counted by the polyfill at `unveil(NULL,
+   NULL)`; `sandbox.kernel` is not activated while it is non-zero.)
+   `test_posture` covers both: a filter without TSYNC on a second thread, and
+   a TSYNC filter on a thread started after step 1.
 
 2. **A startup record.** After phase 2 every runner logs one INFO line,
    `[security] profile=<p> ...`, naming each mechanism's state, and the
@@ -104,18 +117,32 @@ Required on Linux (native build):
 | `mdwe` | on, where the kernel supports it (>= 6.3) |
 | `policy.sealed` | the manifest arena sealed read-only |
 | `binary.pie`, `binary.relro`, `binary.bind_now` | present in the main object |
-| `binary.cet` (x86_64) / `binary.bti` (aarch64) | the GNU property note marks the binary |
+| `binary.cet_marking` (x86_64) / `binary.bti_marking` (aarch64) | the ELF is MARKED: its GNU property note carries IBT + SHSTK / BTI. This is the marking, read from the binary; whether the CPU and libc then turn the protection on is a different check (`cet.shstk_active` / `bti.active`, reported, not required) |
 | `vendor.hardened` | the vendored TUs got `VENDOR_HARDEN` (a build fact, `HL_VENDOR_HARDENED`) |
 | `signature` | `--verify-sig` passed for both the app and the platform layer; under `--no-verify-platform` the app layer alone does not count (the profile asks for a signed release) |
 
 Required on macOS: `sandbox.kernel` (Seatbelt, observed with `sandbox_check`),
 `core_limit`, `policy.sealed`, `binary.pie`, `vendor.hardened`, `signature`.
 
-A binary linked against Ubuntu's crt objects carries no BTI property (the
-linker ANDs the notes, and those objects have none), so on aarch64 it reports
-`binary.bti` off and cannot meet `hardened` until it is linked with a
-toolchain whose startup files are marked (M2 closure: Fedora 41's are). This
-is the profile working as intended, not a reason to drop the requirement.
+**The ARM64 rule, stated plainly.** Version 1 requires the BTI MARKING
+(`binary.bti_marking`) and does not require BTI ACTIVATION (`bti.active`).
+Two separate checks: the marking is a property of the file the build
+produced, the activation one of the CPU, kernel and libc it runs on. The
+marking is required because without it activation is impossible on any host,
+and the build is the part Hull controls.
+
+Consequence: a binary linked against Ubuntu's crt objects carries no BTI
+property (the linker ANDs the notes, and those objects have none). **The
+current release `hull-linux-aarch64` (built on `ubuntu-24.04-arm`), and apps it
+builds there, cannot run under `hardened`**: startup refuses with
+`[security] hardened profile: binary.bti_marking not in effect (ELF not
+marked: gnu property bti=0 pac=0)`. It becomes eligible once the release is
+linked with marked startup files (M2 closure: Fedora 41's are); no Hull
+change is needed for that, and the requirement is not relaxed to fit the
+current toolchain. (`pac=0` is the GNU property bit, also an AND over every
+object; the binary's PAC code generation is unaffected, see the M2 closure.)
+The x86_64 rule is the same: `binary.cet_marking` (IBT + SHSTK in the note)
+is required, `cet.shstk_active` is not.
 
 Never eligible: a cosmo APE (its libc sandbox confines the calling thread
 only and enforces nothing outside Linux/OpenBSD), Windows, any host without a
@@ -125,7 +152,7 @@ Reported, not required in version 1:
 
 | Mechanism | Why not required yet |
 |---|---|
-| `cet.shstk` / `bti` activation | needs a libc that enables it; no qualification host's does (assessment H1) |
+| `cet.shstk_active` / `bti.active` (activation, not the marking) | needs a CPU, kernel and libc that enable it; no qualification host's does (assessment H1) |
 | `policy.mseal` | not implemented (M4, N1) |
 | `macos.hardened_runtime` | not implemented (M6, N6) |
 

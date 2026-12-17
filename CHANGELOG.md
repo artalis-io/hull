@@ -193,7 +193,9 @@ release-artifact layout).
   request or `app.main`, unless every mechanism profile version 1 requires is in effect, naming each
   missing one; it implies `--require-kernel-sandbox`, contradicts `--no-sandbox`,
   `--allow-degraded-sandbox` and `--allow-core-dumps`, needs `--verify-sig` with the platform layer
-  verified, and is refused on a cosmo APE. Design: `docs/design/security_receipt.md`; tests:
+  verified, and is refused on a cosmo APE. On aarch64 it requires the BTI ELF marking (not BTI
+  activation), so the current Ubuntu-built `hull-linux-aarch64` cannot use it: it refuses naming
+  `binary.bti_marking`. Design: `docs/design/security_receipt.md`; tests:
   `test_posture` (including seccomp counted only when every thread has it),
   `tests/e2e_security_profile.sh` (`make e2e-security-profile`, both runners).
 

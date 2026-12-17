@@ -661,9 +661,17 @@ Not required yet, only reported: `mseal` (M4), the macOS Hardened Runtime
 (M6) and shadow-stack / BTI activation (the libc decides). The receipt is
 self-reported, so it is evidence for operators and CI, not attestation.
 
-Note: binaries linked against Ubuntu's crt objects carry no BTI property, so
-they cannot meet `hardened` on aarch64 (the receipt reports `binary.bti`
-off); see the M2 closure notes.
+**ARM64: the marking is required, the activation is not.** `binary.bti_marking`
+(the ELF's GNU property note carries BTI) is required on aarch64;
+`bti.active` (the CPU, kernel and libc turned it on) is only reported. A
+binary linked against Ubuntu's crt objects has no BTI marking, because those
+objects carry none and the linker ANDs the notes. So **the current release
+`hull-linux-aarch64`, built on Ubuntu, cannot use the hardened profile**: it
+refuses to start with `[security] hardened profile: binary.bti_marking not in
+effect (ELF not marked: gnu property bti=0 pac=0)`. It becomes eligible once
+the release is linked against marked startup files; the requirement is not
+relaxed for the current toolchain. x86_64 has the same split:
+`binary.cet_marking` required, `cet.shstk_active` reported.
 
 On those hosts the **C capability layer is the boundary**: the manifest's
 fs/env/hosts gates, checked in C before every operation, exactly as on any

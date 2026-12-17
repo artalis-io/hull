@@ -107,6 +107,14 @@ else
     if [ "$ELIG" = True ]; then
         [ "$NAMED" = "$MISSING" ] && pass "refusal names exactly the receipt's missing list ($NAMED)" \
             || fail "refusal list" "named='$NAMED' receipt='$MISSING'"
+        # A missing ELF marking (the Ubuntu-built aarch64 case) is named as
+        # the marking, not as an inactive protection.
+        case " $MISSING " in
+            *_marking*)
+                grep -q 'hardened profile: binary\.[a-z]*_marking not in effect (ELF not marked' "$work/h.log" \
+                    && pass "a missing ELF marking is named as such" \
+                    || fail "marking refusal text" "$(grep _marking "$work/h.log" | head -1)" ;;
+        esac
     else
         grep -q 'not eligible' "$work/h.log" && pass "ineligible build refused" \
             || fail "ineligible refusal" "$(tail -2 "$work/h.log")"

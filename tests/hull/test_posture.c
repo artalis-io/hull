@@ -257,17 +257,19 @@ static void *idle_thread(void *arg)
     return NULL;
 }
 
-/* In a child: start a second thread, prepare the posture (step 1 opens both
- * threads' status files), install an allow-all seccomp filter with or
- * without TSYNC, observe. Exit 10 + activated. */
-static int seccomp_child(int tsync)
+/* In a child: start a second thread - before step 1 (it opens both threads'
+ * status files) or, with @p late, after it, in the window before the sandbox -
+ * install an allow-all seccomp filter with or without TSYNC, observe.
+ * Exit 10 + activated. */
+static int seccomp_child(int tsync, int late)
 {
     int stop = 0;
     pthread_t t;
-    if (pthread_create(&t, NULL, idle_thread, &stop) != 0) return 1;
+    if (!late && pthread_create(&t, NULL, idle_thread, &stop) != 0) return 1;
     HlPosture p;
     hl_posture_init(&p);
     hl_posture_prepare(&p, 1, 0);
+    if (late && pthread_create(&t, NULL, idle_thread, &stop) != 0) return 1;
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return 2;
     struct sock_filter f[] = { BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW) };
     struct sock_fprog prog = { 1, f };
@@ -278,13 +280,16 @@ static int seccomp_child(int tsync)
     __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
     pthread_join(t, NULL);
     if (p.m[HL_PM_NO_NEW_PRIVS].activated != 1) return 4;
+    /* The claim names the set it checked. */
+    if (late && !strstr(p.m[HL_PM_SECCOMP].detail, "1 of 2 threads checked")) return 5;
+    if (!late && !strstr(p.m[HL_PM_SECCOMP].detail, "2 of 2 threads checked")) return 6;
     return 10 + p.m[HL_PM_SECCOMP].activated;
 }
 
-static int run_child(int tsync)
+static int run_child(int tsync, int late)
 {
     pid_t pid = fork();
-    if (pid == 0) _exit(seccomp_child(tsync));
+    if (pid == 0) _exit(seccomp_child(tsync, late));
     int st = 0;
     if (pid < 0 || waitpid(pid, &st, 0) != pid || !WIFEXITED(st)) return -1;
     return WEXITSTATUS(st);
@@ -293,9 +298,17 @@ static int run_child(int tsync)
 UTEST(posture, seccomp_counts_only_when_every_thread_has_it)
 {
     /* Without TSYNC the second thread has no filter: not activated. */
-    ASSERT_EQ(run_child(0), 10);
+    ASSERT_EQ(run_child(0, 0), 10);
     /* With TSYNC both do. */
-    ASSERT_EQ(run_child(1), 11);
+    ASSERT_EQ(run_child(1, 0), 11);
+}
+
+UTEST(posture, seccomp_unverified_when_a_thread_starts_after_step_1)
+{
+    /* A thread started between step 1 and the sandbox gets the TSYNC filter,
+     * but step 1 never saw it: the claim must not cover a thread it did not
+     * check, so it reads not activated ("1 of 2 threads checked"). */
+    ASSERT_EQ(run_child(1, 1), 10);
 }
 
 UTEST(posture, binary_facts_of_the_test_binary)

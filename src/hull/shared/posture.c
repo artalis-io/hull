@@ -61,8 +61,8 @@ static const char *const NAMES[HL_PM_COUNT] = {
     [HL_PM_BIN_RELRO]              = "binary.relro",
     [HL_PM_BIN_BIND_NOW]           = "binary.bind_now",
     [HL_PM_BIN_NX_STACK]           = "binary.nx_stack",
-    [HL_PM_BIN_CET]                = "binary.cet",
-    [HL_PM_BIN_BTI]                = "binary.bti",
+    [HL_PM_BIN_CET]                = "binary.cet_marking",
+    [HL_PM_BIN_BTI]                = "binary.bti_marking",
     [HL_PM_SHSTK_ACTIVE]           = "cet.shstk_active",
     [HL_PM_BTI_ACTIVE]             = "bti.active",
     [HL_PM_VENDOR_HARDENED]        = "vendor.hardened",
@@ -428,14 +428,21 @@ static void binary_linux(HlPosture *p)
         int ibt = f.x86_seen && (f.x86_and & HL_FEATURE_X86_IBT);
         int shs = f.x86_seen && (f.x86_and & HL_FEATURE_X86_SHSTK);
         char d[72];
-        snprintf(d, sizeof d, "gnu property ibt=%d shstk=%d", ibt, shs);
+        if (ibt && shs)
+            snprintf(d, sizeof d, "ELF marked: gnu property ibt=1 shstk=1");
+        else
+            snprintf(d, sizeof d, "ELF not marked: gnu property ibt=%d shstk=%d",
+                     ibt, shs);
         hl_posture_set(p, HL_PM_BIN_CET, ibt && shs, 1, ibt && shs, d);
         hl_posture_set(p, HL_PM_BIN_BTI, 0, 0, 0, "x86_64");
     } else if (p->platform == HL_PP_LINUX_AARCH64) {
         int bti = f.arm_seen && (f.arm_and & HL_FEATURE_AARCH64_BTI);
         int pac = f.arm_seen && (f.arm_and & HL_FEATURE_AARCH64_PAC);
         char d[72];
-        snprintf(d, sizeof d, "gnu property bti=%d pac=%d", bti, pac);
+        if (bti)
+            snprintf(d, sizeof d, "ELF marked: gnu property bti=1 pac=%d", pac);
+        else
+            snprintf(d, sizeof d, "ELF not marked: gnu property bti=0 pac=%d", pac);
         hl_posture_set(p, HL_PM_BIN_BTI, bti, 1, bti, d);
         hl_posture_set(p, HL_PM_BIN_CET, 0, 0, 0, "aarch64");
     }
@@ -651,22 +658,34 @@ void hl_posture_observe(HlPosture *p)
         if (nnp >= 0) hl_posture_set(p, HL_PM_NO_NEW_PRIVS, 1, 1, nnp == 1, NULL);
         long mode = status_long(buf, "Seccomp", -1);
         long nf   = status_long(buf, "Seccomp_filters", -1);
-        int all = mode == 2 && !p->tasks_truncated && p->ntasks > 0;
+        /* The claim covers exactly the threads checked: every thread step 1
+         * opened that is still alive, each read now. A thread that exited
+         * since reads ESRCH / empty and runs nothing. The kernel's own count
+         * (Threads:, read now) must equal the live checked ones: a thread
+         * started after step 1 - between it and phase 2, or after - has no
+         * status file here, so it would make the claim unverified rather
+         * than silently left out. (Admission runs before the runner releases
+         * the watchdog and the pool, so no legitimate thread starts in
+         * between.) */
+        long nthreads = status_long(buf, "Threads", -1);
+        int checked = 0, all = mode == 2 && !p->tasks_truncated;
         char tb[8192];
-        for (int i = 0; all && i < p->ntasks; i++) {
-            if (read_all(p->fd_tasks[i], tb, sizeof tb) <= 0) {
-                /* A thread that exited since step 1 reads ESRCH / empty:
-                 * it no longer runs anything. */
+        for (int i = 0; i < p->ntasks; i++) {
+            if (read_all(p->fd_tasks[i], tb, sizeof tb) <= 0)
                 continue;
-            }
+            checked++;
             if (status_long(tb, "Seccomp", -1) != 2 ||
                 (nf >= 0 && status_long(tb, "Seccomp_filters", -1) != nf))
                 all = 0;
         }
+        int unseen = nthreads < 0 || nthreads != checked;
+        if (unseen) all = 0;
         if (mode >= 0) {
             char d[72];
-            snprintf(d, sizeof d, "mode %ld, %ld filters, %d threads%s", mode,
-                     nf, p->ntasks, p->tasks_truncated ? " (truncated)" : "");
+            snprintf(d, sizeof d, "mode %ld, %ld filters, %d of %ld threads checked%s",
+                     mode, nf, checked, nthreads,
+                     p->tasks_truncated ? " (truncated)"
+                     : unseen ? " (UNSEEN threads)" : "");
             hl_posture_set(p, HL_PM_SECCOMP, 1, 1, all, d);
         }
         const char *xf = status_field(buf, "x86_Thread_features");
