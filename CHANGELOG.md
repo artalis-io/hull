@@ -17,6 +17,16 @@ release-artifact layout).
   or only `prctl` exists, and another thread is running, the sandbox is reported partial (the
   server warns) rather than claimed. Test: a thread the worker starts before the sandbox runs the
   home / network / io_uring probe after it (`probe_thread` hook, test builds only).
+
+- **A module table that cannot be sealed read-only is never used (H10).** The composed stdlib
+  module table and the pipeline-generation overlay decide which code the loaders run; when
+  `mprotect` failed to seal either, Hull logged a warning and ran with the table writable. Both now
+  fail closed, as every other seal failure already did: `hl_vfs_init_composed` /
+  `hl_platform_vfs_init` return -1 and every caller (the app context, tool mode, JS manifest
+  extraction, the agent's VFS listing) stops, and the overlay is not installed (the app does not
+  start). The composed table's allocation and size-overflow paths, which quietly fell back to the
+  base table without the composed stdlib modules, fail closed too. Unit-tested through an injected
+  seal failure (`vfs_th.o`, `-DHL_VFS_TEST_HOOKS`).
 - **`--linker=lld-static` makes a static PIE.** The direct `ld.lld` link (Tier B) produced a
   fixed-address static image, the one `hull build` path without ASLR (H5 had left it as a
   follow-up). It now links `-static -pie --no-dynamic-linker` with musl's `rcrt1.o`, keeping full
@@ -250,6 +260,14 @@ release-artifact layout).
   with its execution-context checks on.
 
 ### Fixed
+- **A SIMD compute module is AOT-compiled on x86-64** (#1311). `wamrc` targets the generic CPU of
+  an arch, SSE2 on x86-64, and refuses a SIMD128 module there, so `hull build` shipped it
+  interpreter-only with a warning (15-45x slower). A failed x86-64 compile is now retried once
+  with `--cpu=x86-64-v2` (SSE4.2: every x86-64 server CPU since 2009; SIMD code needs SSE4.1
+  anyway). A module that compiles for the generic CPU keeps it, so the CPU floor rises only for a
+  module that needs more. Each flag set is its own AOT cache key. aarch64 is unaffected (NEON is
+  baseline). `e2e-aot-cache` covers it and now runs in the CI job that has a `wamrc` (it skipped
+  everywhere before).
 
 - **Deep recursion in `worker.dispatch` throws instead of crashing (JS, macOS).** A worker's JS
   stack limit was the app's (1 MiB by default), but Keel's pool threads have the platform default

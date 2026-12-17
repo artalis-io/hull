@@ -1014,8 +1014,12 @@ $(BUILDDIR)/test_migrate: $(TESTDIR)/hull/test_migrate.c $(MIGRATE_OBJ) $(TEST_C
 		$(MIGRATE_OBJ) $(TEST_COMMON_LIBS) $(LDFLAGS)
 
 # VFS test - standalone module, no runtime deps
-$(BUILDDIR)/test_vfs: $(TESTDIR)/hull/test_vfs.c $(VFS_OBJ) $(PATH_NORM_OBJ) $(THREAD_AFFINITY_OBJ) $(SH_SEAL_ARENA_OBJ) | $(BUILDDIR)
-	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(VFS_OBJ) $(PATH_NORM_OBJ) $(THREAD_AFFINITY_OBJ) $(SH_SEAL_ARENA_OBJ) $(LDFLAGS)
+# vfs.c with its seal-failure hook (H10): test_vfs only.
+VFS_TH_OBJ := $(BUILDDIR)/vfs_th.o
+$(VFS_TH_OBJ): $(SRCDIR)/hull/vfs.c $(INCDIR)/hull/vfs.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) -DHL_VFS_TEST_HOOKS $(INCLUDES) -c -o $@ $<
+$(BUILDDIR)/test_vfs: $(TESTDIR)/hull/test_vfs.c $(VFS_TH_OBJ) $(PATH_NORM_OBJ) $(THREAD_AFFINITY_OBJ) $(SH_SEAL_ARENA_OBJ) | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(VFS_TH_OBJ) $(PATH_NORM_OBJ) $(THREAD_AFFINITY_OBJ) $(SH_SEAL_ARENA_OBJ) $(LDFLAGS)
 
 # Object emitter test - standalone (obj_emit.o + utest only). Validates the
 # ELF/Mach-O/COFF app_registry serialization structurally; the link+run
