@@ -249,7 +249,7 @@ export function scope(unitId) {
     try {
         const u = units.get(unitId);
         if (!u) return { ok: false, error: { severity: "error", code: "js.internal", message: "scope: unknown unit handle", range: null } };
-        return scopeResolve(u);
+        return scopeResolve(u, true);
     } catch (e) {
         const msg = (e && e.message !== undefined) ? String(e.message) : String(e);
         return { ok: false, error: { severity: "error", code: "js.internal", message: "scope: internal fault: " + msg, range: null } };

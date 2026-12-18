@@ -20,16 +20,19 @@
 
 const VARISH = { var: true, param: true, function: true };   // coalesce within a variable scope
 
-export function resolve(unit) {
+// Retained project units also track dynamic imports. Preserve the frozen standalone scope format.
+export function resolve(unit, trackImports = false) {
     try {
         const ast = unit && unit.ast;
         if (!ast || typeof ast !== "object" || ast.type !== "Program") {
             return { ok: false, error: { code: "js.internal", message: "scope resolver: missing Program AST", range: null } };
         }
-        const st = { scopes: [], funcSeq: 0, scopeSeq: 0, bindings: [], refs: [] };
+        const st = { trackImports, scopes: [], funcSeq: 0, scopeSeq: 0, bindings: [], refs: [] };
         resolveModule(st, ast);
         st.bindings.sort(function (a, b) { return (a.range.start - b.range.start) || (a.range.stop - b.range.stop); });
-        return { ok: true, bindings: st.bindings, refs: st.refs };
+        const result = { ok: true, bindings: st.bindings, refs: st.refs };
+        if (st.dynamicImports) result.dynamicImports = st.dynamicImports;
+        return result;
     } catch (e) {
         const msg = (e && e.message !== undefined) ? String(e.message) : String(e);
         const r = (unit && unit.ast && typeof unit.ast.start === "number") ? { start: unit.ast.start, stop: unit.ast.stop } : null;
@@ -374,7 +377,12 @@ function resolveExpr(st, node) {
         case "ArrowFunctionExpression": resolveFunction(st, node, null); return;
         case "FunctionExpression": resolveFunction(st, node, node); return;   // self-name is body-only
         case "ClassExpression": resolveClass(st, node, true); return;
-        case "ImportExpression": resolveExpr(st, node.source); return;
+        case "ImportExpression":
+            if (!st.trackImports) return resolveExpr(st, node.source);
+            if (!st.dynamicImports) st.dynamicImports = [];
+            st.dynamicImports.push({ start: node.start, stop: node.stop });
+            for (const arg of node.arguments || []) resolveExpr(st, arg);
+            return;
         // Literal / ThisExpression / Super / MetaProperty / Error: no refs
     }
 }

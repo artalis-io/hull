@@ -1261,6 +1261,13 @@ endif
 
 # JS runtime sources
 JS_RT_SRCS := $(wildcard $(SRCDIR)/hull/runtime/js/*.c)
+HL_ENABLE_TEXT_ENCODER ?= 0
+TEXT_ENCODER_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_TEXT_ENCODER)))
+ifeq ($(TEXT_ENCODER_ENABLED),1)
+  CFLAGS += -DHL_ENABLE_TEXT_ENCODER
+else
+  JS_RT_SRCS := $(filter-out $(SRCDIR)/hull/runtime/js/text_encoder.c,$(JS_RT_SRCS))
+endif
 ifeq ($(HL_ENABLE_IMAGE),0)
   JS_RT_SRCS := $(filter-out $(SRCDIR)/hull/runtime/js/mod_image.c,$(JS_RT_SRCS))
 endif
@@ -1858,6 +1865,9 @@ $(STDLIB_JS_CLI_TEST_REGISTRY_O): $(STDLIB_JS_CLI_TEST_REGISTRY_C) | $(BUILDDIR)
 # feature archive, so a built app carries none of it. `hull types` reads it
 # through tool.types_files() (tool_orchestration.c, weak empty default).
 TYPES_FILES := $(shell find types -name '*.d.ts' 2>/dev/null | LC_ALL=C sort)
+ifneq ($(TEXT_ENCODER_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/text-encoder.d.ts,$(TYPES_FILES))
+endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
 define TYPES_RULE
@@ -1876,7 +1886,7 @@ $(TYPES_REGISTRY_C): $(TYPES_HDRS) Makefile | $(BUILDDIR)
 	@echo "static const HlEntry TYPES[] = {" >> $@
 	@( for f in $(TYPES_FILES); do \
 		varname=$$(echo "$$f" | sed 's/[\/.\-]/_/g'); \
-		name=$$(echo "$$f" | sed 's|^types/||'); \
+		name=$$(echo "$$f" | sed 's|^types/||;s|^hwpp/|hull/web/|'); \
 		echo "$$name	    { \"$$name\", $${varname}, sizeof($${varname}) },"; \
 	done ) | LC_ALL=C sort | cut -f2- >> $@
 	@echo "    { 0, 0, 0 }" >> $@
@@ -2356,6 +2366,7 @@ BUILD_FINGERPRINT := \
   ASAN_VENDOR=$(ASAN_VENDOR)|\
   SANDBOX_HOOKS=$(HL_SANDBOX_TEST_HOOKS)|\
   TUI=$(HL_ENABLE_TUI)|\
+  TEXT_ENCODER=$(HL_ENABLE_TEXT_ENCODER)|\
   TUI_TC=$(HL_TUI_TOOLCHAIN)|\
   IMAGE=$(HL_ENABLE_IMAGE)|\
   TLS_FEATURE=$(HL_TLS_FEATURE)|\
@@ -2465,6 +2476,7 @@ $(shell test "$$(cat $(BUILD_CONFIG_FILE) 2>/dev/null)" = "$(BUILD_FINGERPRINT)"
           $(BUILDDIR)/sh_seal_arena.o \
           $(BUILDDIR)/http_weakstub.o $(BUILDDIR)/wasm_weakstub.o $(BUILDDIR)/image_weakstub.o \
           $(BUILDDIR)/app_runner.o $(BUILDDIR)/build_assets_stub.o \
+          $(TYPES_REGISTRY_C) $(TYPES_REGISTRY_O) \
           $(BUILDDIR)/hull $(PLATFORM_LIB_PURGE) \
           $(BUILDDIR)/test_* 2>/dev/null; \
     printf '%s\n' '$(BUILD_FINGERPRINT)' > $(BUILD_CONFIG_FILE); \

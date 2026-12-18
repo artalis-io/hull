@@ -1,0 +1,88 @@
+{
+  "common": {
+    "upstream": "a1bce5bcc65f101c9ce2b6de202bbcd347974286",
+    "lock_sha256": "1e75f82d436294f1036784d2a6420865017e4532d8a655a97706036d76086e46",
+    "driver_sha256": "2632a452e30b9bae8ce7aad423a1fe557e896d6767f24abd67ebe0d5aa03817e",
+    "adapter_sha256": "3aff026b902ff1f4a5f0b02ea05d484169bd7306e5a50683e8b3939ab4626baf",
+    "hull": "d6b15eccd30bfd7f66acc318343b527be62594bb",
+    "counts": {
+      "infrastructure": 12,
+      "unsupported": 186
+    },
+    "planned": 198,
+    "signal": {
+      "abandon": {
+        "hit": 0,
+        "settled": true
+      },
+      "live": {
+        "hit": 1,
+        "settled": true
+      }
+    },
+    "qualified_api_claims": [],
+    "controls": {
+      "abnormal-exit": "host-error",
+      "assertion": "failed",
+      "async": "passed",
+      "callback": "failed",
+      "corrupt-helper": true,
+      "double-done": "completion",
+      "duplicate": "harness-error",
+      "empty": "denominator",
+      "exception": "exception",
+      "expected-failure": "expected-failure",
+      "handled": "passed",
+      "missing-completion": "completion",
+      "missing-done": "completion",
+      "missing-helper": true,
+      "missing-result": "denominator",
+      "no-issue": "invalid-xfail",
+      "not-run": "not-run",
+      "promise": "failed",
+      "skipped": "skipped",
+      "sync": "passed",
+      "test-exception": "failed",
+      "timeout": "timeout",
+      "unexecuted": "denominator",
+      "unexpected-pass": "unexpected-pass",
+      "unhandled": "unhandled-rejection",
+      "wrong-error": "unexpected",
+      "wrong-name": "invalid-xfail",
+      "wrong-status": "denominator",
+      "xfail-timeout": "unexpected"
+    },
+    "scope": {
+      "dependency": true,
+      "direct": true,
+      "dynamic": true,
+      "import": true,
+      "imported crypto": true,
+      "invalid": true,
+      "member": true,
+      "property": true,
+      "shadow": true,
+      "ts alias": true,
+      "types": true,
+      "unannotated": true
+    }
+  },
+  "macOS-26.6.2-arm64-arm-64bit-Mach-O": {
+    "host_sha256": "f3ffb1bc25efa39e13c5f08c40842312dea6d2013ea4c47391adf86fb823d599",
+    "scope_sha256": "6e5d2f10dc771857b53a12b063f1ab4eac4cb8c65c5d48ae743ec03b18e50736",
+    "baseline_reproduced": true,
+    "report_sha256": "4d1e71d69533496d6e78416c310cb9e0a82bf9d91b9f866425f2c2b43b819cf0"
+  },
+  "Linux-7.0.0-1024-nvidia-aarch64-with-glibc2.39": {
+    "host_sha256": "e3b6b23a8f9f0b65d657225d400029c7b1e5b8465cc621df3f154061a5d26d1a",
+    "scope_sha256": "371b842ad3647a2a12659a92cc3390b6dafb54a398fb33c7440ce91fd96027b1",
+    "baseline_reproduced": true,
+    "report_sha256": "2d7aa6e95dd2fa12115ffbea046da8901233f44a8d5b5f13de26be592233d7a7"
+  },
+  "Linux-7.2.15-76070215-generic-x86_64-with-glibc2.39": {
+    "host_sha256": "90e708de7068c9f0e6130a294a8bda882e3f40e7b35361478e078839d2cf8be5",
+    "scope_sha256": "22a6d10e8f52832cff5320a6072a0f092f8be727d8815e7b2398b6bbe955d74d",
+    "baseline_reproduced": true,
+    "report_sha256": "e8507080835e44eaccf1818f5af31dc58f7b26d9cfebe302dc055c302c279741"
+  }
+}

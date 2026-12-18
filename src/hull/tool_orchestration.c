@@ -439,7 +439,18 @@ static int l_tool_types_files(lua_State *L)
         lua_rawseti(L, -2, i++);
     }
     lua_insert(L, -2);
+#ifdef HL_ENABLE_TEXT_ENCODER
+    lua_createtable(L, 0, 2);
+    lua_pushliteral(L, "hwpp-text-encoder-1");
+    lua_setfield(L, -2, "id");
+    lua_createtable(L, 0, 1);
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "text-encoder");
+    lua_setfield(L, -2, "features");
+    return 3;
+#else
     return 2;
+#endif
 }
 
 /* ── tool.bundled_plugin_files(name) ──────────────────────────────── */

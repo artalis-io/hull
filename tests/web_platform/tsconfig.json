@@ -1,0 +1,4 @@
+{
+  "extends": "../types/tsconfig.json",
+  "include": ["../../types/hull/**/*.d.ts", "request.ts"]
+}

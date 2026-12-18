@@ -2066,6 +2066,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
+          fetch-depth: 2
 
       # -j: the build was serial and took about half of the step (~230 s of
       # ~450 s on a 4-vCPU runner), against a 10-minute limit some runners
@@ -2076,6 +2077,18 @@ jobs:
         run: |
           make clean
           make -j"$(nproc)" DEBUG=1 test
+
+      - name: Qualify both TextEncoder profiles
+        if: needs.classify.outputs.run_web == 'true'
+        timeout-minutes: 45
+        run: bash tests/web_platform/ci_profiles.sh
+      - name: Retain TextEncoder qualification evidence
+        if: always() && needs.classify.outputs.run_web == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: text-encoder-profiles
+          path: build/encoder-profiles/
+          if-no-files-found: error
 
   msan:
     needs: [classify]

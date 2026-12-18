@@ -112,7 +112,33 @@ local function link_below(base, rel)
     return nil
 end
 
--- The record: "version <v>" then "<sha256> <relative path>" per file.
+-- Only the trusted build profile can select a Web fragment. A reference,
+-- manifest grant or application file cannot enable one. No profile ships yet.
+local function select_web(files, profile)
+    local selected, wanted, found = {}, {}, {}
+    if profile then
+        if type(profile.id) ~= "string" or not profile.id:match("^[%w_.-]+$")
+           or type(profile.features) ~= "table" then fail("invalid Web profile") end
+        for name, enabled in pairs(profile.features) do
+            if type(name) ~= "string" or not name:match("^[a-z][a-z0-9-]*$") or enabled ~= true then
+                fail("invalid Web feature")
+            end
+            wanted["hull/web/" .. name .. ".d.ts"] = true
+        end
+    end
+    for _, f in ipairs(files) do
+        if not f.name:lower():match("^hull/web/") or wanted[f.name] then
+            selected[#selected + 1] = f
+            found[f.name] = true
+        end
+    end
+    for name in pairs(wanted) do
+        if not found[name] then fail("missing Web declaration " .. name) end
+    end
+    return selected
+end
+
+-- Optional profile identity precedes the existing per-file hash records.
 local function read_record(out)
     local path = join(out, RECORD)
     if not tool.file_exists(path) then return nil end
@@ -122,6 +148,7 @@ local function read_record(out)
     for line in body:gmatch("[^\n]+") do
         local v = line:match("^version (%S+)$")
         if v then rec.version = v
+        elseif line:match("^profile ") then rec.profile = line:sub(9)
         else
             local h, p = line:match("^(%x+) (.+)$")
             if h then rec.files[p] = h end
@@ -130,11 +157,12 @@ local function read_record(out)
     return rec
 end
 
-local function write_record(out, version, hashes)
+local function write_record(out, version, hashes, profile)
     local names = {}
     for p in pairs(hashes) do names[#names + 1] = p end
     table.sort(names)
     local lines = { "version " .. version }
+    if profile then lines[#lines + 1] = "profile " .. profile end
     for _, p in ipairs(names) do lines[#lines + 1] = hashes[p] .. " " .. p end
     return tool.write_file(join(out, RECORD), table.concat(lines, "\n") .. "\n")
 end
@@ -178,7 +206,9 @@ local function main(opts)
     local out = opts.out or join(opts.dir, "types")
     if tool.is_symlink(out) then fail("'" .. out .. "' is a symbolic link") end
 
-    local files, version = tool.types_files()
+    local files, version, profile = tool.types_files()
+    files = select_web(files, profile)
+    local profile_id = profile and profile.id
     if #files == 0 then fail("this hull binary embeds no TypeScript declarations") end
 
     local record_link = link_below(out, RECORD)
@@ -225,6 +255,8 @@ local function main(opts)
                 links[link] = true
             elseif tool.file_exists(path) and tool.sha256_file(path) == hash then
                 stale[#stale + 1] = name
+            elseif name:lower():match("^hull/web/") and tool.file_exists(path) then
+                fail("edited stale Web declaration requires review: " .. tool.escape(path))
             end
         end
     end
@@ -238,6 +270,7 @@ local function main(opts)
     if opts.check then
         local bad = #writes + #stale + #conflicts + #ignored + #link_list
         if rec.version ~= version then bad = bad + 1 end
+        if rec.profile ~= profile_id then bad = bad + 1 end
         if bad == 0 then
             print("hull types: " .. out .. " matches hull " .. version)
             return
@@ -301,7 +334,7 @@ local function main(opts)
             hashes[n] = rec.files[n]
         end
     end
-    if not write_record(out, version, hashes) then fail("cannot write " .. join(out, RECORD)) end
+    if not write_record(out, version, hashes, profile_id) then fail("cannot write " .. join(out, RECORD)) end
 
     print("hull types: " .. out .. " (hull " .. version .. ")")
     print(string.format("  %d written, %d unchanged, %d removed",

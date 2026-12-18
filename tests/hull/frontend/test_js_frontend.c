@@ -55,6 +55,26 @@ static char *fe_mutate(HlJsSession *s, const char *spec) {
     return out;
 }
 
+UTEST(js_frontend, dynamic_imports_keep_source_ranges)
+{
+    HlJsSession *s = hl_js_session_create(NULL);
+    ASSERT_TRUE(s != NULL);
+    char *o = fe_analyze(s, "import(key); globalThis[name]();");
+    free(o);
+    o = fe_scope(s, 1);
+    EXPECT_TRUE(has(o, "\"dynamicImports\":[{\"start\":1,\"stop\":12}]"));
+    EXPECT_TRUE(has(o, "\"name\":\"key\""));
+    EXPECT_TRUE(has(o, "\"name\":\"globalThis\""));
+    free(o);
+    o = fe_analyze(s, "import {fetch} from './a.js'; fetch();");
+    free(o);
+    o = fe_scope(s, 2);
+    EXPECT_FALSE(has(o, "dynamicImports"));
+    EXPECT_TRUE(has(o, "\"ok\":true"));
+    free(o);
+    hl_js_session_destroy(s);
+}
+
 /* The facts shape: status, unit_id, diagnostics, and the exact Decl shape with normalized ranges;
  * every facts range is { start, stop, line, col }. */
 UTEST(js_frontend, facts_shape)
