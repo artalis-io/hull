@@ -844,3 +844,17 @@ byte more throws; 1 MiB normalizes and one code unit more throws, in
 `normalize` and both sides of `localeCompare`) and `manifest_limits` (the
 manifest's values apply, and the defaults come back). Tests that measure the
 engine itself on larger inputs lift the ceilings (`a5_no_input_limits`).
+
+## Patch 0013 - correctly typed reallocation callback
+
+In quickjs.c, js_dbuf_init and unicode_normalize pass the runtime through
+a void pointer. Calling js_realloc_rt through a cast to DynBufReallocFunc
+has undefined behavior because its first parameter is JSRuntime *. LLVM
+22 UBSan reports the indirect call in cutils.c during ordinary evaluation.
+The js_dbuf_realloc adapter accepts void * and forwards the same runtime,
+pointer and size to js_realloc_rt. Allocation limits, work charging and
+failure returns remain in the original allocator.
+
+On upgrade, check both callback registrations. Exercise JS evaluation and
+Unicode normalization with QuickJS and cutils built with Clang
+-fsanitize=undefined -fno-sanitize-recover=all and the usual -fwrapv.
