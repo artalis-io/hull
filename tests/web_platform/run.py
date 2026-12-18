@@ -337,9 +337,19 @@ def main():
         if args.text_encoder:
             fixture = HERE / "text_encoder.js"
             report["supplement_sha256"] = digest(fixture)
+            # The four local controls take ~19.3 s on instrumented Linux
+            # ARM64. Leave all upstream cases and timeout controls unchanged.
+            limit = 10
+            if platform.system() == "Linux" and platform.machine() == "aarch64" and shutil.which("nm"):
+                symbols = subprocess.run(["nm", "-u", host], capture_output=True, timeout=10)
+                if (symbols.returncode == 0 and b"__asan_init" in symbols.stdout
+                        and b"__ubsan_handle_" in symbols.stdout):
+                    limit = 30
+            report["supplement_timeout_seconds"] = limit
             supplement = report["supplement"] = execute(host, root, [fixture], [
                 "construction and brand", "conversion and exception order",
-                "all scalar boundaries and untouched guards", "fixed private stores and detachment"])
+                "all scalar boundaries and untouched guards", "fixed private stores and detachment"],
+                timeout=limit)
             if supplement["outcome"] != "passed":
                 raise ValueError("TextEncoder controls failed")
     except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as e:

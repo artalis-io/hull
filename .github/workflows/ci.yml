@@ -2035,12 +2035,25 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
+          fetch-depth: 2
 
       - name: Build and test with sanitizers
         timeout-minutes: 10
         run: |
           make clean
           make DEBUG=1 test
+
+      - name: Qualify both TextEncoder profiles
+        if: needs.classify.outputs.run_web == 'true'
+        timeout-minutes: 45
+        run: bash tests/web_platform/ci_profiles.sh
+      - name: Retain TextEncoder qualification evidence
+        if: always() && needs.classify.outputs.run_web == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: text-encoder-profiles
+          path: build/encoder-profiles/
+          if-no-files-found: error
 
   msan:
     needs: [classify]
