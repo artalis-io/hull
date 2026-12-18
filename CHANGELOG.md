@@ -314,6 +314,15 @@ release-artifact layout).
   with its execution-context checks on.
 
 ### Fixed
+- **An installed `wamrc` runs under `hull build` again.** `hull tools install` keeps a tool in the
+  content-addressed store `~/.hull/blobs/tools/` and links `~/.hull/tools/<name>` to it. The tool
+  sandbox granted the store read-only, and Landlock checks execute on the resolved file, so every
+  `execve` of an installed tool failed (`EACCES`): on a Landlock host `hull build` never
+  AOT-compiled with an installed `wamrc`, only warned "AOT failed" per module and shipped
+  interpreter-only. The store is now granted read + execute (it holds only signed tool
+  downloads; still not writable). CI did not see it: it uses a source-built `build/wamrc` in hull's
+  own directory.
+
 - **A refused Keel request call is handled, not ignored.** `kl_http_request_await_body` and
   `kl_http_request_send_response` return -1 when Keel refuses them (its contract: nothing changed),
   and Hull ignored the result at all eight call sites. The three multipart `await_body` sites now
