@@ -166,6 +166,11 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **The TLA+ models are checked in CI (Q4).** `make check-tla` (the models clean, every
+  reachability predicate reached, every mutant caught; TLC pinned and SHA-256 verified) ran only by
+  hand. `.github/workflows/tla.yml` runs it on every change to `docs/design/tla/`, its script or the
+  workflow (92 checks, about two minutes). A model-sync gate like Keel's (the code a spec models,
+  checksummed against a reviewed base) is a follow-up for the gateway work that owns that code.
 - **`make bench-wasm` builds again and measures the workload.** It included the long-split
   `hull/limits.h`. Beyond that it measured the wrong thing: a 32 MB guest heap (pool limit 4 MB) made
   every call instantiate (a ~0.75 ms floor on every row), the timed calls' return codes were
