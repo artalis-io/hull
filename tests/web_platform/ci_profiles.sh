@@ -22,8 +22,9 @@ root=$(mktemp -d "$parent/encoder-ci.XXXXXXXX")
 export WPT_ROOT="$RUNNER_TEMP/hull-wpt" WPT_FETCH=1
 jobs=$(nproc)
 web=(make -j"$jobs" -f Makefile -f tests/web_platform/tests.mk)
-for profile in 0 1; do
-    export HL_ENABLE_TEXT_ENCODER=$profile
+for profile in 0 1 2 3; do
+    export HL_ENABLE_TEXT_ENCODER=$((profile % 2))
+    export HL_ENABLE_TEXT_DECODER=$((profile / 2))
     git worktree add --detach "$root/$profile" "$rev"
     (
         cd "$root/$profile"
@@ -41,10 +42,13 @@ for profile in 0 1; do
         cp build/web-results.json "$out/native-$profile.json"
         test "$rc" = 0
         cp build/.build-config "$out/config-$profile.txt"
-        grep -F "TEXT_ENCODER=$profile|" build/.build-config
+        grep -F "TEXT_ENCODER=$HL_ENABLE_TEXT_ENCODER|" build/.build-config
         nm -g --defined-only build/libhull_feature-js.a > build/js-symbols
         count=$(awk '$NF=="hl_js_install_text_encoder" {n++} END {print n+0}' build/js-symbols)
-        test "$count" = "$profile"
+        test "$count" = "$HL_ENABLE_TEXT_ENCODER"
+        grep -F "TEXT_DECODER=$HL_ENABLE_TEXT_DECODER|" build/.build-config
+        count=$(awk '$NF=="hl_js_install_text_decoder" {n++} END {print n+0}' build/js-symbols)
+        test "$count" = "$HL_ENABLE_TEXT_DECODER"
         make check-hardening
         build/hull sbom --format=json > "$out/sbom-$profile.json"
         sha256sum build/{hull,libhull_feature-js.a,web_host,web_scope} \
@@ -55,6 +59,13 @@ done
 cd "$root/1"
 webdir=tests/web_platform
 off="$root/0/build"
+python3 "$webdir/decoder_apps.py" "$off/hull" "$root/3/build/hull" tests/types/node_modules/.bin/tsc
+python3 "$webdir/codec_cost.py" --decoder > "$out/decoder-cost.csv"
+if python3 "$webdir/run.py" --text-decoder --root "$WPT_ROOT" --build "$off" \
+    --output "$out/decoder-negative.json"; then
+    echo 'Disabled decoder incorrectly credited' >&2
+    exit 1
+fi
 python3 "$webdir/encoder_apps.py" "$off/hull" build/hull --tsc tests/types/node_modules/.bin/tsc
 # Exercise the real enabled adjudicator against an independently built disabled host.
 if python3 "$webdir/run.py" --text-encoder --root "$WPT_ROOT" --build "$off" \
@@ -65,13 +76,14 @@ fi
 python3 "$webdir/codec_cost.py" --encoder > "$out/cost.csv"
 python3 "$webdir/encoder_perf.py" "$off/hull" build/hull > "$out/perf.json"
 
-for profile in 0 1; do
-    export HL_ENABLE_TEXT_ENCODER=$profile
+for profile in 0 1 2 3; do
+    export HL_ENABLE_TEXT_ENCODER=$((profile % 2))
+    export HL_ENABLE_TEXT_DECODER=$((profile / 2))
     cd "$root/$profile"
     MAKEFLAGS="-j$jobs" sh "$driver/tests/e2e_composed_sig.sh" --encoder-profile \
         | tee "$out/composed-$profile.log"
     grep -F 'PASS: composed-sig' "$out/composed-$profile.log"
-    grep -F "verified JS profile $profile" "$out/composed-$profile.log"
+    grep -F "verified JS profile $HL_ENABLE_TEXT_ENCODER" "$out/composed-$profile.log"
     make clean
     # Append to the repository's QuickJS flags, retaining its version and -fwrapv.
     export UBSAN_OPTIONS=halt_on_error=1
@@ -93,6 +105,12 @@ def read(name):
     return json.loads((out / name).read_text())
 
 for mode in ('native', 'sanitized'):
+    for profile in (2, 3):
+        decoded = read(f'{mode}-{profile}.json')
+        assert decoded['hull'] == sys.argv[2] and decoded['profile_accounted']
+        assert decoded['planned'] == 198 and decoded['decoder_planned'] == 421
+        assert decoded['decoder_controls']['outcome'] == 'passed'
+        assert decoded['decoder_counts'] == {'pass':64,'unsupported':350,'infrastructure':7}
     off, on = [read(f'{mode}-{p}.json') for p in (0, 1)]
     assert off['hull'] == on['hull'] == sys.argv[2]
     assert off['planned'] == on['planned'] == 198

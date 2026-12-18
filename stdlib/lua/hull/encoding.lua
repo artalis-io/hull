@@ -238,6 +238,27 @@ end
 
 M.utf8 = {}
 
+-- Opt-in incremental UTF-8 reader. The strict one-shot API stays unchanged.
+if native and native.utf8_chunk then
+    function M.utf8.new_decoder(opts)
+        local fatal = opts and opts.fatal or false
+        local ignore = opts and opts.ignore_bom or false
+        local tail, seen = "", false
+        local decoder = {}
+        function decoder:decode(bytes, options)
+            if self ~= decoder then error("invalid UTF-8 decoder receiver", 2) end
+            if bytes == nil then bytes = "" end
+            check_string("utf8.decode", bytes)
+            local stream = options and options.stream or false
+            local text
+            text, tail, seen = native.utf8_chunk(tail, bytes, stream, fatal, ignore, seen)
+            if not text then return nil, "invalid_utf8" end
+            return text
+        end
+        return decoder
+    end
+end
+
 --- The UTF-8 bytes of `text`. A Lua string already is its bytes.
 function M.utf8.encode(text)
     check_string("utf8.encode", text)

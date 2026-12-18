@@ -27,11 +27,16 @@ static void *measure_move(void *dst, const void *src, size_t n)
 #undef memmove
 #define memcpy measure_copy
 #define memmove measure_move
+#ifdef HL_ENABLE_TEXT_DECODER
+static size_t nth, calls, shrink;
+#endif
 #include "measured_quickjs.c"
 #undef memcpy
 #undef memmove
 
-#ifdef HL_ENABLE_TEXT_ENCODER
+#ifdef HL_ENABLE_TEXT_DECODER
+#include "decoder_cost.h"
+#elif defined(HL_ENABLE_TEXT_ENCODER)
 #include "encoder_cost.h"
 #else
 int main(void)

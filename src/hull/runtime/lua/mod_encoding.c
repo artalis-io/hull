@@ -116,7 +116,36 @@ static int l_base64_decode(lua_State *L)
     return 1;
 }
 
+#ifdef HL_ENABLE_TEXT_DECODER
+#include "hull/shared/utf8_decoder.h"
+
+static int l_utf8_chunk(lua_State *L)
+{
+    size_t queued, bytes;
+    const char *prefix = luaL_checklstring(L, 1, &queued);
+    const char *input = luaL_checklstring(L, 2, &bytes);
+    if (queued > HL_DECODE_LIMIT || bytes > HL_DECODE_LIMIT - queued)
+        return luaL_error(L, "UTF-8 input too large");
+    size_t n = queued + bytes;
+    enc_charge(L, 8, 8 * n);
+    bool stream = lua_toboolean(L, 3);
+    uint8_t *buf = lua_newuserdatauv(L, 4 * n + 1, 0);
+    memcpy(buf, prefix, queued);
+    memcpy(buf + queued, input, bytes);
+    HlDecoded r = hl_utf8_decode(buf, n, buf + n, stream, lua_toboolean(L, 4),
+                                 lua_toboolean(L, 5), lua_toboolean(L, 6));
+    if (r.failed) lua_pushnil(L);
+    else lua_pushlstring(L, (char *)buf + n, r.written);
+    lua_pushlstring(L, (char *)buf + r.consumed, stream ? n - r.consumed : 0);
+    lua_pushboolean(L, stream && r.seen);
+    return 3;
+}
+#endif
+
 static const luaL_Reg encoding_native[] = {
+#ifdef HL_ENABLE_TEXT_DECODER
+    { "utf8_chunk", l_utf8_chunk },
+#endif
     { "hex_encode",    l_hex_encode },
     { "hex_decode",    l_hex_decode },
     { "base64_encode", l_base64_encode },

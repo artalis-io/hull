@@ -526,6 +526,9 @@ int hl_js_poison_code_constructors(JSContext *ctx);
 #ifdef HL_ENABLE_TEXT_ENCODER
 int hl_js_install_text_encoder(JSContext *ctx);
 #endif
+#ifdef HL_ENABLE_TEXT_DECODER
+int hl_js_install_text_decoder(JSContext *ctx);
+#endif
 int hl_js_harden_intrinsics(JSContext *ctx);
 
 /* Freeze a Hull-owned object and what its own properties reach (stops at

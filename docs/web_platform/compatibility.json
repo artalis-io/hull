@@ -133,28 +133,33 @@
         "TextDecoder"
       ],
       "spec": "https://encoding.spec.whatwg.org/#interface-textdecoder",
-      "evidenceAndGap": "Strict helper returns null. Need labels, BOM, replacement, fatal errors, split sequences. Start UTF-8 only",
+      "evidenceAndGap": "[W2b](text-decoder.md) supports UTF-8 and fixed private input only. No legacy encodings, shared or resizable stores.",
       "suiteLead": "encoding",
       "cost": "H",
-      "profileDecision": "planned",
-      "availability": "absent",
-      "specification": "blocked-absent",
+      "profileDecision": "partial",
+      "availability": "opt-in HL_ENABLE_TEXT_DECODER=1",
+      "specification": "partial, adapted decoder shell 64/421 pass, 7 blocked, 350 unsupported",
       "capability": {
         "policyGroup": "VM",
         "qualification": "unassessed"
       },
       "platforms": {
-        "darwin-arm64": "unqualified",
+        "darwin-arm64": "local shell tested",
         "linux-x86_64": "unqualified",
         "linux-arm64": "unqualified",
         "windows": "unqualified",
         "cosmo": "unqualified",
         "hull-vm": "unqualified"
       },
-      "typescript": "absent",
-      "luaParity": "unassessed",
-      "nativeVerification": "unassessed",
-      "issues": []
+      "typescript": "opt-in fragment with runtime fixed-length checks",
+      "luaParity": "incremental UTF-8 reader, nil and reason on fatal input",
+      "nativeVerification": "bounded core, trusted borrow projection and QuickJS fault probe",
+      "issues": [
+        "TD-LEGACY",
+        "TD-SHARED",
+        "TD-RELEASE"
+      ],
+      "releaseQualification": "pending"
     },
     {
       "apis": [
@@ -744,8 +749,15 @@
       "typescript": "route request and signal checked locally",
       "declarationEvidence": {
         "scope": "developer changes over d6b15eccd, independent of the pinned runtime",
-        "tests": ["tests/types/receivers.py", "tests/types/receiver-drift.mjs", "tests/web_platform/request.ts"],
-        "resolvedLocally": ["W0-TYPES-STATE", "W0-TYPES-SIGNAL"]
+        "tests": [
+          "tests/types/receivers.py",
+          "tests/types/receiver-drift.mjs",
+          "tests/web_platform/request.ts"
+        ],
+        "resolvedLocally": [
+          "W0-TYPES-STATE",
+          "W0-TYPES-SIGNAL"
+        ]
       },
       "luaParity": "unassessed",
       "nativeVerification": "unassessed",

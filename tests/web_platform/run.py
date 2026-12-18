@@ -21,8 +21,11 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verify(root, fetch):
-    for name, sha in LOCK["sha256"].items():
+def verify(root, fetch, decoder=False):
+    hashes = LOCK["sha256"].copy()
+    if decoder:
+        hashes.update(DECODER["sha256"])
+    for name, sha in hashes.items():
         target = root / name
         if fetch and not target.exists():
             url = f'https://raw.githubusercontent.com/web-platform-tests/wpt/{LOCK["revision"]}/{name}'
@@ -211,6 +214,8 @@ def controls(host, root):
 def scope_checks(binary):
     # Source units, expected global VALUE reads, feature candidates only.
     units = [
+        ("decoder", "js", "new TextDecoder()", ["TextDecoder"], []),
+        ("shadow decoder", "js", "function f(TextDecoder){new TextDecoder()}", [], []),
         ("direct", "js", "fetch(url)", ["fetch", "url"], ["http-client"]),
         ("unannotated", "js", "const f=fetch; f(url)", ["fetch", "url"], ["http-client"]),
         ("shadow", "js", "function f(fetch){fetch(url)}", ["url"], []),
@@ -261,7 +266,49 @@ def encoder_case(name, status, message):
     return "pass" if status == 0 else "unexpected"
 
 
-def suite(host, root, results, encoder=False):
+DECODER = json.loads((HERE / "decoder.json").read_text())
+
+
+def decoder_suite(host, root, report):
+    if DECODER["revision"] != LOCK["revision"]:
+        raise ValueError("decoder WPT revision mismatch")
+    report["decoder_sha256"] = digest(HERE / "decoder.json")
+    files = report["decoder_files"] = {}
+    counts = collections.Counter()
+    for path, plan in DECODER["cases"].items():
+        names = list(plan["subtests"])
+        sources = [*plan["scripts"], path]
+        if any(s not in DECODER["sha256"] and s not in LOCK["sha256"] for s in sources):
+            raise ValueError("unverified decoder input")
+        raw = execute(host, root, [root / s for s in sources], names)
+        cases = dict.fromkeys(names, "unexecuted")
+        files[path] = {"raw": raw, "classification": cases}
+        if raw["outcome"] in ("passed", "failed"):
+            for name, status, message in raw["results"]:
+                expected = plan["subtests"][name]
+                cases[name] = "unexpected"
+                if expected == "pass" and status == 0:
+                    cases[name] = "pass"
+                elif (expected == "legacy" and status == 1 and
+                      (message == "Expected a UTF-8 label" or
+                       "RangeError: Expected a UTF-8 label" in message)):
+                    cases[name] = "unsupported"
+                elif expected == "shared" and status == 1 and message == "not a function":
+                    cases[name] = "infrastructure"
+        counts.update(cases.values())
+    report["decoder_counts"] = dict(counts)
+    report["decoder_planned"] = sum(counts.values())
+    fixture = HERE / "text_decoder.js"
+    report["decoder_controls_sha256"] = digest(fixture)
+    controls = report["decoder_controls"] = execute(host, root, [fixture], [
+        "decoder brand and conversion order", "decoder splits and recovery",
+        "decoder private views and detachment"])
+    if controls["outcome"] != "passed" or counts != {
+            "pass": 64, "unsupported": 350, "infrastructure": 7}:
+        raise ValueError("decoder qualification failed")
+
+
+def suite(host, root, results, encoder=False, decoder=False):
     # The locked list is the denominator even if a process or callback fails.
     for path, plan in LOCK["cases"].items():
         names = plan["subtests"]
@@ -274,6 +321,15 @@ def suite(host, root, results, encoder=False):
         by_name = {r[0]: r for r in raw["results"]}
         for index, name in enumerate(names):
             _, status, message = by_name[name]
+            if decoder and name.startswith("Encoding argument supported for decode:"):
+                expected = ("pass" if name.endswith(": UTF-8") and status == 0 else
+                            "unsupported" if not name.endswith(": UTF-8") and status == 1
+                            and message == "Expected a UTF-8 label" else "unexpected")
+                entry["classification"][index] = expected
+                continue
+            if encoder and decoder and name.startswith(("USVString handling:", "encodeInto() leaves")):
+                entry["classification"][index] = "pass" if status == 0 else "unexpected"
+                continue
             if encoder:
                 entry["classification"][index] = encoder_case(name, status, message)
                 continue
@@ -295,6 +351,7 @@ def suite(host, root, results, encoder=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--text-decoder", action="store_true")
     parser.add_argument("--text-encoder", action="store_true")
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--source-revision", help="commit of an isolated source export")
@@ -314,7 +371,7 @@ def main():
     if args.text_encoder:
         report["profile"] = "fixed-private-text-encoder-1"
     try:
-        verify(root, args.fetch)
+        verify(root, args.fetch, args.text_decoder)
         report["hull"] = subprocess.check_output(["git", "rev-parse", "HEAD"],
             text=True, stderr=subprocess.DEVNULL).strip() if Path(".git").exists() else args.source_revision or "source-export"
         report["inputs"] = LOCK["sha256"]
@@ -333,7 +390,10 @@ def main():
         if report["signal"] != {"live": {"hit": 1, "settled": True},
                                 "abandon": {"hit": 0, "settled": True}}:
             raise ValueError("W0 cancellation observation changed, review baseline")
-        suite(host, root, report["files"], args.text_encoder)
+        suite(host, root, report["files"], args.text_encoder, args.text_decoder)
+        if args.text_decoder:
+            report["profile"] = "fixed-private-text-" + ("codecs" if args.text_encoder else "decoder") + "-1"
+            decoder_suite(host, root, report)
         if args.text_encoder:
             fixture = HERE / "text_encoder.js"
             report["supplement_sha256"] = digest(fixture)
@@ -361,7 +421,12 @@ def main():
     ok = ("error" not in report and set(counts) <= accepted and report["planned"] > 0
           and report["planned"] == LOCK["expected"]["subtests"]
           and len(report["files"]) == LOCK["expected"]["files"])
-    if args.text_encoder:
+    if args.text_decoder:
+        expected = ({"pass": 104, "infrastructure": 56, "unsupported": 38} if args.text_encoder else
+                    {"pass": 1, "infrastructure": 12, "unsupported": 185})
+        ok = ok and counts == expected
+        report["profile_accounted"] = ok
+    elif args.text_encoder:
         ok = ok and counts == {"pass": 96, "infrastructure": 63, "unsupported": 39}
         report["profile_accounted"] = ok
     else:

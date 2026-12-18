@@ -1192,6 +1192,14 @@ ifeq ($(TEXT_ENCODER_ENABLED),1)
 else
   JS_RT_SRCS := $(filter-out $(SRCDIR)/hull/runtime/js/text_encoder.c,$(JS_RT_SRCS))
 endif
+HL_ENABLE_TEXT_DECODER ?= 0
+TEXT_DECODER_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_TEXT_DECODER)))
+ifeq ($(HL_ENABLE_TEXT_DECODER),1)
+  CFLAGS += -DHL_ENABLE_TEXT_DECODER
+endif
+ifneq ($(TEXT_DECODER_ENABLED),1)
+  JS_RT_SRCS := $(filter-out $(SRCDIR)/hull/runtime/js/text_decoder.c,$(JS_RT_SRCS))
+endif
 ifeq ($(HL_ENABLE_IMAGE),0)
   JS_RT_SRCS := $(filter-out $(SRCDIR)/hull/runtime/js/mod_image.c,$(JS_RT_SRCS))
 endif
@@ -1796,6 +1804,9 @@ TYPES_FILES := $(shell find types -name '*.d.ts' 2>/dev/null | LC_ALL=C sort)
 ifneq ($(TEXT_ENCODER_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/text-encoder.d.ts,$(TYPES_FILES))
 endif
+ifneq ($(TEXT_DECODER_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/text-decoder.d.ts,$(TYPES_FILES))
+endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
 define TYPES_RULE
@@ -2292,6 +2303,7 @@ BUILD_FINGERPRINT := \
   EXEC_HOOKS=$(HL_EXEC_TEST_HOOKS)|\
   TUI=$(HL_ENABLE_TUI)|\
   TEXT_ENCODER=$(HL_ENABLE_TEXT_ENCODER)|\
+  TEXT_DECODER=$(HL_ENABLE_TEXT_DECODER)|\
   TUI_TC=$(HL_TUI_TOOLCHAIN)|\
   IMAGE=$(HL_ENABLE_IMAGE)|\
   TLS_FEATURE=$(HL_TLS_FEATURE)|\

@@ -1358,6 +1358,12 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
         return -1;
     }
 #endif
+#ifdef HL_ENABLE_TEXT_DECODER
+    if (hl_js_install_text_decoder(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
 
     /* Freeze the standard intrinsics and lock the standard globals - after
      * every Hull module/global is registered and before ANY app code runs

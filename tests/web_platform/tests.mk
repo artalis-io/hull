@@ -18,4 +18,4 @@ $(BUILDDIR)/web_scope: $(WEB_TESTS)/scope.c $(FRONTEND_JS_SESSION_OBJ) $(STDLIB_
 .PHONY: web-qualification
 web-qualification: $(BUILDDIR)/web_host $(BUILDDIR)/web_scope
 	@test -n "$(WPT_ROOT)" || { echo "Set WPT_ROOT to the pinned WPT checkout or cache"; exit 2; }
-	python3 $(WEB_TESTS)/run.py $(if $(filter 1,$(TEXT_ENCODER_ENABLED)),--text-encoder) $(if $(filter 1,$(WPT_FETCH)),--fetch) --build $(BUILDDIR) --root "$(WPT_ROOT)" --output $(BUILDDIR)/web-results.json
+	python3 $(WEB_TESTS)/run.py $(if $(filter 1,$(TEXT_ENCODER_ENABLED)),--text-encoder) $(if $(filter 1,$(TEXT_DECODER_ENABLED)),--text-decoder) $(if $(filter 1,$(WPT_FETCH)),--fetch) --build $(BUILDDIR) --root "$(WPT_ROOT)" --output $(BUILDDIR)/web-results.json

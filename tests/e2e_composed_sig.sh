@@ -197,6 +197,11 @@ if [ "${1:-}" = --encoder-profile ]; then
 import {app} from "hull:app";
 app.manifest({modules:[]});
 JS
+    case "${HL_ENABLE_TEXT_DECODER:-0}" in
+        0) echo 'if (typeof TextDecoder !== "undefined") throw Error("unexpected decoder");' >> "$JSAPP/app.js" ;;
+        1) echo 'if (new TextDecoder().decode(Uint8Array.of(226,130,172)) !== "€") throw Error("decoder");' >> "$JSAPP/app.js" ;;
+        *) fail "invalid decoder profile" ;;
+    esac
     case "$HL_ENABLE_TEXT_ENCODER" in
         0) echo 'app.main(()=>typeof TextEncoder === "undefined" ? 0 : 1);' >> "$JSAPP/app.js" ;;
         1) cat >> "$JSAPP/app.js" <<'JS'

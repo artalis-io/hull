@@ -439,13 +439,25 @@ static int l_tool_types_files(lua_State *L)
         lua_rawseti(L, -2, i++);
     }
     lua_insert(L, -2);
-#ifdef HL_ENABLE_TEXT_ENCODER
+#if defined(HL_ENABLE_TEXT_ENCODER) || (defined(HL_ENABLE_TEXT_DECODER) && defined(HL_ENABLE_JS))
     lua_createtable(L, 0, 2);
+#if defined(HL_ENABLE_TEXT_ENCODER) && defined(HL_ENABLE_TEXT_DECODER)
+    lua_pushliteral(L, "hwpp-text-codecs-1");
+#elif defined(HL_ENABLE_TEXT_DECODER)
+    lua_pushliteral(L, "hwpp-text-decoder-1");
+#else
     lua_pushliteral(L, "hwpp-text-encoder-1");
+#endif
     lua_setfield(L, -2, "id");
     lua_createtable(L, 0, 1);
+#ifdef HL_ENABLE_TEXT_ENCODER
     lua_pushboolean(L, 1);
     lua_setfield(L, -2, "text-encoder");
+#endif
+#ifdef HL_ENABLE_TEXT_DECODER
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "text-decoder");
+#endif
     lua_setfield(L, -2, "features");
     return 3;
 #else
