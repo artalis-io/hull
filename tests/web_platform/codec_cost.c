@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef HL_ENABLE_TEXT_ENCODER
+static size_t peak;
+#endif
 static size_t allocs, requested, resizes, copies, copied;
 static void *measure_copy(void *dst, const void *src, size_t n)
 {
@@ -28,6 +31,9 @@ static void *measure_move(void *dst, const void *src, size_t n)
 #undef memcpy
 #undef memmove
 
+#ifdef HL_ENABLE_TEXT_ENCODER
+#include "encoder_cost.h"
+#else
 int main(void)
 {
     JSRuntime *rt = JS_NewRuntime();
@@ -62,3 +68,4 @@ int main(void)
     JS_FreeRuntime(rt);
     return 0;
 }
+#endif

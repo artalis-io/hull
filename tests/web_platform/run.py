@@ -244,7 +244,24 @@ def scope_checks(binary):
     return report
 
 
-def suite(host, root, results):
+def encoder_case(name, status, message):
+    # Independent profile adjudication. Keep the locked negative baseline
+    # and every original result, even a TypeError caught inside the fixture.
+    if "SharedArrayBuffer" in name:
+        if name == "Invalid encodeInto() destination: SharedArrayBuffer":
+            # createBuffer throws inside assert_throws_js before the method.
+            return "infrastructure" if status == 0 else "unexpected"
+        return "infrastructure" if status == 1 and message == "not a function" else "unexpected"
+    if name.startswith("Encoding argument supported for decode:"):
+        return "unsupported" if status == 1 and message == "'TextDecoder' is not defined" else "unexpected"
+    if name.startswith(("USVString handling:", "encodeInto() leaves the destination")):
+        return "infrastructure" if status == 1 and message == "'TextDecoder' is not defined" else "unexpected"
+    if name == "encodeInto() and a detached output buffer":
+        return "infrastructure" if status == 1 and message == "'MessageChannel' is not defined" else "unexpected"
+    return "pass" if status == 0 else "unexpected"
+
+
+def suite(host, root, results, encoder=False):
     # The locked list is the denominator even if a process or callback fails.
     for path, plan in LOCK["cases"].items():
         names = plan["subtests"]
@@ -257,6 +274,9 @@ def suite(host, root, results):
         by_name = {r[0]: r for r in raw["results"]}
         for index, name in enumerate(names):
             _, status, message = by_name[name]
+            if encoder:
+                entry["classification"][index] = encoder_case(name, status, message)
+                continue
             expected = plan["baseline"][index]
             # No production API exists in W1. Any change to the precise
             # negative baseline is a review event, including a new pass.
@@ -275,6 +295,7 @@ def suite(host, root, results):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--text-encoder", action="store_true")
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--source-revision", help="commit of an isolated source export")
     parser.add_argument("--fetch", action="store_true", help="populate an external cache")
@@ -290,6 +311,8 @@ def main():
         "files": {p: {"classification": ["unexecuted"] * len(case["subtests"])}
                   for p, case in LOCK["cases"].items()},
     }
+    if args.text_encoder:
+        report["profile"] = "fixed-private-text-encoder-1"
     try:
         verify(root, args.fetch)
         report["hull"] = subprocess.check_output(["git", "rev-parse", "HEAD"],
@@ -310,7 +333,15 @@ def main():
         if report["signal"] != {"live": {"hit": 1, "settled": True},
                                 "abandon": {"hit": 0, "settled": True}}:
             raise ValueError("W0 cancellation observation changed, review baseline")
-        suite(host, root, report["files"])
+        suite(host, root, report["files"], args.text_encoder)
+        if args.text_encoder:
+            fixture = HERE / "text_encoder.js"
+            report["supplement_sha256"] = digest(fixture)
+            supplement = report["supplement"] = execute(host, root, [fixture], [
+                "construction and brand", "conversion and exception order",
+                "all scalar boundaries and untouched guards", "fixed private stores and detachment"])
+            if supplement["outcome"] != "passed":
+                raise ValueError("TextEncoder controls failed")
     except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as e:
         report["error"] = str(e)
     counts = collections.Counter(x for f in report["files"].values() for x in f["classification"])
@@ -320,9 +351,13 @@ def main():
     ok = ("error" not in report and set(counts) <= accepted and report["planned"] > 0
           and report["planned"] == LOCK["expected"]["subtests"]
           and len(report["files"]) == LOCK["expected"]["files"])
-    report["baseline_reproduced"] = ok
+    if args.text_encoder:
+        ok = ok and counts == {"pass": 96, "infrastructure": 63, "unsupported": 39}
+        report["profile_accounted"] = ok
+    else:
+        report["baseline_reproduced"] = ok
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    print(args.output, counts, report.get("error", ""), "baseline reproduced" if ok else "review required")
+    print(args.output, counts, report.get("error", ""), "inventory accounted" if ok else "review required")
     return int(not ok)
 
 
