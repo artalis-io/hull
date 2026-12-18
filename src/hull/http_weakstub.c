@@ -61,6 +61,10 @@ __attribute__((weak)) int hl_smtp_server_sweep(HlSmtpServerCtx *s)
 #include "hull/cap/body.h"
 __attribute__((weak)) void hl_cap_multipart_set_body_limit(size_t limit)
 { (void)limit; }
+/* serve.o asks it after wiring, to raise Keel's server body limit for a
+ * multipart route; without the http feature there is no route. */
+__attribute__((weak)) size_t hl_cap_multipart_max_route_total(void)
+{ return 0; }
 #endif
 
 /* Present in EVERY native base (not gated on HL_ENABLE_HTTP_SERVER): a reduced
