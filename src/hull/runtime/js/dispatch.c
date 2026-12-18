@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/keel_calls.h"
 #include "hull/shared/lifecycle_stats.h"
 #include "internal.h"
 #include "hull/shared/req_life.h"
@@ -244,7 +245,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
         /* Also dropped earlier in this frame (hl_js_entry_park: a read
          * nothing reacts to, review L1). */
         if (life->read_dropped)
-            kl_http_request_send_response(req);
+            (void)hl_kl_send_response_logged(req, "js dispatch (dropped read)");
         /* This frame answers it, unless an op the handler left un-awaited
          * has the connection: Keel then answers when that op resumes. */
         (void)hl_owner_frame_sends(&life->owner);

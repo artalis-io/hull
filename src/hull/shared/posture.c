@@ -451,11 +451,28 @@ static void binary_linux(HlPosture *p)
 #endif /* HL_POSTURE_LINUX */
 
 #ifdef HL_POSTURE_MACOS
-/* The Hardened Runtime is CS_RUNTIME (0x10000). (CS_HARD, 0x100, is the
- * "don't load invalid pages" flag, a different thing.) */
+/* The Hardened Runtime is CS_RUNTIME (0x10000). CS_HARD (0x100, "don't load
+ * invalid pages") is set by `codesign -o hard` alone, without the runtime:
+ * measured, an ad-hoc `-o hard` signature reads CS_HARD=1 CS_RUNTIME=0, and
+ * `-o runtime` sets both. */
 #define HL_POSTURE_CS_OPS_STATUS 0
 #define HL_POSTURE_CS_RUNTIME    0x00010000u
 extern int csops(int pid, unsigned int ops, void *useraddr, size_t usersize);
+#endif
+
+int hl_posture_macos_hardened_runtime(void)
+{
+#ifdef HL_POSTURE_MACOS
+    uint32_t cs = 0;
+    if (csops(0, HL_POSTURE_CS_OPS_STATUS, &cs, sizeof cs) != 0)
+        return -1;
+    return (cs & HL_POSTURE_CS_RUNTIME) != 0;
+#else
+    return 0;
+#endif
+}
+
+#ifdef HL_POSTURE_MACOS
 
 static void binary_macos(HlPosture *p)
 {
@@ -464,12 +481,10 @@ static void binary_macos(HlPosture *p)
         int pie = (h->flags & MH_PIE) != 0;
         hl_posture_set(p, HL_PM_BIN_PIE, pie, 1, pie, "MH_PIE");
     }
-    uint32_t cs = 0;
-    if (csops(0, HL_POSTURE_CS_OPS_STATUS, &cs, sizeof cs) == 0) {
-        int hr = (cs & HL_POSTURE_CS_RUNTIME) != 0;
+    int hr = hl_posture_macos_hardened_runtime();
+    if (hr >= 0)
         hl_posture_set(p, HL_PM_MACOS_HARDENED_RUNTIME, hr, 1, hr,
-                       hr ? NULL : "not signed with the runtime option (M6)");
-    }
+                       hr ? "CS_RUNTIME" : "not signed with the runtime option (M6)");
 }
 #endif
 

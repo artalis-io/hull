@@ -9,6 +9,14 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check
+  (`hl_macos_hardened_runtime_active`) tested `CS_HARD` (0x100), which `codesign -o hard` sets
+  without the Hardened Runtime: measured, an ad-hoc `-o hard` signature reads CS_HARD=1
+  CS_RUNTIME=0, so such a binary passed as hardened. The check was dormant (its refusing branch
+  needs `HL_RELEASE_BUILD`, which no build defines). The sandbox and the security receipt now ask
+  one predicate, `hl_posture_macos_hardened_runtime` (`CS_RUNTIME`, 0x10000). Test: copies of the
+  test binary re-signed `-o runtime`, `-o hard` and plain ad-hoc report 1, 0, 0.
+
 - **The cache seal keys are excluded from core dumps (H3).** The two keys that seal the code
   caches (`~/.hull/cache.key`, `~/.hull/tool-cache.key`) were held in a static array, sharing a
   page with other data, so the page could not be marked. They now live in a page of their own
@@ -158,6 +166,11 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **The TLA+ models are checked in CI (Q4).** `make check-tla` (the models clean, every
+  reachability predicate reached, every mutant caught; TLC pinned and SHA-256 verified) ran only by
+  hand. `.github/workflows/tla.yml` runs it on every change to `docs/design/tla/`, its script or the
+  workflow (92 checks, about two minutes). A model-sync gate like Keel's (the code a spec models,
+  checksummed against a reviewed base) is a follow-up for the gateway work that owns that code.
 - **`make bench-wasm` builds again and measures the workload.** It included the long-split
   `hull/limits.h`. Beyond that it measured the wrong thing: a 32 MB guest heap (pool limit 4 MB) made
   every call instantiate (a ~0.75 ms floor on every row), the timed calls' return codes were
@@ -309,6 +322,23 @@ release-artifact layout).
   interpreter-only. The store is now granted read + execute (it holds only signed tool
   downloads; still not writable). CI did not see it: it uses a source-built `build/wamrc` in hull's
   own directory.
+
+- **A refused Keel request call is handled, not ignored.** `kl_http_request_await_body` and
+  `kl_http_request_send_response` return -1 when Keel refuses them (its contract: nothing changed),
+  and Hull ignored the result at all eight call sites. The three multipart `await_body` sites now
+  undo the park and fail the read with `req.multipart(): the server refused to read more of the
+  request body` (a 500, or the app's own catch); the five `send_response` sites log one ERROR naming
+  the call site. No app path reaching a refusal is known (Hull's own guards refuse first), so this is
+  defensive. Measured with a pre-fix mutant (the result read and ignored): a refused read answered
+  JS with no response at all and Lua with a 200 carrying a truncated result. The calls go through
+  `include/hull/keel_calls.h`; `make HL_KEEL_REFUSE_TEST_HOOKS=1` adds `HULL_TEST_KEEL_REFUSE` for
+  `tests/e2e_keel_refusals.sh` (`make e2e-keel-refusals`, both runtimes; never in a release).
+- **The sandbox release gates ran in CI again.** The `sandbox-gates` job built with
+  `HL_SANDBOX_TEST_HOOKS=1`, then ran `make e2e-sandbox-gates` without the flag; make saw another
+  config and relinked `build/hull` without the probe, so the MDWE and scope gates were skipped (main
+  read "4 passed, 0 failed, 2 skipped" and the job passed). The test steps now pass the build's
+  flags, and with `HULL_REQUIRE_TEST_HOOKS=1` a missing hook fails the script instead of skipping
+  (13 checks run).
 
 - **A SIMD compute module is AOT-compiled on x86-64** (#1311). `wamrc` targets the generic CPU of
   an arch, SSE2 on x86-64, and refuses a SIMD128 module there, so `hull build` shipped it

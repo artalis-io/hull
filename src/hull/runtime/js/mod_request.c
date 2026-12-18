@@ -40,6 +40,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include "hull/keel_calls.h"
 #include "hull/shared/lifecycle_stats.h"
 #include "hull/runtime/js.h"
 #include "hull/cap/vm_thread.h"   /* --vm-thread */
@@ -1208,15 +1209,23 @@ static int mp_js_park(JSContext *ctx, HlJsMpIter *it, MpMode mode,
                          : "req.multipart(): body reader is not multipart";
         return -1;
     }
-    /* Side-effect so dispatch picks up the cont for handler_promise wiring
-     * (only once it is really parked), chained into the run. */
-    hl_js_run_push(js, &jc->base);
-
     /* Keel 3.x streaming-async: park and keep reading the request body; Keel
      * re-enters via the body reader's on_data. Replaces the pre-3.0 internal
      * conn->state = KL_HTTP_CONN_READING_BODY (kl_http_request_await_body is the
-     * public "park, keep reading" call added in 3.0.0-rc.2). */
-    kl_http_request_await_body(it->req);
+     * public "park, keep reading" call added in 3.0.0-rc.2). A refusal (-1,
+     * nothing changed: keel_calls.h) means no on_data will come, so the park
+     * is undone and the read fails instead of waiting for ever. The park did
+     * not fire inline: the stream state was checked above. */
+    if (hl_kl_await_body(it->req) != 0) {
+        (void)hl_cap_multipart_park(it->wrapper, NULL, NULL);
+        jc->resolve = jc->reject = JS_UNDEFINED;   /* the caller frees them */
+        jc->base.destroy(&jc->base);
+        *why = "req.multipart(): the server refused to read more of the request body";
+        return -1;
+    }
+    /* Side-effect so dispatch picks up the cont for handler_promise wiring
+     * (only once it is really parked), chained into the run. */
+    hl_js_run_push(js, &jc->base);
     (void)ctx;
     return 0;
 }
@@ -1410,11 +1419,19 @@ static JSValue js_part_read(JSContext *ctx, JSValueConst this_val,
         JS_FreeValue(ctx, promise);
         return JS_ThrowInternalError(ctx, "%s", why);
     }
-    hl_js_run_push(it->js, &jc->base);
     /* Keel 3.x streaming-async: park and keep reading the request body; Keel
      * re-enters via the body reader's on_data (public kl_http_request_await_body,
-     * added in 3.0.0-rc.2, replaces the pre-3.0 internal conn->state write). */
-    kl_http_request_await_body(it->req);
+     * added in 3.0.0-rc.2, replaces the pre-3.0 internal conn->state write).
+     * A refusal undoes the park and fails the read (as at the other park). */
+    if (hl_kl_await_body(it->req) != 0) {
+        (void)hl_cap_multipart_park(it->wrapper, NULL, NULL);
+        JS_FreeValue(ctx, jc->resolve); jc->resolve = JS_UNDEFINED;
+        JS_FreeValue(ctx, jc->reject);  jc->reject  = JS_UNDEFINED;
+        jc->base.destroy(&jc->base);
+        JS_FreeValue(ctx, promise);
+        return JS_ThrowInternalError(ctx, "%s", "req.multipart(): the server refused to read more of the request body");
+    }
+    hl_js_run_push(it->js, &jc->base);
     return promise;
 }
 
