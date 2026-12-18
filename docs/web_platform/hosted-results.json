@@ -1,0 +1,2484 @@
+{
+  "schema": 1,
+  "repository": "artalis-io/hull",
+  "runs": [
+    {
+      "conclusion": "failure",
+      "event": "workflow_dispatch",
+      "head_branch": "feat/req-signal",
+      "head_sha": "d6b15eccd30bfd7f66acc318343b527be62594bb",
+      "id": 50072964961,
+      "path": ".github/workflows/ci.yml",
+      "run_attempt": 1,
+      "status": "completed",
+      "updated_at": "2026-12-17T19:45:07Z",
+      "workflow_id": 238913689,
+      "jobs": [
+        {
+          "id": 154373073283,
+          "name": "TypeScript declarations",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 12
+          }
+        },
+        {
+          "id": 154373073632,
+          "name": "Classify changes",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154373073717,
+          "name": "Lint",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 23
+          }
+        },
+        {
+          "id": 154373074014,
+          "name": "Invariant lint",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428860324,
+          "name": "wamrc producer (x86_64)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154428860547,
+          "name": "Reproducible build (Linux container)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428860576,
+          "name": "Guarded-subrange AOT C-API test (arm64)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 10
+          }
+        },
+        {
+          "id": 154428860680,
+          "name": "Reproducible build (macOS)",
+          "conclusion": "cancelled",
+          "stepCounts": {}
+        },
+        {
+          "id": 154428860693,
+          "name": "Reproducible build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9
+          }
+        },
+        {
+          "id": 154428861392,
+          "name": "Linux (aarch64)",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 15,
+            "failure": 1,
+            "skipped": 126
+          },
+          "failureSteps": [
+            "Unit tests"
+          ],
+          "skippedSteps": [
+            "E2E tests",
+            "Agent tooling E2E tests",
+            "Blob storage E2E tests",
+            "Lua and JS database-open errors exit cleanly",
+            "app.main observes SIGINT / SIGTERM (gap 7)",
+            "The per-user state directory and the @state/ root (gap 3)",
+            "Absolute read-only fs grants under the sandbox",
+            "Test-harness fs + multipart E2E tests",
+            "hull test for CLI apps (test.run_main / runMain) E2E tests",
+            "Jobs queue E2E tests",
+            "Multipart upload E2E tests",
+            "Template Lua/JS escaping-parity E2E test",
+            "Hex Lua/JS byte-string parity E2E test",
+            "Email error-convention Lua/JS E2E test",
+            "UUID (v4/v7) E2E test",
+            "Cache module (TTL/LRU) Lua/JS parity E2E test",
+            "KV + cache backends (memory/sqlite) conformance E2E test",
+            "Ratelimit (hull.cache-backed) Lua/JS parity E2E test",
+            "Config (typed env + .env) Lua/JS parity E2E test",
+            "Retry (generic backoff) Lua/JS parity E2E test",
+            "Logx (contextual logging) Lua/JS parity E2E test",
+            "Naming-reconciliation alias E2E test (canonical + alias both work)",
+            "CSRF session-id cookie-fallback Lua/JS parity E2E test",
+            "Validate Lua/JS parity E2E test",
+            "Path Lua/JS parity E2E test",
+            "Token wire-format interop E2E test (jwt/envelope/csrf mint<->verify)",
+            "Runtime slim E2E test (single-runtime app drops the other interpreter)",
+            "WASM feature E2E test (compute-free app drops WAMR; needs_wasm gate)",
+            "Image feature E2E test (image-free app drops stb; needs_image gate)",
+            "TLS feature E2E test (tls-free app drops mbedTLS; needs_tls gate)",
+            "Compiler-free build E2E test (emit app_registry.o + bundled trampoline, no cc)",
+            "Rootless built tool E2E test (everything under @state/, run from ~ and /; gap 3)",
+            "Self identity E2E test (built binary's SHA-256, process ids, fs.stat owner)",
+            "Build excludes E2E test (tests/ and root tooling configs left out; gap 11)",
+            "Cross-build E2E test (emit + cross-link ELF for both arches via lld)",
+            "Linker (lld) E2E test (hull build --linker=lld)",
+            "Cache the Zig 0.13.0 tarball",
+            "Install Zig 0.13.0",
+            "Linker (zig) E2E test (hull build --linker=zig)",
+            "musl cross-build E2E (hull build --target=…-linux-musl --linker=zig)",
+            "Attachment E2E tests",
+            "Stored request / app text E2E tests (audit 39)",
+            "Hypermedia entry upload E2E tests",
+            "JWT asymmetric verify E2E tests",
+            "OIDC OAuth flow E2E tests",
+            "Install openssh-server (for the SSH tunnel e2e)",
+            "SSH key passphrase E2E tests",
+            "SSH-over-WebSocket tunnel E2E tests",
+            "SSH runtime parity E2E tests",
+            "Install zbar (for TOTP + QR e2e)",
+            "TOTP + QR round-trip E2E tests",
+            "Auth flows E2E tests",
+            "Auth flows + TOTP 2FA composition E2E tests",
+            "Auth flows hardening (resend / lockout / revoke / pwned) E2E",
+            "Sign-in events + device management E2E",
+            "Sandbox tests",
+            "Example E2E tests",
+            "Compute E2E tests",
+            "Windowed fs.mmap binding E2E tests",
+            "Mapped-span binding parse E2E tests",
+            "Mapped-span async forwarding E2E tests",
+            "Persistent-instance async E2E tests",
+            "Async-trap surfacing E2E (Lua",
+            "Sync span forwarding E2E (compute.call + instance:call,",
+            "Compute header install/refresh E2E (hull_compute.h + hull_span.h, 3b)",
+            "Named-connection async/udf E2E tests",
+            "Dynamic-connection (db.open) E2E tests",
+            "Internal-database (databases.internal) E2E tests",
+            "Hull-owned internal database + migration (audit convergence 7.2) E2E tests",
+            "http.fetch redirect host-check E2E tests",
+            "http client timeout E2E tests",
+            "Runtime refusal codes (pwned / outbox under the fetch cap) E2E tests",
+            "app.main secret read without echo (platform gap 4) E2E tests",
+            "Refused-host error code (platform gap 3) E2E tests",
+            "log.record bare JSON lines E2E tests",
+            "host:port manifest.hosts entries (#1227) E2E tests",
+            "http.fetch over a declared Unix socket (#1228) E2E tests",
+            "hull/net/unix-socket exchange over a declared Unix socket E2E tests",
+            "Declared commands (hull/exec, stubs + matcher) E2E tests",
+            "Streamed HTTP responses + SSE client E2E tests",
+            "res.stream() streamed responses on any route E2E tests",
+            "Async JS timer E2E tests",
+            "Per-request deadline E2E tests",
+            "Blocking calls clamped to the run deadline E2E tests",
+            "Shutdown-with-work-in-flight E2E tests",
+            "App-closed WebSocket runs on_close E2E tests",
+            "VM thread (--vm-thread) E2E tests",
+            "Server suites again with every entry on the VM thread",
+            "Request concurrency caps (per client / per route) E2E tests",
+            "Live SQLite file protection E2E tests",
+            "JS entry-run ownership E2E tests",
+            "Manifest extraction isolation E2E tests",
+            "Manifest reader E2E tests (manifest, modules list / analyze, check; Lua, JS, TS)",
+            "Deploy config E2E tests (dockerfile, systemd, fly, agent deploy)",
+            "Build-flavor E2E tests",
+            "Concurrent cache-writer E2E tests",
+            "Model-2 async SMTP E2E tests",
+            "SMTP feature link-seam E2E test",
+            "Install + completions E2E tests",
+            "CA bundle E2E tests",
+            "Onboarding / first-run E2E tests",
+            "Update E2E tests",
+            "Project source-discovery E2E tests (hull agent inspect, JS analyzable)",
+            "Build plugin E2E tests (channel, Lua / JS parity, preset)",
+            "hull plugins E2E tests (registration, the demonstration plugin, the result store)",
+            "TypeScript erasure E2E tests (the bundled plugin on its route, the refusals)",
+            "TypeScript examples E2E tests (types, test, run, manifest, deploy, build, inspect, verify)",
+            "hull dev type check E2E tests (a stand-in compiler, hull agent errors)",
+            "Pipeline generation E2E tests (the loaders' overlay, the refusals)",
+            "hull test (examples)",
+            "HTTP routing E2E tests",
+            "Template engine E2E tests",
+            "Migration E2E tests",
+            "CLI (app.main) E2E tests",
+            "Built-binary embedded entry E2E tests (audit 40)",
+            "MCP E2E tests",
+            "TUI E2E tests",
+            "Cache E2E tests",
+            "Agent context E2E tests",
+            "Tools install E2E tests",
+            "hull analyze E2E tests",
+            "AOT cache E2E tests",
+            "Agent API E2E tests",
+            "Compute dev-workflow E2E tests",
+            "SQLite feature E2E tests",
+            "Composed-feature signature E2E tests"
+          ],
+          "webControlsAndUpload": [
+            "success",
+            "success"
+          ]
+        },
+        {
+          "id": 154428861500,
+          "name": "macOS",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 15,
+            "failure": 1,
+            "skipped": 126
+          },
+          "failureSteps": [
+            "Unit tests"
+          ],
+          "skippedSteps": [
+            "E2E tests",
+            "Agent tooling E2E tests",
+            "Blob storage E2E tests",
+            "Lua and JS database-open errors exit cleanly",
+            "app.main observes SIGINT / SIGTERM (gap 7)",
+            "The per-user state directory and the @state/ root (gap 3)",
+            "Absolute read-only fs grants under the sandbox",
+            "Test-harness fs + multipart E2E tests",
+            "hull test for CLI apps (test.run_main / runMain) E2E tests",
+            "Jobs queue E2E tests",
+            "Multipart upload E2E tests",
+            "Template Lua/JS escaping-parity E2E test",
+            "Hex Lua/JS byte-string parity E2E test",
+            "Email error-convention Lua/JS E2E test",
+            "UUID (v4/v7) E2E test",
+            "Cache module (TTL/LRU) Lua/JS parity E2E test",
+            "KV + cache backends (memory/sqlite) conformance E2E test",
+            "Ratelimit (hull.cache-backed) Lua/JS parity E2E test",
+            "Config (typed env + .env) Lua/JS parity E2E test",
+            "Retry (generic backoff) Lua/JS parity E2E test",
+            "Logx (contextual logging) Lua/JS parity E2E test",
+            "Naming-reconciliation alias E2E test (canonical + alias both work)",
+            "CSRF session-id cookie-fallback Lua/JS parity E2E test",
+            "Validate Lua/JS parity E2E test",
+            "Path Lua/JS parity E2E test",
+            "Token wire-format interop E2E test (jwt/envelope/csrf mint<->verify)",
+            "Runtime slim E2E test (single-runtime app drops the other interpreter)",
+            "WASM feature E2E test (compute-free app drops WAMR; needs_wasm gate)",
+            "Image feature E2E test (image-free app drops stb; needs_image gate)",
+            "TLS feature E2E test (tls-free app drops mbedTLS; needs_tls gate)",
+            "Compiler-free build E2E test (emit app_registry.o + bundled trampoline, no cc)",
+            "Rootless built tool E2E test (everything under @state/, run from ~ and /; gap 3)",
+            "Self identity E2E test (built binary's SHA-256, process ids, fs.stat owner)",
+            "Build excludes E2E test (tests/ and root tooling configs left out; gap 11)",
+            "Cross-build E2E test (emit + cross-link ELF for both arches via lld)",
+            "Linker (lld) E2E test (hull build --linker=lld)",
+            "Cache the Zig 0.13.0 tarball",
+            "Install Zig 0.13.0",
+            "Linker (zig) E2E test (hull build --linker=zig)",
+            "musl cross-build E2E (hull build --target=…-linux-musl --linker=zig)",
+            "Attachment E2E tests",
+            "Stored request / app text E2E tests (audit 39)",
+            "Hypermedia entry upload E2E tests",
+            "JWT asymmetric verify E2E tests",
+            "OIDC OAuth flow E2E tests",
+            "Install openssh-server (for the SSH tunnel e2e)",
+            "SSH key passphrase E2E tests",
+            "SSH-over-WebSocket tunnel E2E tests",
+            "SSH runtime parity E2E tests",
+            "Install zbar (for TOTP + QR e2e)",
+            "TOTP + QR round-trip E2E tests",
+            "Auth flows E2E tests",
+            "Auth flows + TOTP 2FA composition E2E tests",
+            "Auth flows hardening (resend / lockout / revoke / pwned) E2E",
+            "Sign-in events + device management E2E",
+            "Sandbox tests",
+            "Example E2E tests",
+            "Compute E2E tests",
+            "Windowed fs.mmap binding E2E tests",
+            "Mapped-span binding parse E2E tests",
+            "Mapped-span async forwarding E2E tests",
+            "Persistent-instance async E2E tests",
+            "Async-trap surfacing E2E (Lua",
+            "Sync span forwarding E2E (compute.call + instance:call,",
+            "Compute header install/refresh E2E (hull_compute.h + hull_span.h, 3b)",
+            "Named-connection async/udf E2E tests",
+            "Dynamic-connection (db.open) E2E tests",
+            "Internal-database (databases.internal) E2E tests",
+            "Hull-owned internal database + migration (audit convergence 7.2) E2E tests",
+            "http.fetch redirect host-check E2E tests",
+            "http client timeout E2E tests",
+            "Runtime refusal codes (pwned / outbox under the fetch cap) E2E tests",
+            "app.main secret read without echo (platform gap 4) E2E tests",
+            "Refused-host error code (platform gap 3) E2E tests",
+            "log.record bare JSON lines E2E tests",
+            "host:port manifest.hosts entries (#1227) E2E tests",
+            "http.fetch over a declared Unix socket (#1228) E2E tests",
+            "hull/net/unix-socket exchange over a declared Unix socket E2E tests",
+            "Declared commands (hull/exec, stubs + matcher) E2E tests",
+            "Streamed HTTP responses + SSE client E2E tests",
+            "res.stream() streamed responses on any route E2E tests",
+            "Async JS timer E2E tests",
+            "Per-request deadline E2E tests",
+            "Blocking calls clamped to the run deadline E2E tests",
+            "Shutdown-with-work-in-flight E2E tests",
+            "App-closed WebSocket runs on_close E2E tests",
+            "VM thread (--vm-thread) E2E tests",
+            "Server suites again with every entry on the VM thread",
+            "Request concurrency caps (per client / per route) E2E tests",
+            "Live SQLite file protection E2E tests",
+            "JS entry-run ownership E2E tests",
+            "Manifest extraction isolation E2E tests",
+            "Manifest reader E2E tests (manifest, modules list / analyze, check; Lua, JS, TS)",
+            "Deploy config E2E tests (dockerfile, systemd, fly, agent deploy)",
+            "Build-flavor E2E tests",
+            "Concurrent cache-writer E2E tests",
+            "Model-2 async SMTP E2E tests",
+            "SMTP feature link-seam E2E test",
+            "Install + completions E2E tests",
+            "CA bundle E2E tests",
+            "Onboarding / first-run E2E tests",
+            "Update E2E tests",
+            "Project source-discovery E2E tests (hull agent inspect, JS analyzable)",
+            "Build plugin E2E tests (channel, Lua / JS parity, preset)",
+            "hull plugins E2E tests (registration, the demonstration plugin, the result store)",
+            "TypeScript erasure E2E tests (the bundled plugin on its route, the refusals)",
+            "TypeScript examples E2E tests (types, test, run, manifest, deploy, build, inspect, verify)",
+            "hull dev type check E2E tests (a stand-in compiler, hull agent errors)",
+            "Pipeline generation E2E tests (the loaders' overlay, the refusals)",
+            "hull test (examples)",
+            "HTTP routing E2E tests",
+            "Template engine E2E tests",
+            "Migration E2E tests",
+            "CLI (app.main) E2E tests",
+            "Built-binary embedded entry E2E tests (audit 40)",
+            "MCP E2E tests",
+            "TUI E2E tests",
+            "Cache E2E tests",
+            "Agent context E2E tests",
+            "Tools install E2E tests",
+            "hull analyze E2E tests",
+            "AOT cache E2E tests",
+            "Agent API E2E tests",
+            "Compute dev-workflow E2E tests",
+            "SQLite feature E2E tests",
+            "Composed-feature signature E2E tests"
+          ],
+          "webControlsAndUpload": [
+            "success",
+            "success"
+          ]
+        },
+        {
+          "id": 154428861525,
+          "name": "Linux (clang)",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 15,
+            "failure": 1,
+            "skipped": 126
+          },
+          "failureSteps": [
+            "Unit tests"
+          ],
+          "skippedSteps": [
+            "E2E tests",
+            "Agent tooling E2E tests",
+            "Blob storage E2E tests",
+            "Lua and JS database-open errors exit cleanly",
+            "app.main observes SIGINT / SIGTERM (gap 7)",
+            "The per-user state directory and the @state/ root (gap 3)",
+            "Absolute read-only fs grants under the sandbox",
+            "Test-harness fs + multipart E2E tests",
+            "hull test for CLI apps (test.run_main / runMain) E2E tests",
+            "Jobs queue E2E tests",
+            "Multipart upload E2E tests",
+            "Template Lua/JS escaping-parity E2E test",
+            "Hex Lua/JS byte-string parity E2E test",
+            "Email error-convention Lua/JS E2E test",
+            "UUID (v4/v7) E2E test",
+            "Cache module (TTL/LRU) Lua/JS parity E2E test",
+            "KV + cache backends (memory/sqlite) conformance E2E test",
+            "Ratelimit (hull.cache-backed) Lua/JS parity E2E test",
+            "Config (typed env + .env) Lua/JS parity E2E test",
+            "Retry (generic backoff) Lua/JS parity E2E test",
+            "Logx (contextual logging) Lua/JS parity E2E test",
+            "Naming-reconciliation alias E2E test (canonical + alias both work)",
+            "CSRF session-id cookie-fallback Lua/JS parity E2E test",
+            "Validate Lua/JS parity E2E test",
+            "Path Lua/JS parity E2E test",
+            "Token wire-format interop E2E test (jwt/envelope/csrf mint<->verify)",
+            "Runtime slim E2E test (single-runtime app drops the other interpreter)",
+            "WASM feature E2E test (compute-free app drops WAMR; needs_wasm gate)",
+            "Image feature E2E test (image-free app drops stb; needs_image gate)",
+            "TLS feature E2E test (tls-free app drops mbedTLS; needs_tls gate)",
+            "Compiler-free build E2E test (emit app_registry.o + bundled trampoline, no cc)",
+            "Rootless built tool E2E test (everything under @state/, run from ~ and /; gap 3)",
+            "Self identity E2E test (built binary's SHA-256, process ids, fs.stat owner)",
+            "Build excludes E2E test (tests/ and root tooling configs left out; gap 11)",
+            "Cross-build E2E test (emit + cross-link ELF for both arches via lld)",
+            "Linker (lld) E2E test (hull build --linker=lld)",
+            "Cache the Zig 0.13.0 tarball",
+            "Install Zig 0.13.0",
+            "Linker (zig) E2E test (hull build --linker=zig)",
+            "musl cross-build E2E (hull build --target=…-linux-musl --linker=zig)",
+            "Attachment E2E tests",
+            "Stored request / app text E2E tests (audit 39)",
+            "Hypermedia entry upload E2E tests",
+            "JWT asymmetric verify E2E tests",
+            "OIDC OAuth flow E2E tests",
+            "Install openssh-server (for the SSH tunnel e2e)",
+            "SSH key passphrase E2E tests",
+            "SSH-over-WebSocket tunnel E2E tests",
+            "SSH runtime parity E2E tests",
+            "Install zbar (for TOTP + QR e2e)",
+            "TOTP + QR round-trip E2E tests",
+            "Auth flows E2E tests",
+            "Auth flows + TOTP 2FA composition E2E tests",
+            "Auth flows hardening (resend / lockout / revoke / pwned) E2E",
+            "Sign-in events + device management E2E",
+            "Sandbox tests",
+            "Example E2E tests",
+            "Compute E2E tests",
+            "Windowed fs.mmap binding E2E tests",
+            "Mapped-span binding parse E2E tests",
+            "Mapped-span async forwarding E2E tests",
+            "Persistent-instance async E2E tests",
+            "Async-trap surfacing E2E (Lua",
+            "Sync span forwarding E2E (compute.call + instance:call,",
+            "Compute header install/refresh E2E (hull_compute.h + hull_span.h, 3b)",
+            "Named-connection async/udf E2E tests",
+            "Dynamic-connection (db.open) E2E tests",
+            "Internal-database (databases.internal) E2E tests",
+            "Hull-owned internal database + migration (audit convergence 7.2) E2E tests",
+            "http.fetch redirect host-check E2E tests",
+            "http client timeout E2E tests",
+            "Runtime refusal codes (pwned / outbox under the fetch cap) E2E tests",
+            "app.main secret read without echo (platform gap 4) E2E tests",
+            "Refused-host error code (platform gap 3) E2E tests",
+            "log.record bare JSON lines E2E tests",
+            "host:port manifest.hosts entries (#1227) E2E tests",
+            "http.fetch over a declared Unix socket (#1228) E2E tests",
+            "hull/net/unix-socket exchange over a declared Unix socket E2E tests",
+            "Declared commands (hull/exec, stubs + matcher) E2E tests",
+            "Streamed HTTP responses + SSE client E2E tests",
+            "res.stream() streamed responses on any route E2E tests",
+            "Async JS timer E2E tests",
+            "Per-request deadline E2E tests",
+            "Blocking calls clamped to the run deadline E2E tests",
+            "Shutdown-with-work-in-flight E2E tests",
+            "App-closed WebSocket runs on_close E2E tests",
+            "VM thread (--vm-thread) E2E tests",
+            "Server suites again with every entry on the VM thread",
+            "Request concurrency caps (per client / per route) E2E tests",
+            "Live SQLite file protection E2E tests",
+            "JS entry-run ownership E2E tests",
+            "Manifest extraction isolation E2E tests",
+            "Manifest reader E2E tests (manifest, modules list / analyze, check; Lua, JS, TS)",
+            "Deploy config E2E tests (dockerfile, systemd, fly, agent deploy)",
+            "Build-flavor E2E tests",
+            "Concurrent cache-writer E2E tests",
+            "Model-2 async SMTP E2E tests",
+            "SMTP feature link-seam E2E test",
+            "Install + completions E2E tests",
+            "CA bundle E2E tests",
+            "Onboarding / first-run E2E tests",
+            "Update E2E tests",
+            "Project source-discovery E2E tests (hull agent inspect, JS analyzable)",
+            "Build plugin E2E tests (channel, Lua / JS parity, preset)",
+            "hull plugins E2E tests (registration, the demonstration plugin, the result store)",
+            "TypeScript erasure E2E tests (the bundled plugin on its route, the refusals)",
+            "TypeScript examples E2E tests (types, test, run, manifest, deploy, build, inspect, verify)",
+            "hull dev type check E2E tests (a stand-in compiler, hull agent errors)",
+            "Pipeline generation E2E tests (the loaders' overlay, the refusals)",
+            "hull test (examples)",
+            "HTTP routing E2E tests",
+            "Template engine E2E tests",
+            "Migration E2E tests",
+            "CLI (app.main) E2E tests",
+            "Built-binary embedded entry E2E tests (audit 40)",
+            "MCP E2E tests",
+            "TUI E2E tests",
+            "Cache E2E tests",
+            "Agent context E2E tests",
+            "Tools install E2E tests",
+            "hull analyze E2E tests",
+            "AOT cache E2E tests",
+            "Agent API E2E tests",
+            "Compute dev-workflow E2E tests",
+            "SQLite feature E2E tests",
+            "Composed-feature signature E2E tests"
+          ],
+          "webControlsAndUpload": [
+            "success",
+            "success"
+          ]
+        },
+        {
+          "id": 154428861747,
+          "name": "MySQL e2e",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428861788,
+          "name": "Linux",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 15,
+            "failure": 1,
+            "skipped": 126
+          },
+          "failureSteps": [
+            "Unit tests"
+          ],
+          "skippedSteps": [
+            "E2E tests",
+            "Agent tooling E2E tests",
+            "Blob storage E2E tests",
+            "Lua and JS database-open errors exit cleanly",
+            "app.main observes SIGINT / SIGTERM (gap 7)",
+            "The per-user state directory and the @state/ root (gap 3)",
+            "Absolute read-only fs grants under the sandbox",
+            "Test-harness fs + multipart E2E tests",
+            "hull test for CLI apps (test.run_main / runMain) E2E tests",
+            "Jobs queue E2E tests",
+            "Multipart upload E2E tests",
+            "Template Lua/JS escaping-parity E2E test",
+            "Hex Lua/JS byte-string parity E2E test",
+            "Email error-convention Lua/JS E2E test",
+            "UUID (v4/v7) E2E test",
+            "Cache module (TTL/LRU) Lua/JS parity E2E test",
+            "KV + cache backends (memory/sqlite) conformance E2E test",
+            "Ratelimit (hull.cache-backed) Lua/JS parity E2E test",
+            "Config (typed env + .env) Lua/JS parity E2E test",
+            "Retry (generic backoff) Lua/JS parity E2E test",
+            "Logx (contextual logging) Lua/JS parity E2E test",
+            "Naming-reconciliation alias E2E test (canonical + alias both work)",
+            "CSRF session-id cookie-fallback Lua/JS parity E2E test",
+            "Validate Lua/JS parity E2E test",
+            "Path Lua/JS parity E2E test",
+            "Token wire-format interop E2E test (jwt/envelope/csrf mint<->verify)",
+            "Runtime slim E2E test (single-runtime app drops the other interpreter)",
+            "WASM feature E2E test (compute-free app drops WAMR; needs_wasm gate)",
+            "Image feature E2E test (image-free app drops stb; needs_image gate)",
+            "TLS feature E2E test (tls-free app drops mbedTLS; needs_tls gate)",
+            "Compiler-free build E2E test (emit app_registry.o + bundled trampoline, no cc)",
+            "Rootless built tool E2E test (everything under @state/, run from ~ and /; gap 3)",
+            "Self identity E2E test (built binary's SHA-256, process ids, fs.stat owner)",
+            "Build excludes E2E test (tests/ and root tooling configs left out; gap 11)",
+            "Cross-build E2E test (emit + cross-link ELF for both arches via lld)",
+            "Linker (lld) E2E test (hull build --linker=lld)",
+            "Cache the Zig 0.13.0 tarball",
+            "Install Zig 0.13.0",
+            "Linker (zig) E2E test (hull build --linker=zig)",
+            "musl cross-build E2E (hull build --target=…-linux-musl --linker=zig)",
+            "Attachment E2E tests",
+            "Stored request / app text E2E tests (audit 39)",
+            "Hypermedia entry upload E2E tests",
+            "JWT asymmetric verify E2E tests",
+            "OIDC OAuth flow E2E tests",
+            "Install openssh-server (for the SSH tunnel e2e)",
+            "SSH key passphrase E2E tests",
+            "SSH-over-WebSocket tunnel E2E tests",
+            "SSH runtime parity E2E tests",
+            "Install zbar (for TOTP + QR e2e)",
+            "TOTP + QR round-trip E2E tests",
+            "Auth flows E2E tests",
+            "Auth flows + TOTP 2FA composition E2E tests",
+            "Auth flows hardening (resend / lockout / revoke / pwned) E2E",
+            "Sign-in events + device management E2E",
+            "Sandbox tests",
+            "Example E2E tests",
+            "Compute E2E tests",
+            "Windowed fs.mmap binding E2E tests",
+            "Mapped-span binding parse E2E tests",
+            "Mapped-span async forwarding E2E tests",
+            "Persistent-instance async E2E tests",
+            "Async-trap surfacing E2E (Lua",
+            "Sync span forwarding E2E (compute.call + instance:call,",
+            "Compute header install/refresh E2E (hull_compute.h + hull_span.h, 3b)",
+            "Named-connection async/udf E2E tests",
+            "Dynamic-connection (db.open) E2E tests",
+            "Internal-database (databases.internal) E2E tests",
+            "Hull-owned internal database + migration (audit convergence 7.2) E2E tests",
+            "http.fetch redirect host-check E2E tests",
+            "http client timeout E2E tests",
+            "Runtime refusal codes (pwned / outbox under the fetch cap) E2E tests",
+            "app.main secret read without echo (platform gap 4) E2E tests",
+            "Refused-host error code (platform gap 3) E2E tests",
+            "log.record bare JSON lines E2E tests",
+            "host:port manifest.hosts entries (#1227) E2E tests",
+            "http.fetch over a declared Unix socket (#1228) E2E tests",
+            "hull/net/unix-socket exchange over a declared Unix socket E2E tests",
+            "Declared commands (hull/exec, stubs + matcher) E2E tests",
+            "Streamed HTTP responses + SSE client E2E tests",
+            "res.stream() streamed responses on any route E2E tests",
+            "Async JS timer E2E tests",
+            "Per-request deadline E2E tests",
+            "Blocking calls clamped to the run deadline E2E tests",
+            "Shutdown-with-work-in-flight E2E tests",
+            "App-closed WebSocket runs on_close E2E tests",
+            "VM thread (--vm-thread) E2E tests",
+            "Server suites again with every entry on the VM thread",
+            "Request concurrency caps (per client / per route) E2E tests",
+            "Live SQLite file protection E2E tests",
+            "JS entry-run ownership E2E tests",
+            "Manifest extraction isolation E2E tests",
+            "Manifest reader E2E tests (manifest, modules list / analyze, check; Lua, JS, TS)",
+            "Deploy config E2E tests (dockerfile, systemd, fly, agent deploy)",
+            "Build-flavor E2E tests",
+            "Concurrent cache-writer E2E tests",
+            "Model-2 async SMTP E2E tests",
+            "SMTP feature link-seam E2E test",
+            "Install + completions E2E tests",
+            "CA bundle E2E tests",
+            "Onboarding / first-run E2E tests",
+            "Update E2E tests",
+            "Project source-discovery E2E tests (hull agent inspect, JS analyzable)",
+            "Build plugin E2E tests (channel, Lua / JS parity, preset)",
+            "hull plugins E2E tests (registration, the demonstration plugin, the result store)",
+            "TypeScript erasure E2E tests (the bundled plugin on its route, the refusals)",
+            "TypeScript examples E2E tests (types, test, run, manifest, deploy, build, inspect, verify)",
+            "hull dev type check E2E tests (a stand-in compiler, hull agent errors)",
+            "Pipeline generation E2E tests (the loaders' overlay, the refusals)",
+            "hull test (examples)",
+            "HTTP routing E2E tests",
+            "Template engine E2E tests",
+            "Migration E2E tests",
+            "CLI (app.main) E2E tests",
+            "Built-binary embedded entry E2E tests (audit 40)",
+            "MCP E2E tests",
+            "TUI E2E tests",
+            "Cache E2E tests",
+            "Agent context E2E tests",
+            "Tools install E2E tests",
+            "hull analyze E2E tests",
+            "AOT cache E2E tests",
+            "Agent API E2E tests",
+            "Compute dev-workflow E2E tests",
+            "SQLite feature E2E tests",
+            "Composed-feature signature E2E tests"
+          ],
+          "webControlsAndUpload": [
+            "success",
+            "success"
+          ]
+        },
+        {
+          "id": 154428862126,
+          "name": "Fuzz (JS source parser)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428862602,
+          "name": "Build flavor (postgres-only (no sqlite))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (postgres-only (no sqlite))"
+          ]
+        },
+        {
+          "id": 154428862606,
+          "name": "TSan (worker pool)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428862621,
+          "name": "Build flavor (mysql-only (no sqlite))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (mysql-only (no sqlite))"
+          ]
+        },
+        {
+          "id": 154428862628,
+          "name": "Build flavor (sqlite + postgres)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (sqlite + postgres)"
+          ]
+        },
+        {
+          "id": 154428862639,
+          "name": "Build flavor (compute-only (no db))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (compute-only (no db))"
+          ]
+        },
+        {
+          "id": 154428862652,
+          "name": "Build flavor (postgres, no http)",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 5,
+            "failure": 1
+          },
+          "failureSteps": [
+            "Unit tests (postgres, no http)"
+          ],
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner"
+          ]
+        },
+        {
+          "id": 154428862669,
+          "name": "Build flavor (pure-compute (no http at all))",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 12,
+            "failure": 1
+          },
+          "failureSteps": [
+            "Unit tests (pure-compute (no http at all))"
+          ]
+        },
+        {
+          "id": 154428862677,
+          "name": "MSan + UBSan",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 7,
+            "failure": 1
+          },
+          "failureSteps": [
+            "MSan test"
+          ]
+        },
+        {
+          "id": 154428862678,
+          "name": "Build flavor (sqlite + mysql)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (sqlite + mysql)"
+          ]
+        },
+        {
+          "id": 154428862732,
+          "name": "Build flavor (image-less (no image codecs))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (image-less (no image codecs))"
+          ]
+        },
+        {
+          "id": 154428862765,
+          "name": "Focused JS frontend (fresh embedded host)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6,
+            "skipped": 2
+          },
+          "skippedSteps": [
+            "JS-mode output, PR base vs head",
+            "Upload the JS-mode output diff"
+          ]
+        },
+        {
+          "id": 154428862766,
+          "name": "Build flavor (LTO)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (LTO)"
+          ]
+        },
+        {
+          "id": 154428862812,
+          "name": "Build flavor (LTO + CFI (clang))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (LTO + CFI (clang))"
+          ]
+        },
+        {
+          "id": 154428862909,
+          "name": "PostgreSQL e2e",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428862985,
+          "name": "Build Pipeline (macOS)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428863010,
+          "name": "TSan (WAMR shared-heap destroy + guarded subrange + spans)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428863017,
+          "name": "Engine complexity (QuickJS / Lua builtins)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154428863134,
+          "name": "Fuzz (compute mapped-span SDK)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428863152,
+          "name": "Reproducible build (Cosmo b)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428863156,
+          "name": "Build Pipeline (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428863158,
+          "name": "pg_transport ASan/LSan",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428863236,
+          "name": "Fuzz (core security)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428863272,
+          "name": "Reproducible build (Cosmo a)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428863295,
+          "name": "valkey_conn ASan/LSan",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154428863417,
+          "name": "Focused Lua frontend (fresh embedded host)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428863565,
+          "name": "Fuzz (DB wire protocols)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428863647,
+          "name": "Reproducible build (Linux container, host interleave)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428863713,
+          "name": "ASan + UBSan",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 4,
+            "failure": 1
+          },
+          "failureSteps": [
+            "Build and test with sanitizers"
+          ]
+        },
+        {
+          "id": 154428863767,
+          "name": "Fuzz (Lua source parser)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428863856,
+          "name": "Cosmopolitan (APE)",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 8,
+            "failure": 1,
+            "skipped": 9
+          },
+          "failureSteps": [
+            "Unit tests"
+          ],
+          "skippedSteps": [
+            "Sandbox tests (cosmo)",
+            "Example E2E tests",
+            "Blob storage E2E tests",
+            "Multipart upload E2E tests",
+            "Attachment E2E tests",
+            "Compute E2E tests",
+            "Cache E2E tests (cosmo)",
+            "Build pipeline E2E tests (cosmo)",
+            "Produced cosmo app boots (hull build + hull.json)"
+          ]
+        },
+        {
+          "id": 154428863895,
+          "name": "Valkey/Redis e2e",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154428863919,
+          "name": "TUI feature build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154428863930,
+          "name": "libhull embedder (Zig)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9
+          }
+        },
+        {
+          "id": 154428863968,
+          "name": "mysql_transport ASan/LSan",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154428864025,
+          "name": "Command broker (Linux, hull/exec)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154428864039,
+          "name": "DuckDB backend (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 12
+          }
+        },
+        {
+          "id": 154428864049,
+          "name": "Code Coverage",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 5,
+            "failure": 1,
+            "skipped": 1
+          },
+          "failureSteps": [
+            "Generate coverage"
+          ],
+          "skippedSteps": [
+            "Upload report"
+          ]
+        },
+        {
+          "id": 154428864110,
+          "name": "GPU Compute (macOS Metal)",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 7,
+            "failure": 1,
+            "skipped": 3
+          },
+          "failureSteps": [
+            "Unit tests (GPU)"
+          ],
+          "skippedSteps": [
+            "E2E tests",
+            "Compute E2E tests",
+            "hull test loads hull/gpu (e2e)"
+          ]
+        },
+        {
+          "id": 154428864162,
+          "name": "Postgres feature build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154428864167,
+          "name": "HTMX browser tests (macOS)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9,
+            "skipped": 1
+          },
+          "skippedSteps": [
+            "Upload playwright artifacts"
+          ]
+        },
+        {
+          "id": 154428864290,
+          "name": "HTMX browser tests (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9,
+            "skipped": 1
+          },
+          "skippedSteps": [
+            "Upload playwright artifacts"
+          ]
+        },
+        {
+          "id": 154428864316,
+          "name": "Static Analysis",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 6,
+            "failure": 1
+          },
+          "failureSteps": [
+            "cppcheck"
+          ]
+        },
+        {
+          "id": 154428864380,
+          "name": "MySQL feature build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154428864489,
+          "name": "Project source-discovery E2E (lua-only, JS unavailable)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154428864536,
+          "name": "GPU feature build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154428864749,
+          "name": "DuckDB feature build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428865068,
+          "name": "Shared DB transport (both features)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154428865086,
+          "name": "Command broker (macOS, hull/exec)",
+          "conclusion": "cancelled",
+          "stepCounts": {}
+        },
+        {
+          "id": 154428865205,
+          "name": "musl (Alpine)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428865247,
+          "name": "libhull embedder (Rust)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154428865596,
+          "name": "Benchmark (${{ matrix.runtime }})",
+          "conclusion": "skipped",
+          "stepCounts": {}
+        },
+        {
+          "id": 154451357788,
+          "name": "wamrc artifact verify + equivalence (x86_64)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 10
+          }
+        },
+        {
+          "id": 154451357790,
+          "name": "mapped spans - >4GiB foffset + setup capacity, Lua + JS, interp + AOT",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154451357810,
+          "name": "Compute AOT shared-heap reads (spans + segments)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 12
+          }
+        },
+        {
+          "id": 154451357913,
+          "name": "Freestanding libc (memcpy/memset/memmove) - interp + AOT",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154451357928,
+          "name": "mapped spans - multiple named spans, Lua + JS, interp + AOT",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154451357985,
+          "name": "compute stream metadata helpers - Lua + JS, interp + AOT",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154451358071,
+          "name": "mapped_spans example - Lua + JS, interp + AOT (public SDK)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154451358074,
+          "name": "WAMR AOT C-API tests (readonly + guarded, x86_64)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 13
+          }
+        },
+        {
+          "id": 154451358104,
+          "name": "Mapped-span benchmark (96 MiB, x86_64)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9
+          }
+        },
+        {
+          "id": 154474518469,
+          "name": "Reproducible build (Cosmo compare)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 4
+          }
+        },
+        {
+          "id": 154531862609,
+          "name": "CI success (applicability-aware gate)",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 4,
+            "failure": 1
+          },
+          "failureSteps": [
+            "Evaluate required job results"
+          ]
+        }
+      ],
+      "artifacts": [
+        {
+          "digest": "sha256:9460d0816eef9b8c7bb6cac88637cf21036bc4fb28ea39c9d0baf21b8141f3c6",
+          "expired": false,
+          "id": 17137205437,
+          "name": "web-controls-ubuntu-24.04-cc"
+        },
+        {
+          "digest": "sha256:5ef30ea3cf51eb2ae45c996af900d64726d2d8041bbc4def2ca4242a0d1ac4c6",
+          "expired": false,
+          "id": 17135434640,
+          "name": "web-controls-ubuntu-24.04-clang"
+        },
+        {
+          "digest": "sha256:93217baf4cfb45776d286a67011cc3e18d79fd8f12a139f414c3a93f18335126",
+          "expired": false,
+          "id": 17134893495,
+          "name": "web-controls-ubuntu-24.04-arm-cc"
+        },
+        {
+          "digest": "sha256:c2323c979fe62f352e38434c33a0d0b4ee2df45ab04829507dc8d6c1dd90637e",
+          "expired": false,
+          "id": 17134708982,
+          "name": "web-controls-macos-15-cc"
+        }
+      ]
+    },
+    {
+      "conclusion": "success",
+      "event": "workflow_dispatch",
+      "head_branch": "feat/req-signal",
+      "head_sha": "d6b15eccd30bfd7f66acc318343b527be62594bb",
+      "id": 50073160862,
+      "path": ".github/workflows/cosmocc-windows-e2e.yml",
+      "run_attempt": 1,
+      "status": "completed",
+      "updated_at": "2026-12-17T16:30:12Z",
+      "workflow_id": 326867898,
+      "jobs": [
+        {
+          "id": 154373781095,
+          "name": "Build cosmo hull from branch (EMBED_PLATFORM=cosmo)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9
+          }
+        },
+        {
+          "id": 154373781887,
+          "name": "Build trimmed cosmocc bundle (+ size gate)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154437679638,
+          "name": "Windows - install bundle + hull build an APE",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 18
+          }
+        },
+        {
+          "id": 154466950227,
+          "name": "macOS - second-host portability (produced APEs serve)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        }
+      ]
+    },
+    {
+      "conclusion": "failure",
+      "event": "workflow_dispatch",
+      "head_branch": "feat/req-signal",
+      "head_sha": "d6b15eccd30bfd7f66acc318343b527be62594bb",
+      "id": 50075157036,
+      "path": ".github/workflows/windows-source-build.yml",
+      "run_attempt": 1,
+      "status": "completed",
+      "updated_at": "2026-12-17T15:56:25Z",
+      "workflow_id": 351436404,
+      "jobs": [
+        {
+          "id": 154380765348,
+          "name": "hull built on Windows builds + runs an app (cosmocc, HL_ENABLE_WASM=1)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 12,
+            "skipped": 1
+          },
+          "skippedSteps": [
+            "Upload the app-build logs on failure"
+          ]
+        },
+        {
+          "id": 154380765919,
+          "name": "build hull.com from source on Windows (cosmocc, HL_ENABLE_WASM=1)",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 14,
+            "skipped": 3,
+            "failure": 1
+          },
+          "failureSteps": [
+            "Run the host-sensitive unit suites"
+          ],
+          "skippedSteps": [
+            "Upload build output on failure (the stall evidence)",
+            "PROBE - e2e suites on Windows (informational, never gates)",
+            "e2e suites - ENFORCED tier"
+          ]
+        }
+      ]
+    },
+    {
+      "conclusion": "failure",
+      "event": "workflow_dispatch",
+      "head_branch": "feat/req-signal",
+      "head_sha": "d63c7d558753855c59a9e344c5d1770c302e7d61",
+      "id": 50101078731,
+      "path": ".github/workflows/ci.yml",
+      "run_attempt": 1,
+      "status": "completed",
+      "updated_at": "2026-12-17T20:46:21Z",
+      "workflow_id": 238913689,
+      "jobs": [
+        {
+          "id": 154472580194,
+          "name": "TypeScript declarations",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 12
+          }
+        },
+        {
+          "id": 154472580442,
+          "name": "Invariant lint",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154472580623,
+          "name": "Lint",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 23
+          }
+        },
+        {
+          "id": 154472580673,
+          "name": "Classify changes",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511009186,
+          "name": "wamrc producer (x86_64)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154511009259,
+          "name": "Reproducible build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9
+          }
+        },
+        {
+          "id": 154511009321,
+          "name": "Reproducible build (Linux container)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154511009371,
+          "name": "Reproducible build (macOS)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9
+          }
+        },
+        {
+          "id": 154511009459,
+          "name": "Linux",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 96,
+            "failure": 1,
+            "skipped": 46
+          },
+          "failureSteps": [
+            "res.stream() streamed responses on any route E2E tests"
+          ],
+          "skippedSteps": [
+            "Async JS timer E2E tests",
+            "Per-request deadline E2E tests",
+            "Blocking calls clamped to the run deadline E2E tests",
+            "Shutdown-with-work-in-flight E2E tests",
+            "App-closed WebSocket runs on_close E2E tests",
+            "VM thread (--vm-thread) E2E tests",
+            "Server suites again with every entry on the VM thread",
+            "Request concurrency caps (per client / per route) E2E tests",
+            "Live SQLite file protection E2E tests",
+            "JS entry-run ownership E2E tests",
+            "Manifest extraction isolation E2E tests",
+            "Manifest reader E2E tests (manifest, modules list / analyze, check; Lua, JS, TS)",
+            "Deploy config E2E tests (dockerfile, systemd, fly, agent deploy)",
+            "Build-flavor E2E tests",
+            "Concurrent cache-writer E2E tests",
+            "Model-2 async SMTP E2E tests",
+            "SMTP feature link-seam E2E test",
+            "Install + completions E2E tests",
+            "CA bundle E2E tests",
+            "Onboarding / first-run E2E tests",
+            "Update E2E tests",
+            "Project source-discovery E2E tests (hull agent inspect, JS analyzable)",
+            "Build plugin E2E tests (channel, Lua / JS parity, preset)",
+            "hull plugins E2E tests (registration, the demonstration plugin, the result store)",
+            "TypeScript erasure E2E tests (the bundled plugin on its route, the refusals)",
+            "TypeScript examples E2E tests (types, test, run, manifest, deploy, build, inspect, verify)",
+            "hull dev type check E2E tests (a stand-in compiler, hull agent errors)",
+            "Pipeline generation E2E tests (the loaders' overlay, the refusals)",
+            "hull test (examples)",
+            "HTTP routing E2E tests",
+            "Template engine E2E tests",
+            "Migration E2E tests",
+            "CLI (app.main) E2E tests",
+            "Built-binary embedded entry E2E tests (audit 40)",
+            "MCP E2E tests",
+            "TUI E2E tests",
+            "Cache E2E tests",
+            "Agent context E2E tests",
+            "Tools install E2E tests",
+            "hull analyze E2E tests",
+            "AOT cache E2E tests",
+            "Agent API E2E tests",
+            "Compute dev-workflow E2E tests",
+            "SQLite feature E2E tests",
+            "Composed-feature signature E2E tests",
+            "Post Cache the Zig 0.13.0 tarball"
+          ],
+          "webControlsAndUpload": [
+            "success",
+            "success"
+          ]
+        },
+        {
+          "id": 154511009490,
+          "name": "Guarded-subrange AOT C-API test (arm64)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 10
+          }
+        },
+        {
+          "id": 154511009656,
+          "name": "Linux (clang)",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 96,
+            "failure": 1,
+            "skipped": 46
+          },
+          "failureSteps": [
+            "res.stream() streamed responses on any route E2E tests"
+          ],
+          "skippedSteps": [
+            "Async JS timer E2E tests",
+            "Per-request deadline E2E tests",
+            "Blocking calls clamped to the run deadline E2E tests",
+            "Shutdown-with-work-in-flight E2E tests",
+            "App-closed WebSocket runs on_close E2E tests",
+            "VM thread (--vm-thread) E2E tests",
+            "Server suites again with every entry on the VM thread",
+            "Request concurrency caps (per client / per route) E2E tests",
+            "Live SQLite file protection E2E tests",
+            "JS entry-run ownership E2E tests",
+            "Manifest extraction isolation E2E tests",
+            "Manifest reader E2E tests (manifest, modules list / analyze, check; Lua, JS, TS)",
+            "Deploy config E2E tests (dockerfile, systemd, fly, agent deploy)",
+            "Build-flavor E2E tests",
+            "Concurrent cache-writer E2E tests",
+            "Model-2 async SMTP E2E tests",
+            "SMTP feature link-seam E2E test",
+            "Install + completions E2E tests",
+            "CA bundle E2E tests",
+            "Onboarding / first-run E2E tests",
+            "Update E2E tests",
+            "Project source-discovery E2E tests (hull agent inspect, JS analyzable)",
+            "Build plugin E2E tests (channel, Lua / JS parity, preset)",
+            "hull plugins E2E tests (registration, the demonstration plugin, the result store)",
+            "TypeScript erasure E2E tests (the bundled plugin on its route, the refusals)",
+            "TypeScript examples E2E tests (types, test, run, manifest, deploy, build, inspect, verify)",
+            "hull dev type check E2E tests (a stand-in compiler, hull agent errors)",
+            "Pipeline generation E2E tests (the loaders' overlay, the refusals)",
+            "hull test (examples)",
+            "HTTP routing E2E tests",
+            "Template engine E2E tests",
+            "Migration E2E tests",
+            "CLI (app.main) E2E tests",
+            "Built-binary embedded entry E2E tests (audit 40)",
+            "MCP E2E tests",
+            "TUI E2E tests",
+            "Cache E2E tests",
+            "Agent context E2E tests",
+            "Tools install E2E tests",
+            "hull analyze E2E tests",
+            "AOT cache E2E tests",
+            "Agent API E2E tests",
+            "Compute dev-workflow E2E tests",
+            "SQLite feature E2E tests",
+            "Composed-feature signature E2E tests",
+            "Post Cache the Zig 0.13.0 tarball"
+          ],
+          "webControlsAndUpload": [
+            "success",
+            "success"
+          ]
+        },
+        {
+          "id": 154511009679,
+          "name": "Linux (aarch64)",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 92,
+            "skipped": 49,
+            "failure": 1
+          },
+          "failureSteps": [
+            "res.stream() streamed responses on any route E2E tests"
+          ],
+          "skippedSteps": [
+            "Cache the Zig 0.13.0 tarball",
+            "Install Zig 0.13.0",
+            "Linker (zig) E2E test (hull build --linker=zig)",
+            "musl cross-build E2E (hull build --target=…-linux-musl --linker=zig)",
+            "Async JS timer E2E tests",
+            "Per-request deadline E2E tests",
+            "Blocking calls clamped to the run deadline E2E tests",
+            "Shutdown-with-work-in-flight E2E tests",
+            "App-closed WebSocket runs on_close E2E tests",
+            "VM thread (--vm-thread) E2E tests",
+            "Server suites again with every entry on the VM thread",
+            "Request concurrency caps (per client / per route) E2E tests",
+            "Live SQLite file protection E2E tests",
+            "JS entry-run ownership E2E tests",
+            "Manifest extraction isolation E2E tests",
+            "Manifest reader E2E tests (manifest, modules list / analyze, check; Lua, JS, TS)",
+            "Deploy config E2E tests (dockerfile, systemd, fly, agent deploy)",
+            "Build-flavor E2E tests",
+            "Concurrent cache-writer E2E tests",
+            "Model-2 async SMTP E2E tests",
+            "SMTP feature link-seam E2E test",
+            "Install + completions E2E tests",
+            "CA bundle E2E tests",
+            "Onboarding / first-run E2E tests",
+            "Update E2E tests",
+            "Project source-discovery E2E tests (hull agent inspect, JS analyzable)",
+            "Build plugin E2E tests (channel, Lua / JS parity, preset)",
+            "hull plugins E2E tests (registration, the demonstration plugin, the result store)",
+            "TypeScript erasure E2E tests (the bundled plugin on its route, the refusals)",
+            "TypeScript examples E2E tests (types, test, run, manifest, deploy, build, inspect, verify)",
+            "hull dev type check E2E tests (a stand-in compiler, hull agent errors)",
+            "Pipeline generation E2E tests (the loaders' overlay, the refusals)",
+            "hull test (examples)",
+            "HTTP routing E2E tests",
+            "Template engine E2E tests",
+            "Migration E2E tests",
+            "CLI (app.main) E2E tests",
+            "Built-binary embedded entry E2E tests (audit 40)",
+            "MCP E2E tests",
+            "TUI E2E tests",
+            "Cache E2E tests",
+            "Agent context E2E tests",
+            "Tools install E2E tests",
+            "hull analyze E2E tests",
+            "AOT cache E2E tests",
+            "Agent API E2E tests",
+            "Compute dev-workflow E2E tests",
+            "SQLite feature E2E tests",
+            "Composed-feature signature E2E tests"
+          ],
+          "webControlsAndUpload": [
+            "success",
+            "success"
+          ]
+        },
+        {
+          "id": 154511010046,
+          "name": "macOS",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 137,
+            "skipped": 5
+          },
+          "skippedSteps": [
+            "Cache the Zig 0.13.0 tarball",
+            "Install Zig 0.13.0",
+            "Linker (zig) E2E test (hull build --linker=zig)",
+            "musl cross-build E2E (hull build --target=…-linux-musl --linker=zig)",
+            "Install openssh-server (for the SSH tunnel e2e)"
+          ],
+          "webControlsAndUpload": [
+            "success",
+            "success"
+          ]
+        },
+        {
+          "id": 154511010064,
+          "name": "Fuzz (Lua source parser)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154511010100,
+          "name": "Reproducible build (Cosmo a)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511010189,
+          "name": "Build flavor (pure-compute (no http at all))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 13
+          }
+        },
+        {
+          "id": 154511010211,
+          "name": "Build flavor (postgres-only (no sqlite))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (postgres-only (no sqlite))"
+          ]
+        },
+        {
+          "id": 154511010230,
+          "name": "Build flavor (sqlite + postgres)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (sqlite + postgres)"
+          ]
+        },
+        {
+          "id": 154511010233,
+          "name": "Build flavor (sqlite + mysql)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (sqlite + mysql)"
+          ]
+        },
+        {
+          "id": 154511010236,
+          "name": "Fuzz (JS source parser)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154511010291,
+          "name": "Build flavor (LTO + CFI (clang))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (LTO + CFI (clang))"
+          ]
+        },
+        {
+          "id": 154511010324,
+          "name": "Build flavor (compute-only (no db))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (compute-only (no db))"
+          ]
+        },
+        {
+          "id": 154511010340,
+          "name": "Engine complexity (QuickJS / Lua builtins)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154511010350,
+          "name": "Build flavor (mysql-only (no sqlite))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (mysql-only (no sqlite))"
+          ]
+        },
+        {
+          "id": 154511010352,
+          "name": "Fuzz (DB wire protocols)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511010358,
+          "name": "Reproducible build (Linux container, host interleave)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511010368,
+          "name": "Build flavor (LTO)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (LTO)"
+          ]
+        },
+        {
+          "id": 154511010371,
+          "name": "pg_transport ASan/LSan",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511010374,
+          "name": "Build flavor (image-less (no image codecs))",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7,
+            "skipped": 6
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner",
+            "Unit tests (image-less (no image codecs))"
+          ]
+        },
+        {
+          "id": 154511010385,
+          "name": "PostgreSQL e2e",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154511010463,
+          "name": "MSan + UBSan",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154511010478,
+          "name": "Reproducible build (Cosmo b)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511010605,
+          "name": "Build flavor (postgres, no http)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8,
+            "skipped": 5
+          },
+          "skippedSteps": [
+            "HTTP-free Lua and JS CLI regression tests",
+            "app.main observes SIGINT / SIGTERM on the app.main runner (gap 7)",
+            "The @state/ root on the app.main runner (gap 3)",
+            "A build plugin on the app.main runner",
+            "A pipeline generation on the app.main runner"
+          ]
+        },
+        {
+          "id": 154511010699,
+          "name": "TSan (WAMR shared-heap destroy + guarded subrange + spans)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154511010982,
+          "name": "Fuzz (compute mapped-span SDK)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511011007,
+          "name": "TSan (worker pool)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154511011024,
+          "name": "Fuzz (core security)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511011032,
+          "name": "MySQL e2e",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511011133,
+          "name": "mysql_transport ASan/LSan",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511011229,
+          "name": "ASan + UBSan",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 4,
+            "failure": 1
+          },
+          "failureSteps": [
+            "Build and test with sanitizers"
+          ]
+        },
+        {
+          "id": 154511011238,
+          "name": "Build Pipeline (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511011268,
+          "name": "DuckDB feature build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154511011327,
+          "name": "Focused Lua frontend (fresh embedded host)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154511011357,
+          "name": "valkey_conn ASan/LSan",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154511011388,
+          "name": "Focused JS frontend (fresh embedded host)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6,
+            "skipped": 2
+          },
+          "skippedSteps": [
+            "JS-mode output, PR base vs head",
+            "Upload the JS-mode output diff"
+          ]
+        },
+        {
+          "id": 154511011414,
+          "name": "DuckDB backend (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 12
+          }
+        },
+        {
+          "id": 154511011425,
+          "name": "HTMX browser tests (macOS)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9,
+            "skipped": 1
+          },
+          "skippedSteps": [
+            "Upload playwright artifacts"
+          ]
+        },
+        {
+          "id": 154511011426,
+          "name": "Valkey/Redis e2e",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154511011457,
+          "name": "Build Pipeline (macOS)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154511011497,
+          "name": "Command broker (Linux, hull/exec)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154511011517,
+          "name": "GPU feature build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154511011531,
+          "name": "Shared DB transport (both features)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154511011560,
+          "name": "GPU Compute (macOS Metal)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 11
+          }
+        },
+        {
+          "id": 154511011585,
+          "name": "libhull embedder (Zig)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9
+          }
+        },
+        {
+          "id": 154511011633,
+          "name": "Cosmopolitan (APE)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 18
+          }
+        },
+        {
+          "id": 154511011640,
+          "name": "HTMX browser tests (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9,
+            "skipped": 1
+          },
+          "skippedSteps": [
+            "Upload playwright artifacts"
+          ]
+        },
+        {
+          "id": 154511011663,
+          "name": "musl (Alpine)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154511011677,
+          "name": "Static Analysis",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 6,
+            "failure": 1
+          },
+          "failureSteps": [
+            "cppcheck"
+          ]
+        },
+        {
+          "id": 154511011717,
+          "name": "MySQL feature build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154511011773,
+          "name": "TUI feature build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154511011781,
+          "name": "libhull embedder (Rust)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        },
+        {
+          "id": 154511011886,
+          "name": "Command broker (macOS, hull/exec)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154511011971,
+          "name": "Code Coverage",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 5,
+            "failure": 1,
+            "skipped": 1
+          },
+          "failureSteps": [
+            "Generate coverage"
+          ],
+          "skippedSteps": [
+            "Upload report"
+          ]
+        },
+        {
+          "id": 154511012018,
+          "name": "Project source-discovery E2E (lua-only, JS unavailable)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154511012090,
+          "name": "Postgres feature build (Linux)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 5
+          }
+        },
+        {
+          "id": 154511015385,
+          "name": "Benchmark (${{ matrix.runtime }})",
+          "conclusion": "skipped",
+          "stepCounts": {}
+        },
+        {
+          "id": 154562785824,
+          "name": "Compute AOT shared-heap reads (spans + segments)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 12
+          }
+        },
+        {
+          "id": 154562785904,
+          "name": "Mapped-span benchmark (96 MiB, x86_64)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9
+          }
+        },
+        {
+          "id": 154562785950,
+          "name": "wamrc artifact verify + equivalence (x86_64)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 10
+          }
+        },
+        {
+          "id": 154562785960,
+          "name": "WAMR AOT C-API tests (readonly + guarded, x86_64)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 13
+          }
+        },
+        {
+          "id": 154562786055,
+          "name": "Freestanding libc (memcpy/memset/memmove) - interp + AOT",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154562786074,
+          "name": "compute stream metadata helpers - Lua + JS, interp + AOT",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154562786142,
+          "name": "mapped_spans example - Lua + JS, interp + AOT (public SDK)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154562786217,
+          "name": "mapped spans - >4GiB foffset + setup capacity, Lua + JS, interp + AOT",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154562786221,
+          "name": "mapped spans - multiple named spans, Lua + JS, interp + AOT",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 8
+          }
+        },
+        {
+          "id": 154580054546,
+          "name": "Reproducible build (Cosmo compare)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 4
+          }
+        },
+        {
+          "id": 154654477091,
+          "name": "CI success (applicability-aware gate)",
+          "conclusion": "failure",
+          "stepCounts": {
+            "success": 4,
+            "failure": 1
+          },
+          "failureSteps": [
+            "Evaluate required job results"
+          ]
+        }
+      ],
+      "artifacts": [
+        {
+          "digest": "sha256:c7a0d6a7a47cc1c9a7dd4a2f56010625f15f0a54c3de5de6b9c0148267d4875b",
+          "expired": false,
+          "id": 17158832184,
+          "name": "web-controls-macos-15-cc"
+        },
+        {
+          "digest": "sha256:5be5049271e77bf5f95a2c1c6fbc95330c5a8a3544c6f8de7af50dea015b938a",
+          "expired": false,
+          "id": 17150517220,
+          "name": "web-controls-ubuntu-24.04-arm-cc"
+        },
+        {
+          "digest": "sha256:2933fd7f7deb03ec45dc43122517594418910dc804f6e1bb43401ec5792b76e7",
+          "expired": false,
+          "id": 17150418284,
+          "name": "web-controls-ubuntu-24.04-clang"
+        },
+        {
+          "digest": "sha256:b18df0f971d18ff87f2e06e887e6b88c00ee6c7c2daf93dc98dd13cb3a92ebf5",
+          "expired": false,
+          "id": 17149399681,
+          "name": "web-controls-ubuntu-24.04-cc"
+        }
+      ]
+    },
+    {
+      "conclusion": "success",
+      "event": "workflow_dispatch",
+      "head_branch": "feat/req-signal",
+      "head_sha": "d63c7d558753855c59a9e344c5d1770c302e7d61",
+      "id": 50101085106,
+      "path": ".github/workflows/cosmocc-windows-e2e.yml",
+      "run_attempt": 1,
+      "status": "completed",
+      "updated_at": "2026-12-17T19:05:07Z",
+      "workflow_id": 326867898,
+      "jobs": [
+        {
+          "id": 154472598184,
+          "name": "Build trimmed cosmocc bundle (+ size gate)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 7
+          }
+        },
+        {
+          "id": 154472598803,
+          "name": "Build cosmo hull from branch (EMBED_PLATFORM=cosmo)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 9
+          }
+        },
+        {
+          "id": 154513769485,
+          "name": "Windows - install bundle + hull build an APE",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 18
+          }
+        },
+        {
+          "id": 154575077283,
+          "name": "macOS - second-host portability (produced APEs serve)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 6
+          }
+        }
+      ]
+    },
+    {
+      "conclusion": "success",
+      "event": "workflow_dispatch",
+      "head_branch": "feat/req-signal",
+      "head_sha": "d63c7d558753855c59a9e344c5d1770c302e7d61",
+      "id": 50101090800,
+      "path": ".github/workflows/windows-source-build.yml",
+      "run_attempt": 1,
+      "status": "completed",
+      "updated_at": "2026-12-17T18:08:47Z",
+      "workflow_id": 351436404,
+      "jobs": [
+        {
+          "id": 154472622512,
+          "name": "build hull.com from source on Windows (cosmocc, HL_ENABLE_WASM=1)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 15,
+            "skipped": 3
+          },
+          "skippedSteps": [
+            "Upload build output on failure (the stall evidence)",
+            "PROBE - e2e suites on Windows (informational, never gates)",
+            "Upload the unit-test build log on failure"
+          ]
+        },
+        {
+          "id": 154472623211,
+          "name": "hull built on Windows builds + runs an app (cosmocc, HL_ENABLE_WASM=1)",
+          "conclusion": "success",
+          "stepCounts": {
+            "success": 12,
+            "skipped": 1
+          },
+          "skippedSteps": [
+            "Upload the app-build logs on failure"
+          ]
+        }
+      ]
+    }
+  ]
+}

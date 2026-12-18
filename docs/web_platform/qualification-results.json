@@ -1,0 +1,112 @@
+{
+  "runs": {
+    "native": {
+      "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+      "arch": "arm64",
+      "host_sha256": "f3ffb1bc25efa39e13c5f08c40842312dea6d2013ea4c47391adf86fb823d599",
+      "scope_sha256": "6e5d2f10dc771857b53a12b063f1ab4eac4cb8c65c5d48ae743ec03b18e50736",
+      "baseline_reproduced": true,
+      "raw_report_sha256": "6768ec587a6216fba32cfbaba2fffc130725dffdbb84d5923aafe0d9496d3d3d"
+    },
+    "linuxkit": {
+      "platform": "Linux-5.10.104-linuxkit-aarch64-with-glibc2.41",
+      "arch": "aarch64",
+      "host_sha256": "5af2604488bb1896e38d0baf82931c8e4d4222cbff375135f6ccc39389f337e3",
+      "scope_sha256": "a905a5337545c71f7dd0d70f605923223654534954c57f84358e3c70b3da14f6",
+      "baseline_reproduced": true,
+      "raw_report_sha256": "2ef391f1aeb27910011681820287c0d1d1f1618084a993b494bb388e524846ad"
+    },
+    "linuxkit-emulated": {
+      "platform": "Linux-5.10.104-linuxkit-x86_64-with-glibc2.41",
+      "arch": "x86_64",
+      "host_sha256": "1287c8f7bd668842795b54389590838be0635e5c3aff143c17652e3ac2c3a686",
+      "scope_sha256": "c9763125d4d249d10b59c538e1b0eb249132c437c565599fc9b56b501dfe8645",
+      "baseline_reproduced": true,
+      "raw_report_sha256": "555b596c460570bd44a9639ada89c3bfe2103c61710dab7060b8040489859a67"
+    }
+  },
+  "identical_observations": {
+    "hull": "b0b12c4db87f01082149aa926fd9119144070b87",
+    "upstream": "a1bce5bcc65f101c9ce2b6de202bbcd347974286",
+    "lock_sha256": "1e75f82d436294f1036784d2a6420865017e4532d8a655a97706036d76086e46",
+    "driver_sha256": "2632a452e30b9bae8ce7aad423a1fe557e896d6767f24abd67ebe0d5aa03817e",
+    "adapter_sha256": "3aff026b902ff1f4a5f0b02ea05d484169bd7306e5a50683e8b3939ab4626baf",
+    "variant": "adapted-shell",
+    "signal": {
+      "abandon": {
+        "hit": 0,
+        "settled": true
+      },
+      "live": {
+        "hit": 1,
+        "settled": true
+      }
+    },
+    "planned": 198,
+    "counts": {
+      "infrastructure": 12,
+      "unsupported": 186
+    },
+    "qualified_api_claims": [],
+    "controls": {
+      "abnormal-exit": "host-error",
+      "assertion": "failed",
+      "async": "passed",
+      "callback": "failed",
+      "corrupt-helper": true,
+      "double-done": "completion",
+      "duplicate": "harness-error",
+      "empty": "denominator",
+      "exception": "exception",
+      "expected-failure": "expected-failure",
+      "handled": "passed",
+      "missing-completion": "completion",
+      "missing-done": "completion",
+      "missing-helper": true,
+      "missing-result": "denominator",
+      "no-issue": "invalid-xfail",
+      "not-run": "not-run",
+      "promise": "failed",
+      "skipped": "skipped",
+      "sync": "passed",
+      "test-exception": "failed",
+      "timeout": "timeout",
+      "unexecuted": "denominator",
+      "unexpected-pass": "unexpected-pass",
+      "unhandled": "unhandled-rejection",
+      "wrong-error": "unexpected",
+      "wrong-name": "invalid-xfail",
+      "wrong-status": "denominator",
+      "xfail-timeout": "unexpected"
+    },
+    "scope": {
+      "dependency": true,
+      "direct": true,
+      "dynamic": true,
+      "import": true,
+      "imported crypto": true,
+      "invalid": true,
+      "member": true,
+      "property": true,
+      "shadow": true,
+      "ts alias": true,
+      "types": true,
+      "unannotated": true
+    },
+    "files": {
+      "encoding/encodeInto-tail-unmodified.any.js": {
+        "unsupported": 1
+      },
+      "encoding/encodeInto.any.js": {
+        "unsupported": 99,
+        "infrastructure": 12
+      },
+      "encoding/textencoder-constructor-non-utf.any.js": {
+        "unsupported": 79
+      },
+      "encoding/textencoder-utf16-surrogates.any.js": {
+        "unsupported": 7
+      }
+    }
+  }
+}

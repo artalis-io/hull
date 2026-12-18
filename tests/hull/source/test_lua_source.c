@@ -277,6 +277,15 @@ UTEST(lua_source, project_discovery)
     EXPECT_GT(pass, 0LL);
 }
 
+UTEST(lua_source, web_type_selection)
+{
+    long long pass = 0, fail = -1;
+    int rc = run_lua_test("stdlib/cli/lua/hull/tests/test_types_profile.lua", &pass, &fail);
+    ASSERT_EQ(rc, 0);
+    EXPECT_EQ(fail, 0LL);
+    EXPECT_GT(pass, 0LL);
+}
+
 /* compute_build's check that a compute module reads no file outside its own
  * directory (audit 15): clang stubbed, the real-clang leg is e2e_compute_dev. */
 UTEST(lua_source, compute_build_file_reads)

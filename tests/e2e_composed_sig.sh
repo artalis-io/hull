@@ -26,6 +26,11 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# CI can run this fixture against the signed source in its current worktree.
+if [ "${1:-}" = --encoder-profile ]; then
+    ROOT=$(git rev-parse --show-toplevel)
+    : "${HL_ENABLE_TEXT_ENCODER:?expected an explicit encoder profile}"
+fi
 cd "$ROOT"
 
 case "$(uname -s)" in
@@ -182,6 +187,37 @@ if command -v jq >/dev/null 2>&1; then
     N_REL=$(jq '.platform.gethull.composed.release_domain.assets | length' "$APP/package.sig")
     [ "$N_REL" = 0 ] || fail "expected empty release_domain, got $N_REL assets"
     pass "composed block records the runtime archive; hash matches disk + signed manifest"
+fi
+
+# Optional JS profile exercised in the same throwaway signing chain.
+if [ "${1:-}" = --encoder-profile ]; then
+    JSAPP="$WORK/js"
+    mkdir "$JSAPP"
+    cat > "$JSAPP/app.js" <<'JS'
+import {app} from "hull:app";
+app.manifest({modules:[]});
+JS
+    case "$HL_ENABLE_TEXT_ENCODER" in
+        0) echo 'app.main(()=>typeof TextEncoder === "undefined" ? 0 : 1);' >> "$JSAPP/app.js" ;;
+        1) cat >> "$JSAPP/app.js" <<'JS'
+app.main(()=>{
+    const e = new TextEncoder(), d = new Uint8Array(4);
+    const r = e.encodeInto("😀!", d);
+    return r.read === 2 && r.written === 4 && d.join() === "240,159,152,128"
+        && e.encode("A¥€😀").length === 10 ? 0 : 1;
+});
+JS
+        ;;
+        *) fail "invalid encoder profile" ;;
+    esac
+    "$HULL" build --compiler=system --sign "$WORK/developer.key" -o "$JSAPP/bin" "$JSAPP"
+    jq -e --arg name "libhull_feature-js.$ARCH.a" \
+        --arg hash "$($SHA build/libhull_feature-js.a | awk '{print $1}')" \
+        '.platform.gethull.composed | (.release_domain.assets == []) and
+         (.platform_domain.assets | length == 1 and .[0].name == $name and .[0].sha256 == $hash)' \
+        "$JSAPP/package.sig" >/dev/null || fail "wrong JS composition"
+    (cd "$JSAPP" && ./bin --verify-sig "$WORK/developer.pub") || fail "JS profile startup"
+    pass "verified JS profile $HL_ENABLE_TEXT_ENCODER"
 fi
 
 # ── Runtime verify with the gethull layer ACTIVE (5b base + 5c composed) ──

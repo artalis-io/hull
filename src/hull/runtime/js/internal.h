@@ -544,6 +544,9 @@ int hl_js_poison_code_constructors(JSContext *ctx);
 
 /* Freeze the standard intrinsics + lock the standard globals before any app
  * code runs (audit 18, runtime/js/harden.c). Fatal on failure. */
+#ifdef HL_ENABLE_TEXT_ENCODER
+int hl_js_install_text_encoder(JSContext *ctx);
+#endif
 int hl_js_harden_intrinsics(JSContext *ctx);
 
 /* Freeze a Hull-owned object and what its own properties reach (stops at

@@ -1,0 +1,385 @@
+{
+  "base": "ca9c1f17ccce97641d64bea7aba1483fbb843a7b",
+  "profile": "fixed-private-text-encoder-1",
+  "production_sha256": {
+    "Makefile": "d4334df687017221830bc47f1b2a41ea66c3acbd9154dc65faf4510f2997b109",
+    "src/hull/runtime/js/internal.h": "ae690fd783b01313ac524ece46411d58ec9eb9b54fd560446fcb193155186a32",
+    "src/hull/runtime/js/runtime.c": "e8d8df80ec2e4c36bc696d95077d4332e0cab76d26c8bc3140430c4591866daf",
+    "src/hull/runtime/js/text_encoder.c": "c42aef559c9d2155c53701651645f0c8b1cc6dcddebd4f29dfb4b27ddfcd50df",
+    "src/hull/tool_orchestration.c": "11ded20a22b8384e8344e94986dbe681ae8b0017b95d2944e193c442f35ffdbb",
+    "types/hwpp/text-encoder.d.ts": "c2f82c227e6491685666e07c467f6b0ab5560d8b4665958d0a5bd8f3b77d7ab0"
+  },
+  "platforms": {
+    "darwin-arm64": {
+      "web_report_sha256": "2a064adaa343127c011821d70b25dceec479873eb96a5df095536ca0ce6508d7",
+      "host_sha256": "a64af42aaf7a4d85feb2158a44958c0ab626a39322557a91d282c95b3b9e7519",
+      "controls": 29,
+      "supplement": 4,
+      "test_executables": 142,
+      "standard_e2e": 22,
+      "cli": {
+        "system": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+        "bytes_per_workload": 120000,
+        "median_wall_ms_peak_KiB_cpu_ms": {
+          "off": [
+            26.775,
+            13264.0,
+            21.718
+          ],
+          "on": [
+            27.287,
+            13312.0,
+            21.996
+          ],
+          "strict": [
+            58.662,
+            13552.0,
+            53.052
+          ],
+          "encode": [
+            32.061,
+            13360.0,
+            26.825
+          ],
+          "into": [
+            35.517,
+            13328.0,
+            30.171
+          ]
+        },
+        "p95_ms": {
+          "off": 27.582,
+          "on": 28.683,
+          "strict": 62.156,
+          "encode": 33.449,
+          "into": 37.388
+        },
+        "sizes": [
+          [
+            11404744,
+            3414224
+          ],
+          [
+            11421560,
+            3420424
+          ]
+        ]
+      },
+      "test_key_verified_app": {
+        "off_startup": {
+          "app": 6043216,
+          "js": 3414224,
+          "median": [
+            41.239,
+            12592.0,
+            34.799
+          ]
+        },
+        "off_strict": {
+          "app": 6043216,
+          "js": 3414224,
+          "median": [
+            73.147,
+            12944.0,
+            65.968
+          ]
+        },
+        "on_startup": {
+          "app": 6043344,
+          "js": 3420424,
+          "median": [
+            41.444,
+            12672.0,
+            34.92
+          ]
+        },
+        "on_strict": {
+          "app": 6043344,
+          "js": 3420424,
+          "median": [
+            73.436,
+            12960.0,
+            66.518
+          ]
+        },
+        "on_encoder": {
+          "app": 6043344,
+          "js": 3420424,
+          "median": [
+            45.739,
+            12704.0,
+            39.255
+          ]
+        },
+        "on_into": {
+          "app": 6043344,
+          "js": 3420424,
+          "median": [
+            49.386,
+            12640.0,
+            42.995
+          ]
+        }
+      }
+    },
+    "linux-arm64": {
+      "web_report_sha256": "3359d215b1892bf124b4819d12611255101a9da372e7efafa516485991539ac9",
+      "host_sha256": "6b3886aafcaa52067c2afaf2508e5266efe1b450f76ac4740b99694504cce8c7",
+      "controls": 29,
+      "supplement": 4,
+      "test_executables": 142,
+      "standard_e2e": 22,
+      "cli": {
+        "system": "Linux-7.0.0-1024-nvidia-aarch64-with-glibc2.39",
+        "bytes_per_workload": 120000,
+        "median_wall_ms_peak_KiB_cpu_ms": {
+          "off": [
+            13.725,
+            9784,
+            7.614
+          ],
+          "on": [
+            15.192,
+            9724,
+            9.353
+          ],
+          "strict": [
+            46.119,
+            10384,
+            40.382
+          ],
+          "encode": [
+            21.104,
+            9724,
+            15.537
+          ],
+          "into": [
+            25.489,
+            9724,
+            19.751
+          ]
+        },
+        "p95_ms": {
+          "off": 15.95,
+          "on": 16.181,
+          "strict": 48.902,
+          "encode": 22.043,
+          "into": 26.261
+        },
+        "sizes": [
+          [
+            12422200,
+            3845902
+          ],
+          [
+            12422552,
+            3855036
+          ]
+        ]
+      },
+      "test_key_verified_app": {
+        "off_startup": {
+          "app": 6471264,
+          "js": 3845902,
+          "median": [
+            27.214,
+            8228,
+            21.685
+          ]
+        },
+        "off_strict": {
+          "app": 6471264,
+          "js": 3845902,
+          "median": [
+            38.089,
+            8484,
+            32.027
+          ]
+        },
+        "on_startup": {
+          "app": 6471912,
+          "js": 3855036,
+          "median": [
+            26.877,
+            8292,
+            21.651
+          ]
+        },
+        "on_strict": {
+          "app": 6471912,
+          "js": 3855036,
+          "median": [
+            38.536,
+            8548,
+            32.251
+          ]
+        },
+        "on_encoder": {
+          "app": 6471912,
+          "js": 3855036,
+          "median": [
+            28.416,
+            8292,
+            23.841
+          ]
+        },
+        "on_into": {
+          "app": 6471912,
+          "js": 3855036,
+          "median": [
+            37.467,
+            8292,
+            31.808
+          ]
+        }
+      }
+    },
+    "linux-x86_64": {
+      "web_report_sha256": "fc6894c6ee11eada192b9a44b9332a8b4e857c724013770eaa9d3c5dfca3fac3",
+      "host_sha256": "42ee24501de2be8f6d37fcaa09893e442c8dd07295b52445355ef214e55be269",
+      "controls": 29,
+      "supplement": 4,
+      "test_executables": 142,
+      "standard_e2e": 22,
+      "cli": {
+        "system": "Linux-7.2.15-76070215-generic-x86_64-with-glibc2.39",
+        "bytes_per_workload": 120000,
+        "median_wall_ms_peak_KiB_cpu_ms": {
+          "off": [
+            13.773,
+            9304,
+            8.877
+          ],
+          "on": [
+            13.995,
+            8828,
+            9.171
+          ],
+          "strict": [
+            31.752,
+            8448,
+            27.039
+          ],
+          "encode": [
+            17.83,
+            9424,
+            12.797
+          ],
+          "into": [
+            19.996,
+            9380,
+            15.272
+          ]
+        },
+        "p95_ms": {
+          "off": 14.848,
+          "on": 15.035,
+          "strict": 32.754,
+          "encode": 18.98,
+          "into": 21.268
+        },
+        "sizes": [
+          [
+            11975256,
+            3637726
+          ],
+          [
+            11979608,
+            3645740
+          ]
+        ]
+      },
+      "test_key_verified_app": {
+        "off_startup": {
+          "app": 6333128,
+          "js": 3637726,
+          "median": [
+            16.69,
+            8500,
+            12.036
+          ]
+        },
+        "off_strict": {
+          "app": 6333128,
+          "js": 3637726,
+          "median": [
+            32.51,
+            8612,
+            27.783
+          ]
+        },
+        "on_startup": {
+          "app": 6333280,
+          "js": 3645740,
+          "median": [
+            19.307,
+            7384,
+            14.612
+          ]
+        },
+        "on_strict": {
+          "app": 6333280,
+          "js": 3645740,
+          "median": [
+            37.175,
+            7796,
+            32.572
+          ]
+        },
+        "on_encoder": {
+          "app": 6333280,
+          "js": 3645740,
+          "median": [
+            23.327,
+            7496,
+            18.15
+          ]
+        },
+        "on_into": {
+          "app": 6333280,
+          "js": 3645740,
+          "median": [
+            24.572,
+            8336,
+            19.494
+          ]
+        }
+      }
+    }
+  },
+  "upstream": "a1bce5bcc65f101c9ce2b6de202bbcd347974286",
+  "driver_sha256": "33448b65b4a118402d74d918ad9a09e6b76ced9febe9a024409ea1a530cc2be4",
+  "adapter_sha256": "3aff026b902ff1f4a5f0b02ea05d484169bd7306e5a50683e8b3939ab4626baf",
+  "supplement_sha256": "92d86e7af8a2be0ba0ca3ea6868ac59010413238e9625ee3a4d36be728369a7f",
+  "counts": {
+    "infrastructure": 63,
+    "pass": 96,
+    "unsupported": 39
+  },
+  "planned": 198,
+  "files": {
+    "encoding/encodeInto-tail-unmodified.any.js": {
+      "infrastructure": 1
+    },
+    "encoding/encodeInto.any.js": {
+      "pass": 55,
+      "infrastructure": 56
+    },
+    "encoding/textencoder-constructor-non-utf.any.js": {
+      "unsupported": 39,
+      "pass": 40
+    },
+    "encoding/textencoder-utf16-surrogates.any.js": {
+      "infrastructure": 6,
+      "pass": 1
+    }
+  },
+  "in_upstream_json_order": {
+    "encoding/encodeInto-tail-unmodified.any.js": "I",
+    "encoding/encodeInto.any.js": "PIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPIPII",
+    "encoding/textencoder-constructor-non-utf.any.js": "UPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPUPPUPUPUP",
+    "encoding/textencoder-utf16-surrogates.any.js": "IIIIIIP"
+  },
+  "implementation": "b0ed772230b1332dbd6072f46b1635d157d9e47a",
+  "tests": "170928b6fad91b1f547f95a7d82abdb7da7fc1da"
+}
