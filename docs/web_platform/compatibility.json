@@ -97,28 +97,36 @@
         "TextEncoder"
       ],
       "spec": "https://encoding.spec.whatwg.org/#interface-textencoder",
-      "evidenceAndGap": "encoding.utf8.encode returns byte string and throws on lone surrogate. Need USV replacement and bounded encodeInto",
+      "evidenceAndGap": "[Candidate evidence](text-encoder-qualification.md) over ca9c1f17c. Fixed private buffers only. No shared writes. Legacy strict encoding remains separate.",
       "suiteLead": "encoding",
       "cost": "M",
-      "profileDecision": "planned",
-      "availability": "absent",
-      "specification": "blocked-absent",
+      "profileDecision": "partial",
+      "availability": "opt-in HL_ENABLE_TEXT_ENCODER=1",
+      "specification": "partial, adapted shell 96/198 pass, 63 blocked, 39 unsupported",
       "capability": {
         "policyGroup": "VM",
-        "qualification": "unassessed"
+        "qualification": "no grants, undeclared import rejected"
       },
       "platforms": {
-        "darwin-arm64": "unqualified",
-        "linux-x86_64": "unqualified",
-        "linux-arm64": "unqualified",
+        "darwin-arm64": "native tested",
+        "linux-x86_64": "native tested",
+        "linux-arm64": "native tested",
         "windows": "unqualified",
         "cosmo": "unqualified",
         "hull-vm": "unqualified"
       },
-      "typescript": "absent",
-      "luaParity": "unassessed",
-      "nativeVerification": "unassessed",
-      "issues": []
+      "typescript": "opt-in fragment tested, fixed length enforced at runtime",
+      "luaParity": "existing UTF-8 bytes for valid strings only",
+      "nativeVerification": "Linux sanitizer tests and fault probes, no proof",
+      "issues": [
+        "TE-SHARED",
+        "TE-FIXTURES",
+        "TE-RELEASE"
+      ],
+      "releaseQualification": "pending",
+      "implementationRevision": "b0ed772230b1332dbd6072f46b1635d157d9e47a",
+      "testRevision": "170928b6fad91b1f547f95a7d82abdb7da7fc1da",
+      "candidateBase": "ca9c1f17ccce97641d64bea7aba1483fbb843a7b"
     },
     {
       "apis": [
