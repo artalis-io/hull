@@ -2291,7 +2291,11 @@ UTEST(js_middleware, res_kept_past_its_request_fails_closed)
 
     int handler_id = eval_int("globalThis.__hull_internals.__hull_middleware[0].handler_id");
     KlHttpRequest req = {0};
-    KlHttpResponse res = {0};
+    /* An initialised response: Keel treats a zeroed one as released
+     * and refuses every setter on it (kl_http_response_released). */
+    KlAllocator res_alloc = kl_allocator_default();
+    KlHttpResponse res;
+    if (kl_http_response_init(&res, &res_alloc) != 0) abort();
     ASSERT_EQ(hl_js_dispatch_middleware(&js, handler_id, &req, &res), 0);
     EXPECT_EQ(res.status, 201);   /* usable while the request runs */
 
@@ -2302,6 +2306,7 @@ UTEST(js_middleware, res_kept_past_its_request_fails_closed)
 
     free_req_ctx(&req);
     cleanup_js();
+    kl_http_response_free(&res);
 }
 #endif /* HL_ENABLE_HTTP_SERVER */
 
@@ -2333,7 +2338,11 @@ UTEST(js_dispatch, a_microtask_only_handler_completes_and_closes_res)
     init_js();
     ASSERT_TRUE(js_initialized);
     KlHttpRequest req = {0};
-    KlHttpResponse res = {0};
+    /* An initialised response: Keel treats a zeroed one as released
+     * and refuses every setter on it (kl_http_response_released). */
+    KlAllocator res_alloc = kl_allocator_default();
+    KlHttpResponse res;
+    if (kl_http_response_init(&res, &res_alloc) != 0) abort();
     EXPECT_EQ(js_dispatch_last_route(
         "async (req, res) => { globalThis.kept = res; await Promise.resolve();"
         " res.status(203); }", &res, &req), 0);
@@ -2344,6 +2353,7 @@ UTEST(js_dispatch, a_microtask_only_handler_completes_and_closes_res)
     EXPECT_EQ(res.status, 203);
     free_req_ctx(&req);
     cleanup_js();
+    kl_http_response_free(&res);
 }
 #endif /* HL_ENABLE_HTTP_SERVER */
 
@@ -2360,14 +2370,20 @@ static int js_dispatch_body(const char *body, size_t len)
     br.data = buf;
     br.len = len;
     KlHttpRequest req = {0};
-    KlHttpResponse res = {0};
+    /* An initialised response: Keel treats a zeroed one as released
+     * and refuses every setter on it (kl_http_response_released). */
+    KlAllocator res_alloc = kl_allocator_default();
+    KlHttpResponse res;
+    if (kl_http_response_init(&res, &res_alloc) != 0) abort();
     req.body_reader = &br.base;
     int rc = js_dispatch_last_route(
         "(req, res) => { const b = req.bodyBytes;"
         " res.status(b === undefined ? 200"
         " : b instanceof ArrayBuffer ? 300 + b.byteLength : 500); }", &res, &req);
     free_req_ctx(&req);
-    return rc == 0 ? res.status : -1;
+    int status = res.status;
+    kl_http_response_free(&res);
+    return rc == 0 ? status : -1;
 }
 #endif /* HL_ENABLE_HTTP_SERVER */
 
@@ -2390,7 +2406,11 @@ UTEST(js_dispatch, a_handler_awaiting_an_undriven_promise_ends_its_request)
     init_js();
     ASSERT_TRUE(js_initialized);
     KlHttpRequest req = {0};
-    KlHttpResponse res = {0};
+    /* An initialised response: Keel treats a zeroed one as released
+     * and refuses every setter on it (kl_http_response_released). */
+    KlAllocator res_alloc = kl_allocator_default();
+    KlHttpResponse res;
+    if (kl_http_response_init(&res, &res_alloc) != 0) abort();
     EXPECT_EQ(js_dispatch_last_route(
         "async (req, res) => { globalThis.kept = res; res.status(202);"
         " await new Promise(() => {}); res.status(500); }", &res, &req), 0);
@@ -2401,6 +2421,7 @@ UTEST(js_dispatch, a_handler_awaiting_an_undriven_promise_ends_its_request)
     EXPECT_EQ(res.status, 202);   /* nothing written after the request ended */
     free_req_ctx(&req);
     cleanup_js();
+    kl_http_response_free(&res);
 }
 #endif /* HL_ENABLE_HTTP_SERVER */
 
@@ -9916,16 +9937,26 @@ UTEST(js_audit5, a_handler_over_budget_is_answered_500)
     hl_js_run_jobs(&js);
     int last = eval_int("globalThis.__hull_internals.__hull_routes.length - 1");
     KlHttpRequest req = {0};
-    KlHttpResponse res = {0};
+    /* An initialised response: Keel treats a zeroed one as released
+     * and refuses every setter on it (kl_http_response_released). */
+    KlAllocator res_alloc = kl_allocator_default();
+    KlHttpResponse res;
+    if (kl_http_response_init(&res, &res_alloc) != 0) abort();
     EXPECT_EQ(hl_js_dispatch(&js, last - 1, &req, &res), -1);
     free_req_ctx(&req);
     /* The next request runs on a fresh budget. */
     KlHttpRequest req2 = {0};
-    KlHttpResponse res2 = {0};
+    /* An initialised response: Keel treats a zeroed one as released
+     * and refuses every setter on it (kl_http_response_released). */
+    KlAllocator res2_alloc = kl_allocator_default();
+    KlHttpResponse res2;
+    if (kl_http_response_init(&res2, &res2_alloc) != 0) abort();
     EXPECT_EQ(hl_js_dispatch(&js, last, &req2, &res2), 0);
     EXPECT_EQ(res2.status, 204);
     free_req_ctx(&req2);
     cleanup_js();
+    kl_http_response_free(&res);
+    kl_http_response_free(&res2);
 }
 #endif /* HL_ENABLE_HTTP_SERVER */
 
@@ -9953,21 +9984,31 @@ UTEST(js_dispatch_audit44, request_build_oom_is_500)
      * object itself, method, path, query, params, headers, body, ctx. */
     for (int n = 1; n <= 8; n++) {
         KlHttpRequest req = {0};
-        KlHttpResponse res = {0};
+        /* An initialised response: Keel treats a zeroed one as released
+         * and refuses every setter on it (kl_http_response_released). */
+        KlAllocator res_alloc = kl_allocator_default();
+        KlHttpResponse res;
+        if (kl_http_response_init(&res, &res_alloc) != 0) abort();
         hl_js_make_request_fail_for_test(n);
         EXPECT_EQ_MSG(hl_js_dispatch(&js, last, &req, &res), -1, "a failed request build");
         hl_js_make_request_fail_for_test(0);
         free_req_ctx(&req);
+        kl_http_response_free(&res);
         EXPECT_FALSE(JS_HasException(js.ctx));
     }
     EXPECT_EQ(eval_int("globalThis.__a44_called === undefined ? 1 : 0"), 1);
     /* And a request built whole is served. */
     KlHttpRequest req = {0};
-    KlHttpResponse res = {0};
+    /* An initialised response: Keel treats a zeroed one as released
+     * and refuses every setter on it (kl_http_response_released). */
+    KlAllocator res_alloc = kl_allocator_default();
+    KlHttpResponse res;
+    if (kl_http_response_init(&res, &res_alloc) != 0) abort();
     EXPECT_EQ(hl_js_dispatch(&js, last, &req, &res), 0);
     EXPECT_EQ(res.status, 204);
     free_req_ctx(&req);
     cleanup_js();
+    kl_http_response_free(&res);
 }
 #endif /* HL_ENABLE_HTTP_SERVER */
 

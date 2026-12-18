@@ -761,6 +761,21 @@ static int tls_begin(HlNetStream *s, const KlTlsConfig *cfg)
 /* Re-arm the readiness watcher to exactly what is wanted now. Registering once
  * and modifying afterwards keeps the backend's fd table stable; a mask of 0
  * deregisters, so an idle stream costs the loop nothing. */
+/* The socket's readiness can no longer be relied on: the backend refused to
+ * watch it (add) or to change what it watches (mod). Nothing would wake the
+ * stream as it should, so fail it now, as a dead send does: the owner sees the
+ * error and closes it at once. (Keel f97bcc95, interim: a failed kqueue add can
+ * leave a READ filter that only the fd's close removes, and a failed mod may
+ * still apply the refused mask.) The fd is not closed here: callers up this
+ * chain still use it; the close path unwatches and closes it. */
+static void io_watch_failed(HlNetStream *s)
+{
+    s->tx_len = s->tx_off = 0;
+    if (s->result == HL_NET_OK) s->result = HL_NET_E_IO;
+    s->eof = 1;
+    wake(s);
+}
+
 static void io_rearm(HlNetStream *s)
 {
     if (!kl_handle_valid(s->fd) || s->closing) return;
@@ -791,11 +806,17 @@ static void io_rearm(HlNetStream *s)
         if (s->be->watcher_add &&
             s->be->watcher_add(s->async, (int)s->fd, want, io_ready, s) == 0)
             s->io_mask = want;
+        else if (s->be->watcher_add)
+            io_watch_failed(s);
         return;
     }
     if (s->be->watcher_mod &&
         s->be->watcher_mod(s->async, (int)s->fd, want) == 0)
         s->io_mask = want;
+    else if (s->be->watcher_mod) {
+        io_watch_failed(s);
+        io_unwatch(s);   /* a failed stream wants nothing (see above) */
+    }
 }
 
 /* Compact the receive buffer so a partially-drained span does not wedge the

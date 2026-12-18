@@ -410,6 +410,30 @@ wait_port() {
 PIDS="$PIDS $!"
 wait_port "$ORIGIN"
 
+# An app.sse route refuses a request body (413): Keel's server body limit
+# bounds every route, and Hull raises it for multipart routes, so a route
+# that never reads a body refuses one instead of draining it.
+SSE_JS=$((PORT + 5))
+mkdir -p "$TMPDIR/ssejs"
+cat > "$TMPDIR/ssejs/app.js" <<'EOF'
+import { app } from "hull:app";
+app.manifest({ modules: ["hull/http-server@1", "hull/web/sse@1"] });
+app.sse("/events", (req, stream) => { stream.event("tick", "n=1", "1"); stream.close(); });
+app.get("/", (req, res) => res.text("ok"));   // an app.sse-only app wires no routes
+EOF
+(cd "$TMPDIR/ssejs" && exec "$HULL" -p "$SSE_JS" app.js) > "$TMPDIR/ssejs.log" 2>&1 &
+PIDS="$PIDS $!"
+wait_port "$SSE_JS"
+head -c 5000 /dev/zero > "$TMPDIR/sse_body"
+for pr in "lua $ORIGIN" "js $SSE_JS"; do
+    set -- $pr
+    code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X GET \
+        --data-binary @"$TMPDIR/sse_body" "http://127.0.0.1:$2/events" || true)
+    [ "$code" = 413 ] && pass "sse_body.$1.refused" || fail "sse_body.$1.refused" "$code"
+    code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$2/events" || true)
+    [ "$code" = 200 ] && pass "sse_body.$1.no_body_served" || fail "sse_body.$1.no_body_served" "$code"
+done
+
 expect() {   # runtime case expected [name]
     rt=$1; kase=$2; want=$3; name=${4:-$2}
     if [ "$rt" = lua ]; then dir="$TMPDIR/clua"; entry=app.lua; else dir="$TMPDIR/cjs"; entry=app.js; fi

@@ -32,6 +32,14 @@
 KlHttpBodyReader *hl_cap_body_factory(KlAllocator *alloc, const KlHttpRequest *req,
                                   void *user_data);
 
+/* A reader that refuses any body byte, for routes that never read one
+ * (app.sse): Keel's server body limit bounds every route, and a route with
+ * no reader has its body drained up to it, which Hull raises for its
+ * multipart routes (hl_cap_multipart_max_route_total). */
+KlHttpBodyReader *hl_cap_body_refuse_factory(KlAllocator *alloc,
+                                             const KlHttpRequest *req,
+                                             void *user_data);
+
 /**
  * @brief Get the collected body bytes from a reader.
  *
@@ -109,7 +117,7 @@ void hl_cap_multipart_effective_config(const KlHttpMultipartConfig *in,
 
 /**
  * @brief Set the server body limit that max_total_size defaults to.
- * Called once by the server at startup (-b / --body-max-size); 0 restores
+ * Called once by the server at startup (--body-max-size); 0 restores
  * HL_BODY_MAX_SIZE.
  */
 void hl_cap_multipart_set_body_limit(size_t limit);
@@ -157,5 +165,14 @@ int hl_cap_multipart_park(KlHttpBodyReader *wrapper,
  * Checked before parking: park fires its callback INLINE when the stream is
  * already over, which resumed the caller's own running coroutine. */
 int hl_cap_multipart_state(KlHttpBodyReader *wrapper);
+
+/* The largest effective max_total_size of any multipart route wired so far
+ * (hl_cap_multipart_note_route records each). Keel's server-wide
+ * max_body_size bounds every route, multipart ones included, and Hull
+ * creates the server before the app (and so its routes) exists: serve.c
+ * compares this with the server limit after wiring and refuses to start a
+ * route the limit would cut off (a 413 for every upload past it). */
+void   hl_cap_multipart_note_route(const KlHttpMultipartConfig *cfg);
+size_t hl_cap_multipart_max_route_total(void);
 
 #endif /* HL_CAP_BODY_H */

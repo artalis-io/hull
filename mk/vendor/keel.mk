@@ -17,6 +17,43 @@ else
 KEEL_LIB   := $(KEEL_DIR)/libkeel.a
 endif
 
+# Keel's configured allocation alignment (keel/allocator.h, Keel's
+# mk/alloc_alignment.mk). Keel fixes one KL_ALLOC_ALIGNMENT per library build
+# and refuses to compile a TU against include/ alone: every Hull TU that
+# includes a Keel header - linked or not (worker_db.c includes
+# keel/thread_pool.h in a pure-compute build too) - needs the generated
+# keel/alloc_config.h ahead of include/. `make -C keel alloc-alignment`
+# evaluates the value for this compiler, writes that header and prints the
+# value and its directory.
+#
+# Asked once per top-level make (~1 s) and exported, keyed by CC: a recursive
+# make with the same compiler reuses it (no second query, no race on Keel's
+# probe scratch file); one with another compiler (the cosmo per-arch builds)
+# asks again. Only CC is passed: the value is the C library's allocation
+# guarantee for the compiler's target (alignof(max_align_t)), which Hull's
+# KEEL_EXTRA_CFLAGS (optimisation, LTO, CFI, hardening) do not change.
+# A failed query sets no flags and stops nothing here (clean / fetch-* must
+# work without a compiler): the first Keel-including compile then fails with
+# Keel's own message. The archive rule checks libkeel.a was built with the
+# same value, and Makefile purges every object when the value changes
+# (HL_KEEL_ALLOC_STAMP).
+ifeq ($(HL_KEEL_ALLOC_FOR_CC),$(CC))
+# inherited from the parent make, same compiler
+else
+HL_KEEL_ALLOC_INFO := $(shell $(MAKE) -s --no-print-directory -C $(KEEL_DIR) alloc-alignment CC='$(CC)' 2>/dev/null)
+HL_KEEL_ALLOC_VALUE := $(patsubst KL_ALLOC_ALIGNMENT=%,%,$(filter KL_ALLOC_ALIGNMENT=%,$(HL_KEEL_ALLOC_INFO)))
+HL_KEEL_ALLOC_INCDIR := $(if $(HL_KEEL_ALLOC_VALUE),$(KEEL_DIR)/$(lastword $(HL_KEEL_ALLOC_INFO)))
+ifneq ($(wildcard $(HL_KEEL_ALLOC_INCDIR)/keel/alloc_config.h),)
+HL_KEEL_ALLOC_FOR_CC := $(CC)
+else
+HL_KEEL_ALLOC_VALUE :=
+HL_KEEL_ALLOC_INCDIR :=
+$(warning Keel did not report KL_ALLOC_ALIGNMENT for CC='$(CC)'; Keel-including compiles will fail)
+endif
+export HL_KEEL_ALLOC_FOR_CC HL_KEEL_ALLOC_VALUE HL_KEEL_ALLOC_INCDIR
+endif
+HL_KEEL_ALLOC_CFLAGS := $(if $(HL_KEEL_ALLOC_VALUE),-I$(HL_KEEL_ALLOC_INCDIR) -DKL_ALLOC_ALIGNMENT=$(HL_KEEL_ALLOC_VALUE))
+
 # Build Keel with mbedTLS backend
 # Keel now detects the cosmo toolchain natively from CC and handles
 # poll backend, .aarch64/ archive creation, etc.
@@ -53,4 +90,7 @@ $(KEEL_LIB): $(MBEDTLS_OBJS)
 		KEEL_OPT="$(HL_OPT)" \
 		KEEL_EXTRA_CFLAGS="$(if $(DEBUG),-DKEEL_DEBUG )$(HL_LTO_CFLAG) $(if $(HL_CFI_CFLAG),$(HL_CFI_CFLAG) $(HL_CFI_MODE) -fsplit-lto-unit) $(VENDOR_HARDEN)" \
 		KEEL_EXTRA_LDFLAGS="$(HL_LTO_CFLAG) $(if $(HL_CFI_CFLAG),$(HL_CFI_CFLAG) -fsplit-lto-unit)"
+	@grep -q -- '-DKL_ALLOC_ALIGNMENT=$(HL_KEEL_ALLOC_VALUE)$$' $(KEEL_DIR)/keel_alloc.mk || { \
+	  echo "libkeel.a was built with another KL_ALLOC_ALIGNMENT than Hull compiles with ($(HL_KEEL_ALLOC_VALUE)): $$(cat $(KEEL_DIR)/keel_alloc.mk 2>/dev/null | tail -1)"; \
+	  rm -f $@; exit 1; }
 endif
