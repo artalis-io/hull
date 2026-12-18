@@ -117,7 +117,7 @@
       },
       "typescript": "opt-in fragment tested, fixed length enforced at runtime",
       "luaParity": "existing UTF-8 bytes for valid strings only",
-      "nativeVerification": "Linux sanitizer tests and fault probes, no proof",
+      "nativeVerification": "Linux sanitizer tests, bounded CBMC conversion check, QuickJS fault probes and CRust borrow model with trust",
       "issues": [
         "TE-SHARED",
         "TE-FIXTURES",

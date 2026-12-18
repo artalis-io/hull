@@ -28,7 +28,20 @@ For B writable bytes, at most B UTF-16 units fit. Inspect one extra unit to prot
 
 QuickJS owns all allocations. Arguments stay rooted, the helper owns the temporary C string, duplicated backing reference and provisional result. It constructs result properties before borrowing bytes, checks offset and capacity by subtraction, performs at most one final nonempty copy and releases all owned temporaries on either path. No JS, scheduling or allocation during the copy. A returned array owns independent storage. No resource survives via a native encoder handle. No Keel or request-lifetime change.
 
-Remaining CRust review covers borrowed views, rooted arguments and exactly-once releases across exception edges. A bounded CBMC model should assume well-formed engine output, fixed private backing and no reentry after acquisition, then prove width and count bounds, guard preservation, scalar maximality and failure-before-write across injected allocation and charge failures. Discharge engine assumptions separately. No proof, cross-realm result or exhaustive fault coverage is claimed.
+## Bounded conversion check
+
+The [CBMC harness](../../tests/web_platform/encoder_cbmc.c) includes the production C convert function. Run from the repository root with CBMC 6.11.0.
+
+```sh
+cbmc tests/web_platform/encoder_cbmc.c -Iinclude --unwind 15 --unwinding-assertions --unsigned-overflow-check
+cbmc tests/web_platform/encoder_cbmc.c -Iinclude -DCHECK_REACHABILITY --unwind 15 --cover cover
+```
+
+The model supplies zero through three UTF-8 sequences with legal lead ranges and arbitrary continuation payloads, up to 12 bytes. This includes all scalar widths and some invalid payload combinations. An independent oracle accumulates the original widths and UTF-16 counts before conversion. For encodeInto it considers every valid offset and capacity within 14 private bytes. For encode it supplies an exact-size view. An arbitrary byte checks the maximal complete prefix, guards, unused tail and unchanged storage on modeled failure. Ownership flags track the temporary string, backing reference, length value and result through release or return.
+
+On macOS ARM64 at e102c1e85 all 148 properties passed including unwinding checks. A separate reachability run covered 14/14 goals including all 11 modeled failure sites, a full encode, an exact fit at nonzero offset and a partial fit with spare capacity. In a disposable copy, changing the width check to reject exact fits caused the read count, written count and byte comparison to fail.
+
+The model assumes rooted inputs, synchronous engine calls, accurate view metadata, stable storage and no reentry. It abstracts the engine and budget decisions. It does not verify bootstrap coercion, surrogate repair, large inputs, cross-realm behavior or actual engine lifetimes. See the [engine and ownership review](text-encoder-lifetime.md) for the separate CRust projection, QuickJS probes and remaining limits. No upstream result changes.
 
 ## Qualification
 
