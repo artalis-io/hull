@@ -9,6 +9,14 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Security
+- **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check
+  (`hl_macos_hardened_runtime_active`) tested `CS_HARD` (0x100), which `codesign -o hard` sets
+  without the Hardened Runtime: measured, an ad-hoc `-o hard` signature reads CS_HARD=1
+  CS_RUNTIME=0, so such a binary passed as hardened. The check was dormant (its refusing branch
+  needs `HL_RELEASE_BUILD`, which no build defines). The sandbox and the security receipt now ask
+  one predicate, `hl_posture_macos_hardened_runtime` (`CS_RUNTIME`, 0x10000). Test: copies of the
+  test binary re-signed `-o runtime`, `-o hard` and plain ad-hoc report 1, 0, 0.
+
 - **The cache seal keys are excluded from core dumps (H3).** The two keys that seal the code
   caches (`~/.hull/cache.key`, `~/.hull/tool-cache.key`) were held in a static array, sharing a
   page with other data, so the page could not be marked. They now live in a page of their own
