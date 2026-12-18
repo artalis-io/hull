@@ -40,13 +40,26 @@ concurrency:
 jobs:
   # -- deep fuzzing: the same targets + committed corpora as ci.yml's 60s smoke,
   #    at a long budget (real bug-finding needs minutes, not seconds). --
+  # Split in two parts (Q6): 13 fuzzers x FUZZ_SECONDS (300) = 65 min ran
+  # past one job's 60-minute limit once exec_policy / exec_slot / unix_match
+  # were added, and the cancelled job failed every nightly. Each part runs
+  # about half the fuzzers; a new fuzzer goes into the part with room.
   nightly-fuzz-core:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-    name: Nightly fuzz (core security, deep)
+    name: Nightly fuzz (core security, deep, part ${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: a
+            fuzzers: "sh_json path_normalize mime_sniff host_match encoding log_escape http_guard"
+          - part: b
+            fuzzers: "wasm_log_escape migrate_name plain_value exec_policy exec_slot unix_match"
     env:
       FUZZ_SECONDS: ${{ github.event.inputs.fuzz_seconds || '300' }}
+      FUZZERS: ${{ matrix.fuzzers }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
         with:
@@ -56,15 +69,13 @@ jobs:
         run: sh .github/scripts/apt-fallback-mirrors.sh && sudo apt-get update && sudo apt-get install -y clang
       - name: Build core fuzz targets
         run: |
-          make CC=clang \
-            fuzz/fuzz_sh_json fuzz/fuzz_path_normalize fuzz/fuzz_mime_sniff fuzz/fuzz_host_match \
-            fuzz/fuzz_encoding fuzz/fuzz_log_escape fuzz/fuzz_http_guard \
-            fuzz/fuzz_wasm_log_escape fuzz/fuzz_migrate_name fuzz/fuzz_plain_value \
-            fuzz/fuzz_exec_policy fuzz/fuzz_exec_slot fuzz/fuzz_unix_match
+          targets=""
+          for f in $FUZZERS; do targets="$targets fuzz/fuzz_$f"; done
+          make CC=clang $targets
       - name: Run core fuzzers (deep)
         run: |
           set -e
-          for f in sh_json path_normalize mime_sniff host_match encoding log_escape http_guard wasm_log_escape migrate_name plain_value exec_policy exec_slot unix_match; do
+          for f in $FUZZERS; do
             echo "== fuzz $f (${FUZZ_SECONDS}s) =="
             ./fuzz/fuzz_$f fuzz/corpus_$f/ -max_total_time="$FUZZ_SECONDS"
           done
@@ -72,19 +83,10 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
-          name: nightly-fuzz-core-crashers
+          name: nightly-fuzz-core-${{ matrix.part }}-crashers
           path: |
             crash-*
-            fuzz/corpus_sh_json/
-            fuzz/corpus_path_normalize/
-            fuzz/corpus_mime_sniff/
-            fuzz/corpus_host_match/
-            fuzz/corpus_encoding/
-            fuzz/corpus_log_escape/
-            fuzz/corpus_http_guard/
-            fuzz/corpus_wasm_log_escape/
-            fuzz/corpus_migrate_name/
-            fuzz/corpus_plain_value/
+            fuzz/corpus_*/
           if-no-files-found: ignore
           retention-days: 14
 
