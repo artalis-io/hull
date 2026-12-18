@@ -2114,7 +2114,7 @@ static inline int js_resize_array(JSContext *ctx, void **parray, int elem_size,
         return 0;
 }
 
-/* HULL PATCH 0013: DynBuf and unicode_normalize pass a JSRuntime
+/* HULL PATCH 0014: DynBuf and unicode_normalize pass a JSRuntime
    through void *opaque. Use their exact callback type at the call site. */
 static void *js_dbuf_realloc(void *opaque, void *ptr, size_t size)
 {
