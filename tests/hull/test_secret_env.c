@@ -11,6 +11,27 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The test's secret_env object routes unsetenv through this observer. It
+ * checks the actual environment allocation after scrubbing and before libc
+ * frees it; the production object still calls unsetenv directly. */
+static size_t g_secret_len;
+static int g_scrub_seen;
+static int g_scrub_zero;
+
+int hl_test_unsetenv(const char *name)
+{
+    if (strcmp(name, "HULL_T_SECRET_HOST") == 0) {
+        const unsigned char *v = (const unsigned char *)getenv(name);
+        g_scrub_seen = 1;
+        g_scrub_zero = v != NULL;
+        if (v) {
+            for (size_t i = 0; i < g_secret_len; i++)
+                if (v[i] != 0) g_scrub_zero = 0;
+        }
+    }
+    return unsetenv(name);
+}
+
 UTEST(secret_env, capture_scrubs_the_environment_and_keeps_the_value)
 {
     ASSERT_EQ(0, setenv("HULL_T_SECRET_HOST", "db.example.com", 1));
@@ -18,7 +39,9 @@ UTEST(secret_env, capture_scrubs_the_environment_and_keeps_the_value)
     /* The string getenv returns is the environment block itself. */
     char *before = getenv("HULL_T_SECRET_HOST");
     ASSERT_TRUE(before != NULL);
-    size_t len = strlen(before);
+    g_secret_len = strlen(before);
+    g_scrub_seen = 0;
+    g_scrub_zero = 0;
 
     /* Before the capture the lookup falls back to getenv. */
     ASSERT_STREQ("db.example.com", hl_secret_env_get("HULL_T_SECRET_HOST"));
@@ -27,10 +50,10 @@ UTEST(secret_env, capture_scrubs_the_environment_and_keeps_the_value)
     ASSERT_EQ(0, hl_secret_env_capture(names, 2));
     ASSERT_EQ(1, hl_secret_env_count());          /* the unset one is skipped */
 
-    /* Gone from the environment, and its old bytes overwritten. */
+    /* The observer checked the live allocation before unsetenv freed it. */
     ASSERT_TRUE(getenv("HULL_T_SECRET_HOST") == NULL);
-    for (size_t i = 0; i < len; i++)
-        ASSERT_EQ(0, (int)(unsigned char)before[i]);
+    ASSERT_EQ(1, g_scrub_seen);
+    ASSERT_EQ(1, g_scrub_zero);
 
     /* Still resolvable: directly, and through host_match's "$VAR". */
     ASSERT_STREQ("db.example.com", hl_secret_env_get("HULL_T_SECRET_HOST"));
@@ -46,6 +69,20 @@ UTEST(secret_env, capture_scrubs_the_environment_and_keeps_the_value)
     const char *again[] = { "HULL_T_PLAIN" };
     ASSERT_EQ(0, hl_secret_env_capture(again, 1));
     ASSERT_STREQ("plain-value", getenv("HULL_T_PLAIN"));
+}
+
+/* Negative control: the observer must reject an allocation that was not
+ * scrubbed. This does not alter production capture behavior. */
+UTEST(secret_env, observer_rejects_unscrubbed_value)
+{
+    ASSERT_EQ(0, setenv("HULL_T_SECRET_HOST", "not-zero", 1));
+    g_secret_len = strlen("not-zero");
+    g_scrub_seen = 0;
+    g_scrub_zero = 1;
+    ASSERT_EQ(0, hl_test_unsetenv("HULL_T_SECRET_HOST"));
+    ASSERT_EQ(1, g_scrub_seen);
+    ASSERT_EQ(0, g_scrub_zero);
+    ASSERT_TRUE(getenv("HULL_T_SECRET_HOST") == NULL);
 }
 
 UTEST_MAIN();

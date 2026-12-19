@@ -808,8 +808,14 @@ $(BUILDDIR)/test_host: $(TESTDIR)/hull/test_host.c $(HOST_TH_OBJ) | $(BUILDDIR)
 
 # The manifest's secrets out of the environment (H9): the store, host_match's
 # "$VAR" hook and the seal arena only.
-$(BUILDDIR)/test_secret_env: $(TESTDIR)/hull/test_secret_env.c $(SECRET_ENV_OBJ) $(HOST_MATCH_OBJ) $(SH_SEAL_ARENA_OBJ) | $(BUILDDIR)
-	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(SECRET_ENV_OBJ) $(HOST_MATCH_OBJ) $(SH_SEAL_ARENA_OBJ) $(LDFLAGS)
+# Compile only the test's copy with a one-call unsetenv observer. This
+# validates zeroing while libc still owns the allocation; reading the old
+# getenv pointer after unsetenv is undefined and ASan correctly rejects it.
+SECRET_ENV_TEST_OBJ := $(BUILDDIR)/secret_env_test.o
+$(SECRET_ENV_TEST_OBJ): $(SRCDIR)/hull/shared/secret_env.c | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -Dunsetenv=hl_test_unsetenv -c -o $@ $<
+$(BUILDDIR)/test_secret_env: $(TESTDIR)/hull/test_secret_env.c $(SECRET_ENV_TEST_OBJ) $(HOST_MATCH_OBJ) $(SH_SEAL_ARENA_OBJ) | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(VENDDIR) -o $@ $< $(SECRET_ENV_TEST_OBJ) $(HOST_MATCH_OBJ) $(SH_SEAL_ARENA_OBJ) $(LDFLAGS)
 
 # The TypeScript compiler lookup + its diagnostic line (shared/type_check.c).
 $(BUILDDIR)/test_type_check: $(TESTDIR)/hull/test_type_check.c $(TYPE_CHECK_OBJ) $(HOST_OBJ) | $(BUILDDIR)
