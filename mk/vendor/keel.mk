@@ -37,13 +37,23 @@ endif
 # Keel's own message. The archive rule checks libkeel.a was built with the
 # same value, and Makefile purges every object when the value changes
 # (HL_KEEL_ALLOC_STAMP).
-ifeq ($(HL_KEEL_ALLOC_FOR_CC),$(CC))
-# inherited from the parent make, same compiler
+#
+# The inherited value is reused only while its generated header still
+# exists: a `make clean` (Keel's clean removes build/alloc_config) between
+# the parent's query and this make - `make coverage` runs $(MAKE) clean then
+# $(MAKE) test, tests/e2e_build.sh runs make clean && make platform from
+# `make e2e-build` - would otherwise leave every Keel-including compile
+# pointing at a deleted directory. Asking again regenerates it.
+ifeq ($(HL_KEEL_ALLOC_FOR_CC)|$(if $(wildcard $(HL_KEEL_ALLOC_INCDIR)/keel/alloc_config.h),y),$(CC)|y)
+# inherited from the parent make, same compiler, header still there
 else
 HL_KEEL_ALLOC_INFO := $(shell $(MAKE) -s --no-print-directory -C $(KEEL_DIR) alloc-alignment CC='$(CC)' 2>/dev/null)
 HL_KEEL_ALLOC_VALUE := $(patsubst KL_ALLOC_ALIGNMENT=%,%,$(filter KL_ALLOC_ALIGNMENT=%,$(HL_KEEL_ALLOC_INFO)))
 HL_KEEL_ALLOC_INCDIR := $(if $(HL_KEEL_ALLOC_VALUE),$(KEEL_DIR)/$(lastword $(HL_KEEL_ALLOC_INFO)))
-ifneq ($(wildcard $(HL_KEEL_ALLOC_INCDIR)/keel/alloc_config.h),)
+# Asked of the filesystem, not $(wildcard): make caches directory listings,
+# and the reuse test above may have listed this directory before the query
+# made it.
+ifneq ($(if $(HL_KEEL_ALLOC_INCDIR),$(shell test -f '$(HL_KEEL_ALLOC_INCDIR)/keel/alloc_config.h' && echo y)),)
 HL_KEEL_ALLOC_FOR_CC := $(CC)
 else
 HL_KEEL_ALLOC_VALUE :=
