@@ -858,3 +858,7 @@ failure returns remain in the original allocator.
 On upgrade, check both callback registrations. Exercise JS evaluation and
 Unicode normalization with QuickJS and cutils built with Clang
 -fsanitize=undefined -fno-sanitize-recover=all and the usual -fwrapv.
+
+## JumpSlot position layout on LLVM 22 arm64
+
+The optimized `resolve_labels` loop can use a 64 byte interleaved load for four `pos` fields. With the upstream `op,size,pos,label` layout, the last load starts eight bytes into the final four slots and reads beyond the 120 byte allocation. ASan reported this during compile only evaluation of the pinned WPT harness on macOS, including on the accepted encoder parent. Place `pos` first to keep the interleaved load within the array. This changes only the private in memory layout of `JumpSlot`. The compile only LLVM 22 ASan and UBSan control then completed. Keep the original diagnostic for review and verify the full sanitizer gate separately.
