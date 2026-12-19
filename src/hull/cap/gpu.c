@@ -3774,8 +3774,8 @@ int hl_cap_gpu_compile_async_finish(HlGpuCompileAsync *a,
 void hl_cap_gpu_compile_async_free(HlGpuCompileAsync *a)
 {
     if (!a) return;
-    int rc = a->rc;
     if (a->job) {
+        int rc = a->rc;
         if (!a->finished) {
             /* The finisher never ran (the op was cancelled in the pool's
              * queue, or the binding failed after begin): the compile is

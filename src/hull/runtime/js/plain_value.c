@@ -89,9 +89,9 @@ static int encode_map(JSContext *ctx, JSValueConst v, HlPvWriter *w,
         JS_FreeValue(ctx, JS_GetException(ctx));
         return fail(w, HL_PV_E_TYPE);
     }
-    size_t header = w->len;
+    const size_t header = w->len;
     hl_pv_put_map(w, n);
-    size_t start = w->len;
+    const size_t start = w->len;
     size_t *ends = malloc((n ? (size_t)n : 1) * sizeof *ends);
     if (!ends) {
         JS_FreePropertyEnum(ctx, tab, n);
