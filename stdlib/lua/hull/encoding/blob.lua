@@ -79,6 +79,16 @@ function M.new(parts, options)
     return self
 end
 
+-- File objects retain a Blob record as a shared immutable part source.
+-- The source must be a live Blob; this does not copy or expose backing bytes.
+function M._share_record(target, source)
+    local r = records[source]
+    if type(target) ~= "table" or not r or records[target] then
+        error("Invalid Blob record share", 2)
+    end
+    records[target] = r
+end
+
 function methods:slice(start, finish, content_type)
     local r = records[self]
     if not r then error("Invalid Blob receiver", 2) end
