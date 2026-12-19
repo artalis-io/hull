@@ -17,6 +17,9 @@
 #include "hull/shared/main_signal.h"
 #include "hull/utils/secure_zero.h"
 #include "internal.h"
+#ifdef HL_ENABLE_BLOB
+#include "blob_install.h"
+#endif
 #include "mod_buffer.h"   /* hl_js_blob_release */
 
 #include "hull/runtime/js_bytecode_cache.h"
@@ -1352,6 +1355,13 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
         hl_js_free(js);
         return -1;
     }
+
+#ifdef HL_ENABLE_BLOB
+    if (hl_js_install_blob(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
 
     /* Freeze the standard intrinsics and lock the standard globals - after
      * every Hull module/global is registered and before ANY app code runs

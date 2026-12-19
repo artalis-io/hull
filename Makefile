@@ -1259,6 +1259,13 @@ else
 CAP_TEST_OBJ := $(BUILDDIR)/cap_test.o
 endif
 
+# Synchronous File API foundation, default off and independently composable.
+HL_ENABLE_BLOB ?= 0
+BLOB_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_BLOB)))
+ifeq ($(HL_ENABLE_BLOB),1)
+  CFLAGS += -DHL_ENABLE_BLOB
+endif
+
 # JS runtime sources
 JS_RT_SRCS := $(wildcard $(SRCDIR)/hull/runtime/js/*.c)
 ifeq ($(HL_ENABLE_IMAGE),0)
@@ -1858,6 +1865,9 @@ $(STDLIB_JS_CLI_TEST_REGISTRY_O): $(STDLIB_JS_CLI_TEST_REGISTRY_C) | $(BUILDDIR)
 # feature archive, so a built app carries none of it. `hull types` reads it
 # through tool.types_files() (tool_orchestration.c, weak empty default).
 TYPES_FILES := $(shell find types -name '*.d.ts' 2>/dev/null | LC_ALL=C sort)
+ifneq ($(BLOB_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/blob.d.ts,$(TYPES_FILES))
+endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
 define TYPES_RULE
@@ -2341,6 +2351,7 @@ INCLUDES := -I$(INCDIR) -I$(QJS_DIR) -I$(LUA_DIR) -I$(KEEL_INC) -I$(KEEL_DIR)/in
 # manual, "Canceling Rules"). Removing stale objects is simpler and
 # doesn't require touching every recipe.
 BUILD_FINGERPRINT := \
+  BLOB=$(HL_ENABLE_BLOB)|\
   HTTP_SERVER=$(HL_ENABLE_HTTP_SERVER)|\
   HTTP_CLIENT=$(HL_ENABLE_HTTP_CLIENT)|\
   DB=$(HL_ENABLE_DB)|\
@@ -3187,6 +3198,12 @@ $(BUILDDIR)/async_%.o: $(SRCDIR)/hull/async/%.c | $(BUILDDIR)
 # Net backend implementations
 $(BUILDDIR)/net_%.o: $(SRCDIR)/hull/net/%.c | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
+ifeq ($(BLOB_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/blob_boot.h
+$(BUILDDIR)/blob_boot.h: $(SRCDIR)/hull/runtime/js/blob.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char blob_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
 
 # JS runtime sources
 $(BUILDDIR)/js_%.o: $(SRCDIR)/hull/runtime/js/%.c | $(BUILDDIR)
