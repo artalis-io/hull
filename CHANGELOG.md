@@ -8,6 +8,17 @@ release-artifact layout).
 
 ## [Unreleased]
 
+### Fixed
+- **`hull agent validate` checks files with imports, and TypeScript.** QuickJS resolves every
+  imported module even for a compile-only check, and validate's runtime had no module loader, so
+  any JavaScript file with an `import` - every app - failed with "could not load module". Each
+  import now resolves to an empty module, so the file is checked in isolation (its syntax, not
+  its imports' exports). `.ts` and `.mts` files, refused before as an unknown extension, are erased
+  by the same TypeScript frontend as `hull agent inspect` and then checked as JavaScript, with the
+  sandbox pattern scan; a construct the erasure refuses, or a syntax error, fails with its line and
+  column in the TypeScript file. The MCP `hull_validate` tool gets the same. A build without the
+  JavaScript frontend answers that TypeScript needs it.
+
 ### Security
 - **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check
   (`hl_macos_hardened_runtime_active`) tested `CS_HARD` (0x100), which `codesign -o hard` sets

@@ -734,7 +734,7 @@ static void agent_usage(void)
         "  gpu [app_dir]                  List WGSL shaders + GPU availability\n"
         "  perf [app_dir]                 Runtime stats snapshot\n"
         "  logs [app_dir] [--tail N]      No Hull-written log (a .hull/dev.log is not read)\n"
-        "  validate <file>                Parse+sandbox-check a Lua/JS file\n"
+        "  validate <file>                Parse+sandbox-check a Lua/JS/TS file\n"
         "  eval <code> [app_dir]          Run a one-shot snippet, return JSON\n"
         "  template <name> [data.json] [dir]  Render a template with data\n"
         "  compute-call <mod> <in> [dir]  Invoke a WASM module against a file\n"
