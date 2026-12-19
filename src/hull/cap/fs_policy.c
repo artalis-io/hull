@@ -713,7 +713,8 @@ int hl_fs_grant_abs_kernel_path(const char *raw, char *out, size_t cap)
     int dir_intent = len > 1 && work[len - 1] == '/';
     while (len > 1 && work[len - 1] == '/') work[--len] = '\0';
     char *last = strrchr(work, '/');
-    int pattern = last && strchr(last, '*') != NULL;
+    if (!last) return -1;  /* An absolute path must retain its leading slash. */
+    int pattern = strchr(last, '*') != NULL;
     char real[PATH_MAX];
     /* A pattern or a missing leaf: its directory. A directory or an existing
      * file: itself (a file granted whole is read only through its name). */
