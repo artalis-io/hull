@@ -73,6 +73,7 @@ typedef struct KeelWatchBox {
     int              fd;
     HlAsyncWatcherFn cb;
     void            *user;
+    KlEventMask      mask;   /* the mask Keel was last given successfully */
 } KeelWatchBox;
 
 static void keel_watcher_tramp(KlSocketHandle fd, KlEventMask ready, void *u)
@@ -248,10 +249,16 @@ static int keel_watcher_add(HlAsyncBackendCtx *ctx, int fd, unsigned mask,
         eb->cb = cb;
         eb->user = user;
         if (kl_watcher_add(ctx->kel, fd, kmask, keel_watcher_tramp, eb) != 0) {
+            /* Keel f97bcc95 (interim): a failed add on a watched fd may keep
+             * the refused mask while the box goes back to the old callback;
+             * put the old mask back too (best effort - a failed mod is the
+             * same interim gap). */
             eb->cb = ocb;
             eb->user = ouser;
+            (void)kl_watcher_mod(ctx->kel, fd, eb->mask);
             return -1;
         }
+        eb->mask = kmask;
         return 0;
     }
 
@@ -267,7 +274,14 @@ static int keel_watcher_add(HlAsyncBackendCtx *ctx, int fd, unsigned mask,
     b->fd = fd;
     b->cb = cb;
     b->user = user;
+    b->mask = kmask;
     if (kl_watcher_add(ctx->kel, fd, kmask, keel_watcher_tramp, b) != 0) {
+        /* Keel f97bcc95 (interim): a failed add of an fd not yet watched can
+         * leave a kqueue READ filter tagged with Keel's freed node (never this
+         * user_data); only closing the fd removes it, so the fd is closed or the
+         * owner failed promptly. The del is a no-op there today; kept, it is
+         * what detaches once Keel's correction makes failed adds clean. */
+        kl_watcher_del(ctx->kel, fd);
         free(b);
         return -1;
     }
@@ -281,7 +295,11 @@ static int keel_watcher_mod(HlAsyncBackendCtx *ctx, int fd, unsigned mask)
     KlEventMask kmask = 0;
     if (mask & HL_ASYNC_READ)  kmask |= KL_EVENT_READ;
     if (mask & HL_ASYNC_WRITE) kmask |= KL_EVENT_WRITE;
-    return kl_watcher_mod(ctx->kel, fd, kmask);
+    if (kl_watcher_mod(ctx->kel, fd, kmask) != 0)
+        return -1;
+    for (size_t i = 0; i < ctx->nboxes; i++)
+        if (ctx->boxes[i]->fd == fd) { ctx->boxes[i]->mask = kmask; break; }
+    return 0;
 }
 
 static void keel_watcher_del(HlAsyncBackendCtx *ctx, int fd)

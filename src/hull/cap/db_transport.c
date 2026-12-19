@@ -313,6 +313,12 @@ static int co_start_attempt(void *ctx, int idx, int *out_err)
         return -1;   /* hard local failure: advance to the next address */
     }
     if (kl_watcher_add(&t->ev, fd, KL_EVENT_WRITE, co_connect_watcher, t) != 0) {
+        /* Keel f97bcc95 (interim): a failed add of an fd not yet watched can
+         * leave a kqueue READ filter tagged with Keel's freed node (never this
+         * user_data); only closing the fd removes it, so the fd is closed or the
+         * owner failed promptly. The del is a no-op there today; kept, it is
+         * what detaches once Keel's correction makes failed adds clean. */
+        kl_watcher_del(&t->ev, fd);
         sp_close(t, fd);
         *out_err = (int)KL_ERR_CONNECT;
         return -1;

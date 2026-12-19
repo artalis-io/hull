@@ -2727,7 +2727,11 @@ UTEST(lua_middleware, res_kept_past_its_request_fails_closed)
     lua_pop(lua_rt.L, 3);
 
     KlHttpRequest req = {0};
-    KlHttpResponse res = {0};
+    /* An initialised response: Keel treats a zeroed one as released
+     * and refuses every setter on it (kl_http_response_released). */
+    KlAllocator res_alloc = kl_allocator_default();
+    KlHttpResponse res;
+    if (kl_http_response_init(&res, &res_alloc) != 0) abort();
     ASSERT_EQ(hl_lua_dispatch_middleware(&lua_rt, handler_id, &req, &res), 0);
     EXPECT_EQ(res.status, 201);   /* usable while the request runs */
 
@@ -2742,6 +2746,7 @@ UTEST(lua_middleware, res_kept_past_its_request_fails_closed)
 
     free_lua_req_ctx(&req);
     cleanup_lua();
+    kl_http_response_free(&res);
 }
 #endif /* HL_ENABLE_HTTP_SERVER */
 

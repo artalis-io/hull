@@ -626,7 +626,13 @@ disconnect_case "router: a client disconnect kills its running command" "$FIX/dc
 # ── Admission by raw frames ──────────────────────────────────────────
 
 echo "== admission (raw frames)"
-cc -std=c11 -O1 -I"$ROOT/include" -I"$ROOT/vendor/keel/include" -o "$FIX/frames" \
+# Keel refuses a TU that includes its headers without the configured
+# allocation alignment (mk/vendor/keel.mk does the same for make's rules).
+KEEL_ALLOC=$(make -s --no-print-directory -C "$ROOT/vendor/keel" alloc-alignment CC=cc)
+KEEL_ALLOC_DEF=$(printf '%s\n' "$KEEL_ALLOC" | tr ' ' '\n' | sed -n 's/^KL_ALLOC_ALIGNMENT=//p')
+KEEL_ALLOC_DIR="$ROOT/vendor/keel/$(printf '%s\n' "$KEEL_ALLOC" | awk 'END { print $NF }')"
+cc -std=c11 -O1 -I"$ROOT/include" -I"$KEEL_ALLOC_DIR" -DKL_ALLOC_ALIGNMENT="$KEEL_ALLOC_DEF" \
+    -I"$ROOT/vendor/keel/include" -o "$FIX/frames" \
     "$ROOT/tests/e2e_exec_frames.c" "$ROOT/src/hull/cap/exec.c" "$ROOT/fuzz/fuzz_exec_stubs.c"
 if out=$("$FIX/frames" "$HULL" 2>&1); then
     PASS=$((PASS + $(printf '%s\n' "$out" | grep -c 'PASS:')))

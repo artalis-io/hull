@@ -1303,6 +1303,69 @@ for RT in lua js; do
     fi
 done
 
+# ── The raised server body limit stays off buffered routes ──────────
+# Keel's server body limit bounds every route; Hull raises it at startup for
+# a multipart route that needs more (kl_http_server_set_max_body_size). A
+# buffered route must still stay under --body-max-size, a multipart route
+# above it must take its upload, and an app cap with no ceiling must not lift
+# the limit past HL_MULTIPART_SERVER_LIMIT_MAX (4 GiB).
+RAISE_PORT=17835
+head -c 500000 /dev/urandom > "$TMPDIR_WORK/raise_buf.bin"
+head -c 3000000 /dev/urandom > "$TMPDIR_WORK/raise_up.bin"
+for RT in lua js; do
+    [ "$RUNTIME" != "all" ] && [ "$RUNTIME" != "$RT" ] && continue
+    echo ""
+    echo "=== E2E multipart: $RT raised body limit ==="
+    if [ "$RT" = lua ]; then
+        cat > "$TMPDIR_WORK/raise_app.lua" <<'EOF'
+app.manifest({ modules = { "hull/http-server@1" } })
+app.get("/health", function(req, res) res:text("ok") end)
+app.post("/buf", function(req, res) res:text("len=" .. #(req.body or "")) end)
+app.post("/up", function(req, res)
+  local n = 0
+  for part in req:multipart() do n = n + #part:read() end
+  res:text("got " .. n)
+end, { multipart = { max_total_size = 64 * 1048576, max_part_size = 32 * 1048576 } })
+app.post("/huge", function(req, res) res:text("x") end,
+  { multipart = { max_part_size = 1 << 62 } })
+EOF
+    else
+        cat > "$TMPDIR_WORK/raise_app.js" <<'EOF'
+import { app } from "hull:app";
+app.manifest({ modules: ["hull/http-server@1"] });
+app.get("/health", (req, res) => res.text("ok"));
+app.post("/buf", (req, res) => res.text("len=" + (req.body ? req.body.length : 0)));
+app.post("/up", async (req, res) => {
+  let n = 0;
+  for await (const part of req.multipart()) { n += (await part.read()).byteLength; }
+  res.text("got " + n);
+}, { multipart: { maxTotalSize: 64 * 1048576, maxPartSize: 32 * 1048576 } });
+app.post("/huge", (req, res) => res.text("x"), { multipart: { maxPartSize: 2 ** 52 } });
+EOF
+    fi
+    "$HULL" -p "$RAISE_PORT" --body-max-size 64K "$TMPDIR_WORK/raise_app.$RT" \
+        >"$TMPDIR_WORK/raise_server.log" 2>&1 &
+    SERVER_PID=$!
+    if wait_for_server "$RAISE_PORT"; then
+        CODE=$(curl --max-time 10 -sS -o /dev/null -w '%{http_code}' -X POST \
+            --data-binary @"$TMPDIR_WORK/raise_buf.bin" \
+            "http://127.0.0.1:$RAISE_PORT/buf" 2>/dev/null || true)
+        check_contains "$RT raised limit: buffered route over --body-max-size refused" \
+            "code=$CODE" "code=413"
+        RESP=$(curl --max-time 30 -sS -X POST -F "f=@$TMPDIR_WORK/raise_up.bin" \
+            "http://127.0.0.1:$RAISE_PORT/up" 2>/dev/null || true)
+        check_contains "$RT raised limit: multipart route takes its upload" \
+            "$RESP" "got 3000000"
+        check_contains "$RT raised limit: raise capped at 4 GiB" \
+            "$(cat "$TMPDIR_WORK/raise_server.log")" "raised to 4294967296"
+    else
+        fail "$RT raised-limit server startup"
+        tail -n 20 "$TMPDIR_WORK/raise_server.log" 2>/dev/null || true
+    fi
+    stop_pid "$SERVER_PID"
+    SERVER_PID=""
+done
+
 # ── Summary ──────────────────────────────────────────────────────────
 
 TOTAL=$((PASS + FAIL))

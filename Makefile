@@ -2317,7 +2317,7 @@ $(APP_ENTRIES_DEFAULT_OBJ): $(SRCDIR)/hull/app_entries_default.c $(INCDIR)/hull/
 
 # ── Include paths ───────────────────────────────────────────────────
 
-INCLUDES := -I$(INCDIR) -I$(QJS_DIR) -I$(LUA_DIR) -I$(KEEL_INC) -I$(KEEL_DIR)/integrations/tls/mbedtls -I$(KEEL_DIR)/integrations/codec/miniz -I$(KEEL_DIR)/vendor/llhttp -I$(VENDDIR)/sh_seal_arena -I$(MBEDTLS_DIR)/include -I$(MBEDTLS_DIR) -DMBEDTLS_CONFIG_FILE='"hull_config.h"' -I$(SQLITE_DIR) -I$(LOG_DIR) -I$(SH_ARENA_DIR) -I$(SH_JSON_DIR) -I$(TWEETNACL_DIR) -I$(STB_DIR) -I$(VENDDIR) -I$(BUILDDIR) $(WAMR_INC)
+INCLUDES := -I$(INCDIR) -I$(QJS_DIR) -I$(LUA_DIR) $(HL_KEEL_ALLOC_CFLAGS) -I$(KEEL_INC) -I$(KEEL_DIR)/integrations/tls/mbedtls -I$(KEEL_DIR)/integrations/codec/miniz -I$(KEEL_DIR)/vendor/llhttp -I$(VENDDIR)/sh_seal_arena -I$(MBEDTLS_DIR)/include -I$(MBEDTLS_DIR) -DMBEDTLS_CONFIG_FILE='"hull_config.h"' -I$(SQLITE_DIR) -I$(LOG_DIR) -I$(SH_ARENA_DIR) -I$(SH_JSON_DIR) -I$(TWEETNACL_DIR) -I$(STB_DIR) -I$(VENDDIR) -I$(BUILDDIR) $(WAMR_INC)
 
 # ── Build-flag fingerprint (force-rebuild on flag change) ───────────
 #
@@ -2360,6 +2360,7 @@ BUILD_FINGERPRINT := \
   IMAGE=$(HL_ENABLE_IMAGE)|\
   TLS_FEATURE=$(HL_TLS_FEATURE)|\
   KEEL_FEATURE=$(HL_KEEL_FEATURE)|\
+  KEEL_ALLOC=$(HL_KEEL_ALLOC_VALUE)|\
   CA=$(HL_EMBED_CA_BUNDLE)|\
   JS=$(HL_ENABLE_JS)|\
   LUA=$(HL_ENABLE_LUA)|\
@@ -2416,6 +2417,29 @@ endif
 # Either reason is enough: this is what the parse-time hooks below are guarded
 # on. Non-empty = leave the tree exactly as found.
 HL_TREE_MUST_NOT_CHANGE := $(HL_DRY_RUN)$(HL_NO_BUILD)
+
+# Keel's allocation alignment (mk/vendor/keel.mk) is compiled into every
+# Keel-including object, Hull's and Keel's, and into libkeel.a, and the Keel
+# commit decides what libkeel.a holds. The stamp records both. When either
+# changes (another compiler or target, a submodule update), delete every
+# object under $(BUILDDIR) and the archive: the fingerprint purge below
+# covers a hand-kept list of Hull objects and no vendor ones, and the
+# $(KEEL_LIB) rule depends on no Keel source, so a stale libkeel.a would be
+# linked as it is. With no stamp yet (a fresh tree, or one built before the
+# stamp existed) only an existing libkeel.a goes: its commit is unknown.
+HL_KEEL_ALLOC_STAMP := $(BUILDDIR)/.keel-alloc-alignment
+ifeq ($(HL_TREE_MUST_NOT_CHANGE),)
+ifneq ($(HL_KEEL_ALLOC_VALUE),)
+ifneq ($(strip $(BUILDDIR)),)
+HL_KEEL_STAMP_VALUE := $(HL_KEEL_ALLOC_VALUE) $(shell git -C '$(KEEL_DIR)' rev-parse HEAD 2>/dev/null)
+$(shell mkdir -p '$(BUILDDIR)'; old=$$(cat '$(HL_KEEL_ALLOC_STAMP)' 2>/dev/null); \
+    if [ "$$old" != '$(HL_KEEL_STAMP_VALUE)' ]; then \
+      if [ -n "$$old" ]; then find '$(BUILDDIR)' -name '*.o' -type f -delete 2>/dev/null; fi; \
+      rm -f '$(KEEL_DIR)/libkeel.a'; \
+      printf '%s\n' '$(HL_KEEL_STAMP_VALUE)' > '$(HL_KEEL_ALLOC_STAMP)'; fi)
+endif
+endif
+endif
 
 BUILD_CONFIG_FILE := $(BUILDDIR)/.build-config
 
@@ -3756,7 +3780,7 @@ cppcheck:
 		--suppress='*:$(LOG_DIR)/*' \
 		--error-exitcode=1 \
 		-DHL_QJS_VERSION=\"$(QJS_VERSION)\" \
-		-I$(INCDIR) -I$(QJS_DIR) -I$(LUA_DIR) -I$(SQLITE_DIR) -I$(KEEL_INC) \
+		-I$(INCDIR) -I$(QJS_DIR) -I$(LUA_DIR) -I$(SQLITE_DIR) $(HL_KEEL_ALLOC_CFLAGS) -I$(KEEL_INC) \
 		$(SRCDIR)/hull/main.c $(SRCDIR)/hull/utils/alloc.c $(SRCDIR)/hull/static.c $(SRCDIR)/hull/app_context.c $(SRCDIR)/hull/agent/*.c $(SRCDIR)/hull/agent_api.c $(SRCDIR)/hull/cap/*.c \
 		$(SRCDIR)/hull/commands/*.c \
 		$(SRCDIR)/hull/runtime/js/*.c $(SRCDIR)/hull/runtime/lua/*.c 2>&1

@@ -1364,17 +1364,17 @@ fuzz/fuzz_mime_sniff: fuzz/fuzz_mime_sniff.c $(SRCDIR)/hull/cap/mime.c
 # bytes (the broker reads them from the app) and the slot matcher every
 # exec.run argument reaches. Pure C; fuzz_exec_stubs.c is its allocator.
 fuzz/fuzz_exec_policy: fuzz/fuzz_exec_policy.c $(SRCDIR)/hull/cap/exec.c fuzz/fuzz_exec_stubs.c
-	$(CC) $(FUZZ_CFLAGS) -Ivendor/keel/include -o $@ $^
+	$(CC) $(FUZZ_CFLAGS) $(HL_KEEL_ALLOC_CFLAGS) -Ivendor/keel/include -o $@ $^
 
 fuzz/fuzz_exec_slot: fuzz/fuzz_exec_slot.c $(SRCDIR)/hull/cap/exec.c fuzz/fuzz_exec_stubs.c
-	$(CC) $(FUZZ_CFLAGS) -Ivendor/keel/include -o $@ $^
+	$(CC) $(FUZZ_CFLAGS) $(HL_KEEL_ALLOC_CFLAGS) -Ivendor/keel/include -o $@ $^
 
 # The broker's handling of the frames the server sends (RUN / KILL / CREDIT /
 # STDIN), driving a real broker: HULL_FUZZ_HULL names the hull to run (an ASan
 # build finds more). Not in `fuzz` / `fuzz-run`: it needs a built hull and a
 # host where the broker runs; the exec-broker CI jobs run fuzz-exec-frames.
 fuzz/fuzz_exec_frames: fuzz/fuzz_exec_frames.c $(SRCDIR)/hull/cap/exec.c fuzz/fuzz_exec_stubs.c
-	$(CC) $(FUZZ_CFLAGS) -Ivendor/keel/include -o $@ $^
+	$(CC) $(FUZZ_CFLAGS) $(HL_KEEL_ALLOC_CFLAGS) -Ivendor/keel/include -o $@ $^
 
 FUZZ_EXEC_HULL ?= $(BUILDDIR)/hull
 .PHONY: fuzz-exec-frames
@@ -1405,7 +1405,7 @@ fuzz/fuzz_respwire: fuzz/fuzz_respwire.c $(SRCDIR)/hull/cap/respwire.c
 # user-supplied connection string. -DHL_VALKEY_NO_TLS keeps the TLS
 # transport out so the pure-parser fuzzer needs no Keel/mbedTLS.
 fuzz/fuzz_valkey_dsn: fuzz/fuzz_valkey_dsn.c $(SRCDIR)/hull/cap/valkey_conn.c $(SRCDIR)/hull/utils/hex.c $(SRCDIR)/hull/cap/respwire.c $(SRCDIR)/hull/utils/alloc.c $(SH_ARENA_DIR)/sh_arena.c
-	$(CC) $(FUZZ_CFLAGS) -Ivendor/keel/include -DHL_VALKEY_NO_TLS -o $@ $^
+	$(CC) $(FUZZ_CFLAGS) $(HL_KEEL_ALLOC_CFLAGS) -Ivendor/keel/include -DHL_VALKEY_NO_TLS -o $@ $^
 
 # PostgreSQL wire-protocol reader: the untrusted-server parser (§1).
 fuzz/fuzz_pgwire: fuzz/fuzz_pgwire.c $(SRCDIR)/hull/cap/pgwire.c
@@ -1466,7 +1466,7 @@ fuzz/fuzz_log_escape: fuzz/fuzz_log_escape.c $(SRCDIR)/hull/shared/cli_log.c $(V
 # url.c is linked for real (the oracle compares with its parse); the request
 # functions are stubbed in the harness, so no Keel client / mbedTLS link.
 fuzz/fuzz_http_guard: fuzz/fuzz_http_guard.c fuzz/fuzz_http_guard_stubs.c fuzz/fuzz_meter_stubs.c $(SRCDIR)/hull/cap/http.c $(SRCDIR)/hull/cap/audit.c $(SRCDIR)/hull/utils/alloc.c $(SRCDIR)/hull/utils/host_match.c $(SRCDIR)/hull/shared/http_unix.c $(SRCDIR)/hull/shared/unix_path.c $(SRCDIR)/hull/shared/secret_env.c $(VENDDIR)/sh_seal_arena/sh_seal_arena.c $(SH_JSON_DIR)/sh_json.c $(SH_ARENA_DIR)/sh_arena.c $(VENDDIR)/log.c/log.c vendor/keel/src/url.c vendor/keel/src/kl_cstr.c
-	$(CC) $(FUZZ_CFLAGS) -Ivendor/keel/include -Ivendor/keel/src -I$(VENDDIR)/log.c -I$(VENDDIR)/sh_seal_arena -o $@ $^
+	$(CC) $(FUZZ_CFLAGS) $(HL_KEEL_ALLOC_CFLAGS) -Ivendor/keel/include -Ivendor/keel/src -I$(VENDDIR)/log.c -I$(VENDDIR)/sh_seal_arena -o $@ $^
 
 # DSN redaction for error messages (cap/db_select.c, audits 9 / 10): the
 # password marker must never survive; bounds and truncation are checked at
@@ -1504,7 +1504,7 @@ fuzz/fuzz_span_sdk: fuzz/fuzz_span_sdk.c
 # cap/db_live_files.c (audit 33) is the registry fs.c asks before it truncates,
 # replaces or deletes a file: a libc + pthread leaf, so the same holds.
 fuzz/fuzz_span_window: fuzz/fuzz_span_window.c fuzz/fuzz_meter_stubs.c $(SRCDIR)/hull/cap/fs.c $(SRCDIR)/hull/cap/db_live_files.c $(SRCDIR)/hull/cap/fs_resolve.c $(SRCDIR)/hull/cap/fs_policy.c $(SRCDIR)/hull/cap/audit.c $(SRCDIR)/hull/utils/alloc.c $(SRCDIR)/hull/shared/host.c $(SH_JSON_DIR)/sh_json.c $(SH_ARENA_DIR)/sh_arena.c $(VENDDIR)/sh_seal_arena/sh_seal_arena.c
-	$(CC) $(FUZZ_CFLAGS) -Ivendor/keel/include -I$(VENDDIR)/sh_seal_arena -o $@ $^
+	$(CC) $(FUZZ_CFLAGS) $(HL_KEEL_ALLOC_CFLAGS) -Ivendor/keel/include -I$(VENDDIR)/sh_seal_arena -o $@ $^
 
 # hull.source.lua parser: adversarial bytes -> lua.parse() over a bounded lua_State.
 # Instruments the vendored Lua VM (excluding the standalone lua.c/luac.c mains) so
@@ -1566,7 +1566,7 @@ fuzz/fuzz_wasm_log_escape: fuzz/fuzz_wasm_log_escape.c $(SRCDIR)/hull/cap/wasm_l
 # reference. The rest of migrate.c's references (DB layer, crypto, VFS) are
 # stubbed in fuzz_migrate_name_stubs.c, never reached.
 fuzz/fuzz_migrate_name: fuzz/fuzz_migrate_name.c fuzz/fuzz_migrate_name_stubs.c $(SRCDIR)/hull/migrate.c $(VENDDIR)/log.c/log.c
-	$(CC) $(FUZZ_CFLAGS) -DHL_ENABLE_DB -I$(SRCDIR)/hull -Ivendor/keel/include -I$(VENDDIR)/log.c -o $@ $^
+	$(CC) $(FUZZ_CFLAGS) -DHL_ENABLE_DB -I$(SRCDIR)/hull $(HL_KEEL_ALLOC_CFLAGS) -Ivendor/keel/include -I$(VENDDIR)/log.c -o $@ $^
 # The build plugin channel's value encoding (shared/plain_value.c): the bytes
 # a plugin process sends its host. Oracles: no read outside the buffer, an
 # accepted value is canonical (re-written byte for byte), a truncated one is
