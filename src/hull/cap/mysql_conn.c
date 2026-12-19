@@ -923,7 +923,7 @@ static int my_start_over_transport(HlMyConn *conn, HlDbTransport *t,
     /* The server names its default auth plugin in the handshake (MySQL 8:
      * caching_sha2_password; older / MariaDB: mysql_native_password). */
     const char *plugin = hs.auth_plugin[0] ? hs.auth_plugin : "mysql_native_password";
-    uint8_t auth[HL_MY_AUTH_RESP_MAX];
+    uint8_t auth[HL_MY_AUTH_RESP_MAX] = {0};
     int authlen;
     /* client_ed25519 signs a 32-byte nonce the server sends AFTER this
      * response (the greeting's scramble is 20 bytes): answer the greeting

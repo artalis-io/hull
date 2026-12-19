@@ -108,7 +108,7 @@ static int encode_table(lua_State *L, int idx, HlPvWriter *w, int depth)
         return w->err;
     }
     hl_pv_put_map(w, (uint32_t)n);
-    size_t start = w->len;
+    const size_t start = w->len;
     size_t *ends = malloc((n ? (size_t)n : 1) * sizeof *ends);
     if (!ends) return fail(w, HL_PV_E_NOMEM);
     lua_Integer i = 0;
