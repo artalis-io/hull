@@ -151,9 +151,8 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
     /* Not parked: an open res:stream() ends with the handler, cleanly or
      * (it failed) cut short. Its holder completes inside this handler's
      * frame; Keel sends or closes when the frame returns. */
-    if (status != LUA_YIELD)
-        (void)hl_lua_res_stream_finish(life, status == LUA_OK);
     if (status != LUA_YIELD) {
+        (void)hl_lua_res_stream_finish(life, status == LUA_OK);
         (void)hl_req_life_commit(life, status == LUA_OK ? HL_REQ_COMPLETED
                                                         : HL_REQ_FAILED, NULL);
         hl_req_life_end(life);
