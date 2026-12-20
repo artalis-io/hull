@@ -122,6 +122,12 @@ __attribute__((weak)) void hl_lua_ws_conns_release(HlLua *lua)
 {
     (void)lua;
 }
+struct HlReqLife;
+__attribute__((weak)) int hl_lua_res_stream_finish(struct HlReqLife *life, int ok)
+{
+    (void)life; (void)ok;
+    return -1;
+}
 #endif /* HL_ENABLE_LUA */
 
 #ifdef HL_ENABLE_JS
@@ -194,5 +200,10 @@ __attribute__((weak)) int hl_js_drop_unwaited_read(HlJS *js, struct HlReqLife *l
 {
     (void)js; (void)life; (void)run; (void)in_pump;
     return 0;
+}
+__attribute__((weak)) int hl_js_res_stream_finish(struct HlReqLife *life, int ok)
+{
+    (void)life; (void)ok;
+    return -1;
 }
 #endif /* HL_ENABLE_JS */

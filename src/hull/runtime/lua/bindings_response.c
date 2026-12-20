@@ -11,6 +11,7 @@
 
 #include "log.h"
 #include "hull/keel_calls.h"
+#include "res_stream.h"
 #include "hull/shared/req_life.h"
 #include "hull/runtime/lua.h"     /* HlLua, KlHttpResponse, hl_lua_make_response */
 #include "hull/utils/compress.h"  /* hl_maybe_compress */
@@ -54,6 +55,7 @@ typedef struct {
     KlHttpResponse *res;     /* compared only: reached through hl_life_response */
     int             gzip_ok; /* its request's Accept-Encoding, read when made */
     HlReqLife      *life;    /* NULL: not tracked (always live) */
+    int             streamed;
 } HlLuaResUD;
 
 /* The header lines each in-flight script entry's response started with
@@ -74,6 +76,8 @@ static HlLuaResUD *check_response_ud(lua_State *L, int idx)
     HlLuaResUD *ud = (HlLuaResUD *)luaL_checkudata(L, idx, HL_RESPONSE_MT);
     if (!ud->res || !hl_req_life_live(ud->life))
         luaL_error(L, "res: the request this response belongs to has finished");
+    if (ud->streamed)
+        luaL_error(L, "res: the response is streamed (write through the stream object)");
     /* Keel's authority contract (net_life.h): inside a frame of the request,
      * or through its pending suspension's token, fetched again for every
      * call. A request waiting for its body has neither. */
@@ -189,6 +193,104 @@ static int lua_res_header(lua_State *L)
     lua_pushvalue(L, 1); /* chainable */
     return 1;
 }
+
+/* res:stream({ status = 200, headers = { ... } }): begin a streamed
+ * response (runtime/lua/res_stream.c). status 200-599, not 204 / 304;
+ * headers a table of string keys to string values, added as res:header
+ * adds them. */
+static int lua_res_stream(lua_State *L)
+{
+    HlLuaResUD *ud = check_response_ud(L, 1);
+    int status = 200;
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_pushliteral(L, "status");
+        if (lua_rawget(L, 2) != LUA_TNIL) {
+            if (!lua_isinteger(L, -1))
+                return luaL_error(L, "res:stream: status must be an integer");
+            lua_Integer st = lua_tointeger(L, -1);
+            if (st < 200 || st > 599 || st == 204 || st == 304)
+                return luaL_error(L, "res:stream: status must be 200-599 other "
+                                  "than 204 and 304");
+            status = (int)st;
+        }
+        lua_pop(L, 1);
+    }
+    /* A refused call changes nothing (D1a): validate every header (raw
+     * reads, no app code), then the refusals, then the room for all of
+     * them, and only then add them and send the head. */
+    int has_h = 0;
+    size_t sum_n = 0, sum_v = 0, nh = 0, raw_v = 0;
+    if (!lua_isnoneornil(L, 2)) {
+        lua_pushliteral(L, "headers");
+        if (lua_rawget(L, 2) != LUA_TNIL) {
+            if (!lua_istable(L, -1))
+                return luaL_error(L, "res:stream: headers must be a table");
+            int ht = lua_gettop(L);
+            lua_pushnil(L);
+            while (lua_next(L, ht) != 0) {
+                if (lua_type(L, -2) != LUA_TSTRING || lua_type(L, -1) != LUA_TSTRING)
+                    return luaL_error(L, "res:stream: headers must map strings to strings");
+                size_t nl = 0, vl = 0;
+                const char *n = lua_tolstring(L, -2, &nl);
+                const char *v = lua_tolstring(L, -1, &vl);
+                if (!hl_res_header_name_valid(n, nl))
+                    return luaL_error(L, "res:stream: a header name is not a valid "
+                                      "token");
+                if (!hl_res_header_value_valid(v, vl))
+                    return luaL_error(L, "res:stream: a header value contains a NUL");
+                sum_v += vl + (has_h ? 4 : 0);
+                sum_n += nl;
+                raw_v += vl;
+                nh++;
+                has_h = 1;
+                lua_pop(L, 1);
+            }
+        }
+        lua_pop(L, 1);
+    }
+    /* The headers, copied off the table now (one VM block: an error raised
+     * later cannot leak it). The open adds them once every refusal is behind
+     * it, so a refused call changes nothing, not even its headers (D1a). The
+     * allocation can run a __gc (app code) that edits the table, so the fill
+     * re-checks every entry against the sizes counted above. */
+    HlResStreamHdr *rh = NULL;
+    if (nh) {
+        size_t bytes = nh * sizeof *rh + sum_n + raw_v + 2 * nh;
+        rh = (HlResStreamHdr *)lua_newuserdatauv(L, bytes, 0);
+        char *pool = (char *)(rh + nh), *end = (char *)rh + bytes;
+        size_t i = 0;
+        lua_pushliteral(L, "headers");
+        lua_rawget(L, 2);
+        int ht = lua_gettop(L);
+        if (!lua_istable(L, ht))
+            return luaL_error(L, "res:stream: headers changed while being read");
+        lua_pushnil(L);
+        while (lua_next(L, ht) != 0) {
+            size_t nl = 0, vl = 0;
+            const char *n = lua_type(L, -2) == LUA_TSTRING ? lua_tolstring(L, -2, &nl) : NULL;
+            const char *v = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &vl) : NULL;
+            if (!n || !v || i >= nh || (size_t)(end - pool) < nl + vl + 2 ||
+                !hl_res_header_name_valid(n, nl) || !hl_res_header_value_valid(v, vl))
+                return luaL_error(L, "res:stream: headers changed while being read");
+            memcpy(pool, n, nl); pool[nl] = 0; rh[i].name = pool; rh[i].nl = nl; pool += nl + 1;
+            memcpy(pool, v, vl); pool[vl] = 0; rh[i].value = pool; rh[i].vl = vl; pool += vl + 1;
+            i++;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        if (i != nh)
+            return luaL_error(L, "res:stream: headers changed while being read");
+    }
+    HlLua *hlua = get_hl_lua_from_L(L);
+    hl_lua_res_stream_precheck(L, hlua, ud->res, ud->life);   /* raises */
+    if (has_h) res_header_room(L, ud->res, "res:stream", sum_n, sum_v);
+    /* ud->streamed is set by open once the head is attempted (a head that
+     * fails raises after it): the response is the stream's from then on. */
+    return hl_lua_res_stream_open(L, hlua, ud->res, ud->life, status, rh, nh,
+                                  &ud->streamed);
+}
+
 
 /* res:json(data, code?) - uses json.encode() from Lua stdlib */
 static int lua_res_json(lua_State *L)
@@ -342,6 +444,7 @@ static const luaL_Reg response_methods[] = {
     {"text",     lua_res_text},
     {"bytes",    lua_res_bytes},
     {"redirect", lua_res_redirect},
+    {"stream",   lua_res_stream},
     {NULL, NULL}
 };
 
@@ -377,6 +480,7 @@ void hl_lua_make_response_life(lua_State *L, KlHttpResponse *res,
     HlLua *hlua = get_hl_lua_from_L(L);
     ud->gzip_ok = hl_req_accepts_gzip(hlua ? hlua->active_req : NULL);
     ud->life = life;
+    ud->streamed = 0;
     hl_req_life_retain(life);
     luaL_setmetatable(L, HL_RESPONSE_MT);
 }
@@ -391,6 +495,11 @@ void hl_lua_make_response(lua_State *L, KlHttpResponse *res)
  * lua/async.c so those core objects hold no kl_http_response_* refs. */
 void hl_lua_http_error_response(struct HlLua *lua, struct KlHttpResponse *res)
 {
+    if (res && res->body_mode == KL_HTTP_BODY_STREAM && res->headers_sent) {
+        if (!res->stream_ended) res->stream_error = 1;
+        if (lua) hl_res_base_forget(&lua->res_bases, res);
+        return;
+    }
     /* Whatever the handler set is dropped: its Set-Cookie / Location, a
      * second Content-Type (audit 10). The headers earlier middleware set
      * stay (audit 11). */
@@ -426,6 +535,8 @@ void hl_lua_http_resume_send(struct HlLua *lua, struct KlHttpConn *conn,
 void hl_lua_http_resume_error(struct HlLua *lua, struct KlHttpConn *conn,
                              struct KlHttpRequest *req)
 {
-    hl_lua_http_error_response(lua, kl_http_conn_response(conn));
+    KlHttpResponse *res = kl_http_conn_response(conn);
+    hl_lua_http_error_response(lua, res);
+    if (res && res->stream_error) return;
     (void)hl_kl_send_response_logged(req, "lua resume (error)");
 }

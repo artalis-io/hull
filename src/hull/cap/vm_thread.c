@@ -68,6 +68,7 @@ struct HlVmThread {
     void            *ud;
     int              has_job;
     int              done;
+    HlVmtHttp       *cur_http;   /* the running HTTP entry's (VM thread reads) */
     int              stop;
     uint64_t         txn_gen;      /* handed across with the baton */
 
@@ -451,13 +452,24 @@ static void accept_batch(HlVmThread *t, int lfd, uint64_t start,
  * ceiling ends the process). Nothing here takes the log lock until the job is
  * done (C audit L3): the early 503 goes out and the accept loop starts first,
  * and the one line standby writes meanwhile goes through raw_log. */
-static void standby(HlVmThread *t, const HlVmtHttp *http, int *early_sent,
+static void standby(HlVmThread *t, HlVmtHttp *http, int *early_sent,
                     uint64_t deadline)
 {
     uint64_t start = now_ms();
     __atomic_fetch_add(&t->n_abandoned, 1, __ATOMIC_RELAXED);
 
-    if (http && http->early_ok && http->fd >= 0) {
+    /* The entry's claim first, whatever the transport (D1b.2 rule 1): the
+     * VM thread's in-frame completion and this side end it exclusively. The
+     * raw 503 only if this side won it, the connection allows one, and the
+     * head is still free (F9) - in that order. */
+    int expect = 0;
+    int won = http && __atomic_compare_exchange_n(&http->claim, &expect,
+                                                  HL_VMT_CLAIM_STANDBY, 0,
+                                                  __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    int head0 = 0;
+    if (won && http->early_ok && http->fd >= 0 &&
+        __atomic_compare_exchange_n(&http->head, &head0, HL_VMT_HEAD_STANDBY, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         send_bounded(http->fd, k_503, sizeof k_503 - 1,
                      now_ms() + VMT_CONN_SEND_MS);
         (void)shutdown(http->fd, SHUT_WR);
@@ -492,12 +504,47 @@ static void standby(HlVmThread *t, const HlVmtHttp *http, int *early_sent,
 
 /* ── Running an entry ───────────────────────────────────────────────── */
 
+HlVmtHttp *hl_vmt_current_http(const HlVmThread *t)
+{
+    return t ? t->cur_http : NULL;
+}
+
+int hl_vmt_claim_complete(HlVmtHttp *h)
+{
+    if (!h) return 1;
+    int expect = 0;
+    if (__atomic_compare_exchange_n(&h->claim, &expect, HL_VMT_CLAIM_COMPLETE, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return 1;
+    return expect == HL_VMT_CLAIM_COMPLETE;
+}
+
+int hl_vmt_claim_head(HlVmtHttp *h)
+{
+    if (!h) return 1;
+    int expect = 0;
+    if (__atomic_compare_exchange_n(&h->head, &expect, HL_VMT_HEAD_STREAM, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return 1;
+    return expect == HL_VMT_HEAD_STREAM;
+}
+
+int hl_vmt_claimed_by(const HlVmtHttp *h)
+{
+    return h ? __atomic_load_n(&h->claim, __ATOMIC_ACQUIRE) : 0;
+}
+
 int hl_vmt_run(HlVmThread *t, void (*fn)(void *), void *ud,
-               const HlVmtHttp *http, int *early_sent)
+               HlVmtHttp *http, int *early_sent)
 {
     if (early_sent) *early_sent = 0;
     if (!t || !t->started || hl_vmt_on_vm_thread(t)) {
+        /* Inline (a nested entry on the VM thread): its own entry while it
+         * runs. No standby watches it, so its claim is always its own. */
+        HlVmtHttp *saved = t ? t->cur_http : NULL;
+        if (t && hl_vmt_on_vm_thread(t)) t->cur_http = http;
         fn(ud);
+        if (t && hl_vmt_on_vm_thread(t)) t->cur_http = saved;
         return HL_VMT_DONE;
     }
 
@@ -512,6 +559,7 @@ int hl_vmt_run(HlVmThread *t, void (*fn)(void *), void *ud,
     pthread_mutex_lock(&t->mu);
     t->fn = fn;
     t->ud = ud;
+    t->cur_http = http;
     t->txn_gen = hl_db_txn_gen();
     t->done = 0;
     t->has_job = 1;
@@ -536,6 +584,7 @@ int hl_vmt_run(HlVmThread *t, void (*fn)(void *), void *ud,
     t->done = 0;
     t->fn = NULL;
     t->ud = NULL;
+    t->cur_http = NULL;
     pthread_mutex_unlock(&t->mu);
 
     /* The baton is back: this thread's per-thread state, then the

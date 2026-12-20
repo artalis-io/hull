@@ -9,6 +9,7 @@
  */
 
 #include "hull/shared/lifecycle_stats.h"
+#include "hull/shared/completion_mark.h"
 #include "hull/shared/req_life.h"
 #include "req_signal.h"
 #include "internal.h"
@@ -143,6 +144,17 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
     lua->active_on_complete     = hl_lua_req_life_end_cb;
     lua->active_on_complete_ctx = life;
     lua->active_life            = life;
+    HlReqLife *saved_frame = lua->frame_life;
+    int saved_frame_kind = lua->frame_dispatch;
+    lua->frame_life = life;
+    lua->frame_dispatch = 1;
+    HL_OWNER_ENTRY(kl_http_request_conn(req), &life->owner, "dispatch");
+    if (lua->dispatch_life_out) {
+        hl_req_life_retain(life);
+        *lua->dispatch_life_out = life;
+        lua->dispatch_life_out = NULL;
+    }
+    hl_req_life_retain(life);  /* survives hl_req_life_end until frame exit */
 
     /* Resume coroutine: handler(req, res) */
     int nres = 0;
@@ -157,9 +169,15 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
     if (status != LUA_YIELD) {
         (void)hl_req_life_commit(life, status == LUA_OK ? HL_REQ_COMPLETED
                                                         : HL_REQ_FAILED, NULL);
-        HL_OWNER_EXPECT(hl_owner_send(&life->owner));   /* this frame answers it */
+        if (!hl_lua_run_end_holder(lua, life, status == LUA_OK) &&
+            life->owner == HL_OWNER_FREE)
+            HL_OWNER_EXPECT(hl_owner_send(&life->owner));
         hl_req_life_end(life);
     }
+    lua->frame_life = saved_frame;
+    lua->frame_dispatch = saved_frame_kind;
+    hl_lua_hold_frame_end(lua, life);
+    hl_req_life_release(life);
 
     if (status == LUA_OK) {
         /* Synchronous completion - same as lua_pcall path */
@@ -235,22 +253,47 @@ static void vmt_middleware_job(void *ud)
 
 /* Run a handler / middleware entry on the VM thread; 1 when the run was
  * abandoned (*early: a raw 503 already went out on its socket). */
-static int vmt_run_http(HlLuaVmtJob *j, void (*fn)(void *), int *early)
+static int vmt_run_http_ex(HlLuaVmtJob *j, void (*fn)(void *), int *early,
+                           HlVmtHttp *http)
 {
-    HlVmtHttp http;
-    hl_vmt_http_capture(&http, j->req, j->res);
-    return hl_vmt_run(j->lua->base.vm_thread, fn, j, &http, early)
+    hl_vmt_http_capture(http, j->req, j->res);
+    return hl_vmt_run(j->lua->base.vm_thread, fn, j, http, early)
            == HL_VMT_ABANDONED;
 }
 
+static int vmt_run_http(HlLuaVmtJob *j, void (*fn)(void *), int *early)
+{
+    HlVmtHttp http;
+    return vmt_run_http_ex(j, fn, early, &http);
+}
+
+static void lua_keel_handler_entry_body(KlHttpRequest *req, KlHttpResponse *res, void *user_data);
+
 void hl_lua_keel_handler(KlHttpRequest *req, KlHttpResponse *res, void *user_data)
+{
+    int cm_saved;
+    HL_COMPLETION_ENTRY_SAVE(cm_saved);
+    lua_keel_handler_entry_body(req, res, user_data);
+    HL_COMPLETION_ENTRY_RESTORE(cm_saved);
+}
+
+static void lua_keel_handler_entry_body(KlHttpRequest *req, KlHttpResponse *res, void *user_data)
 {
     HlLuaRoute *route = (HlLuaRoute *)user_data;
     if (route->lua->base.vm_thread &&
         !hl_vmt_on_vm_thread(route->lua->base.vm_thread)) {
         HlLuaVmtJob j = { route->lua, route->handler_id, req, res, -1 };
         int early = 0;
-        int abandoned = vmt_run_http(&j, vmt_handler_job, &early);
+        HlVmtHttp http;
+        HlReqLife *life = NULL;
+        route->lua->dispatch_life_out = &life;
+        int abandoned = vmt_run_http_ex(&j, vmt_handler_job, &early, &http);
+        route->lua->dispatch_life_out = NULL;
+        if (abandoned && hl_lua_vmt_abandoned(route->lua, life, &http)) {
+            hl_req_life_release(life);
+            return;
+        }
+        hl_req_life_release(life);
         if (j.rc == 1) return;   /* suspended: the run parked on an op */
         if (!abandoned) {
             if (j.rc < 0) hl_lua_http_error_response(route->lua, res);
@@ -411,7 +454,18 @@ int hl_lua_dispatch_middleware(HlLua *lua, int handler_id,
     return m.result;
 }
 
+static int lua_keel_middleware_entry_body(KlHttpRequest *req, KlHttpResponse *res, void *user_data);
+
 int hl_lua_keel_middleware(KlHttpRequest *req, KlHttpResponse *res, void *user_data)
+{
+    int cm_saved;
+    HL_COMPLETION_ENTRY_SAVE(cm_saved);
+    int rc = lua_keel_middleware_entry_body(req, res, user_data);
+    HL_COMPLETION_ENTRY_RESTORE(cm_saved);
+    return rc;
+}
+
+static int lua_keel_middleware_entry_body(KlHttpRequest *req, KlHttpResponse *res, void *user_data)
 {
     HlLuaRoute *ctx = (HlLuaRoute *)user_data;
     if (ctx->lua->base.vm_thread &&

@@ -95,6 +95,11 @@ struct HlReqLife {
     HlSuspTok tok;
     int has_tok;
     struct HlReqLife *reg_next, *reg_prev;
+    /* A stream may adopt the request's existing holder. The holder owns the
+     * suspended connection until its terminal release or cancellation. */
+    void *holder;
+    void *stream;
+    void (*stream_gone)(void *stream);
     /* §3: the terminal (HL_REQ_*), set once by hl_req_life_commit; its
      * reason ("client_gone" for an abort, else NULL), a static string. */
     int terminal;
@@ -186,6 +191,9 @@ static inline HlReqLife *hl_req_life_new(void)
     memset(&l->tok, 0, sizeof l->tok);
     l->has_tok = 0;
     l->reg_next = l->reg_prev = NULL;
+    l->holder = NULL;
+    l->stream = NULL;
+    l->stream_gone = NULL;
     l->terminal = HL_REQ_ACTIVE;
     l->reason = NULL;
     l->notify = HL_REQ_NOTIFY_ARMED;
