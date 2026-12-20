@@ -40,7 +40,8 @@ ifeq ($(HL_ENABLE_HTTP_CLIENT),0)
   TEST_SRCS := $(foreach f,$(TEST_SRCS),$(if $(findstring /test_smtp,$(f)),,$(f)))
 endif
 ifeq ($(HL_ENABLE_HTTP_SERVER),0)
-  TEST_SRCS := $(filter-out %/test_body.c %/test_static.c %/test_ws.c,$(TEST_SRCS))
+  TEST_SRCS := $(filter-out %/test_body.c %/test_static.c %/test_ws.c \
+      %/test_res_stream.c %/test_sse_format.c,$(TEST_SRCS))
 endif
 ifeq ($(HL_LINK_TLS),0)
   TEST_SRCS := $(filter-out %/test_tls_client.c %/test_tls_mbedtls_multi_ctx.c \
