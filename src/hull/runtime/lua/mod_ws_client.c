@@ -617,7 +617,8 @@ static int lua_ws_connect(lua_State *L)
      * loses track across the early luaL_error returns below. */
     /* cppcheck-suppress unreadVariable */
     HlLua *lua = get_hl_lua(L);
-    if (lua && lua->notification_co)
+    if (!lua) return luaL_error(L, "ws.connect: Lua runtime unavailable");
+    if (lua->notification_co)
         return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
                              "ws.connect cannot start in an abort notification");
 

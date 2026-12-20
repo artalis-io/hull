@@ -462,9 +462,11 @@ static void ensure_metatable(lua_State *L)
 void hl_lua_res_stream_precheck(lua_State *L, HlLua *lua, KlHttpResponse *res,
                                 HlReqLife *life)
 {
-    if (!life || !hl_req_life_live(life))
+    if (!life || !hl_req_life_live(life)) {
         (void)luaL_error(L, "[hull:closed] res: the request this response "
                           "belongs to has finished");
+        return;
+    }
     /* A handler's own response, from its own run (middleware has no request
      * life active; a res kept from another request has another life). */
     if (life != lua->active_life || !lua->active_co)
