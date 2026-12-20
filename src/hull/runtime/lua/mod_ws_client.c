@@ -89,6 +89,10 @@ static void lua_ws_client_teardown_stop(HlAsyncTeardown *t, HlAsyncBackendCtx *l
 
 static int lua_ws_client_send(lua_State *L)
 {
+    HlLua *lua = get_hl_lua(L);
+    if (lua && lua->notification_co)
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
+                             "ws.send cannot start in an abort notification");
     HlLuaWsClientUD *ud = (HlLuaWsClientUD *)luaL_checkudata(L, 1,
                                                                 HL_WS_CLIENT_CONN_MT);
     if (!ud->client || ud->closed)
@@ -111,6 +115,10 @@ static int lua_ws_client_send(lua_State *L)
 
 static int lua_ws_client_send_binary(lua_State *L)
 {
+    HlLua *lua = get_hl_lua(L);
+    if (lua && lua->notification_co)
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
+                             "ws.send_binary cannot start in an abort notification");
     HlLuaWsClientUD *ud = (HlLuaWsClientUD *)luaL_checkudata(L, 1,
                                                                 HL_WS_CLIENT_CONN_MT);
     if (!ud->client || ud->closed)
@@ -186,6 +194,10 @@ static int lua_ws_client_close(lua_State *L)
 
 static int lua_ws_client_ping(lua_State *L)
 {
+    HlLua *lua = get_hl_lua(L);
+    if (lua && lua->notification_co)
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
+                             "ws.ping cannot start in an abort notification");
     HlLuaWsClientUD *ud = (HlLuaWsClientUD *)luaL_checkudata(L, 1,
                                                                 HL_WS_CLIENT_CONN_MT);
     if (!ud->client || ud->closed)
