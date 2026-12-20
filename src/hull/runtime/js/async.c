@@ -766,9 +766,24 @@ static void hl_js_unwired_txn_check(HlJS *js, HlJsAsyncCont *jc)
     hl_js_run_tag_fail(js, jc->link.run_tag);
 }
 
+int hl_js_notification_gate(JSContext *ctx, HlJS *js, const char *what)
+{
+    if (!js) return 0;
+    /* Compare the executing tag so a live U job in N's drain retains U's
+     * authority. Call this at native-effect admission, not pure cleanup. */
+    if (js->notification_tag && js->rt &&
+        JS_GetJobTag(js->rt) == js->notification_tag) {
+        JS_ThrowTypeError(ctx, "%s cannot start in an abort notification", what);
+        hl_js_refusal_tag(ctx, HL_REFUSAL_WAIT);
+        return -1;
+    }
+    return 0;
+}
+
 int hl_js_async_gate(JSContext *ctx, HlJS *js, const char *what)
 {
     if (!js) return 0;
+    if (hl_js_notification_gate(ctx, js, what) != 0) return -1;
     /* A run that is over - its deadline passed, its budget spent - does not
      * start an op it would park on (C audit L1): under --vm-thread an
      * abandoned run whose stuck native call returned straight into an op
@@ -1934,6 +1949,8 @@ static JSValue js_task_spawn(JSContext *ctx, JSValueConst this_val,
     if (argc < 1 || !JS_IsFunction(ctx, argv[0]))
         return JS_ThrowTypeError(ctx, "_task.spawn requires (fn)");
     HlJS *js = (HlJS *)JS_GetContextOpaque(ctx);
+    if (hl_js_notification_gate(ctx, js, "_task.spawn") != 0)
+        return JS_EXCEPTION;
     if (!js || !js->base.async_ctx)
         return JS_ThrowInternalError(ctx,
             "_task.spawn() requires an active event loop");

@@ -675,6 +675,8 @@ static JSValue js_ws_connect(JSContext *ctx, JSValueConst this_val,
      * loses track across the early-return below. */
     /* cppcheck-suppress unreadVariable */
     HlJS *js = get_hl_js(ctx);
+    if (hl_js_notification_gate(ctx, js, "ws.connect") != 0)
+        return JS_EXCEPTION;
 
     if (argc < 2)
         return JS_ThrowTypeError(ctx, "ws.connect requires (url, handlers)");

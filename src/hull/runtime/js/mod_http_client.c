@@ -185,7 +185,9 @@ static JSValue js_http_response_charged(JSContext *ctx, KlHttpClientResponse *re
  * whatever its size: a floor charged before anything is converted (audit
  * 39 - a refused connect in a try loop ran ~10 min per budget). */
 #define JS_HTTP_CHARGE_REQUEST(ctx) \
-    do { if (hl_js_budget_charge((ctx), HL_WORK_HTTP_REQUEST_UNITS)) \
+    do { if (hl_js_notification_gate((ctx), (HlJS *)JS_GetContextOpaque(ctx), \
+                                      "http request") != 0 || \
+             hl_js_budget_charge((ctx), HL_WORK_HTTP_REQUEST_UNITS)) \
              return JS_EXCEPTION; } while (0)
 
 /* opts.timeoutMs of @p opts (if it is an object): ONE deadline for the whole

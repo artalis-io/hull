@@ -406,6 +406,7 @@ int hl_js_log_args(JSContext *ctx, int level, const char *file,
  * and the park each take over the connection's state). @p what names the op
  * in the error. */
 int hl_js_async_gate(JSContext *ctx, HlJS *js, const char *what);
+int hl_js_notification_gate(JSContext *ctx, HlJS *js, const char *what);
 
 /* A resume whose handler has settled while an op of its run (one it did not
  * await) still has the request's connection suspended (life->owner OP, not

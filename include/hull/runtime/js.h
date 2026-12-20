@@ -224,6 +224,7 @@ typedef struct HlJS {
      * op it makes is not this entry's (hl_js_async_cont_create). */
     uint64_t        run_tag_next;   /* last tag handed out */
     uint64_t        entry_tag;      /* the active run's */
+    uint64_t        notification_tag; /* terminal callback run, while it drains */
     uint64_t        cli_main_tag;   /* app.main's own run's (0 = none) */
     /* The app's module top level (C audit L4): set while hl_js_load_app
      * evaluates it, and the tag it ran under (0 = none, or manifest
