@@ -199,6 +199,7 @@ typedef struct HlLua {
     KlHttpRequest  *active_req;         /* current request (for compression check) */
     int         active_thread_ref;  /* registry ref to coroutine (LUA_NOREF = none) */
     lua_State  *active_co;          /* coroutine state (NULL = none) */
+    lua_State  *notification_co;    /* terminal notification: cannot park */
 
     /* Timer callback context: if non-NULL, hl_lua_async_cont_create
      * will wire timer_ctx on the new continuation. */
