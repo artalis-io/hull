@@ -964,6 +964,12 @@ static void hl_lua_async_destroy(HlAsyncCont *self)
 HlAsyncCont *hl_lua_async_cont_create(HlLua *lua, HlAllocator *alloc,
                                        HlLuaPushResultFn push_result)
 {
+    /* A terminal notification has no request owner to retain a continuation.
+     * Every binding checks before arming; this is the last native backstop. */
+    if (lua->notification_co && lua->active_co == lua->notification_co) {
+        log_error("[hull:signal] a notification attempted to park");
+        return NULL;
+    }
     HlLuaAsyncCont *lc = hl_alloc_malloc(alloc, sizeof(HlLuaAsyncCont));
     if (!lc) return NULL;
     HL_LC_ADD(lua_conts, 1);
@@ -1048,6 +1054,8 @@ int hl_lua_can_wait(lua_State *L)
     lua_pop(L, 1);
     if (!lua || !lua_isyieldable(L) || L != lua->active_co)
         return 0;
+    if (L == lua->notification_co)
+        return 0;
     if (lua->base.shutting_down)   /* audit 29, see hl_lua_check_can_wait */
         return 0;
     if (lua_in_no_conn_request(L, lua))   /* audit 45 */
@@ -1072,6 +1080,9 @@ int hl_lua_check_can_wait(lua_State *L, const char *what)
                           "app.main - not while a module loads, inside a C "
                           "callback such as string.gsub or table.sort, or in "
                           "a coroutine the app created", what);
+    if (L == lua->notification_co)
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
+                             "%s cannot wait in a request-abort notification", what);
     /* At teardown nothing that waits can complete (audit 29): the loop never
      * runs again, so a timer or op armed now - from a __gc finalizer
      * lua_close runs, or code a cancelled op resumes - and the ctx it tracks

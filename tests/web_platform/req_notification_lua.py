@@ -19,14 +19,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--hull", type=Path, required=True)
     parser.add_argument("--vm-thread", action="store_true")
+    parser.add_argument("--direct-yield", action="store_true",
+                        help="probe an unowned coroutine.yield() in on_abort")
     parser.add_argument("--expect-yield", action="store_true",
                         help="negative control for a notification that can still yield")
     args = parser.parse_args()
-    report = {"mode": "vm-thread" if args.vm_thread else "event-loop"}
+    report = {"mode": "vm-thread" if args.vm_thread else "event-loop",
+              "direct_yield": args.direct_yield}
     with tempfile.TemporaryDirectory(prefix="hull-notify-lua-") as temp:
         root = Path(temp)
         app = root / "app.lua"
-        app.write_text('''
+        source = '''
 app.manifest({ modules = { "hull/http-server@1", "hull/timers@1", "hull/log@1" } })
 local events = {}
 local function note(v) events[#events + 1] = v end
@@ -41,7 +44,10 @@ app.get("/n", function(req, res)
   hull.sleep(5000)
   res:text("unexpected-r-completion")
 end)
-''')
+'''
+        if args.direct_yield:
+            source = source.replace("hull.sleep(100)", "coroutine.yield()")
+        app.write_text(source)
         port = free_port()
         with (root / "server.log").open("w+") as log:
             cmd = [str(args.hull.resolve()), str(app), "-p", str(port), "-d", ":memory:"]

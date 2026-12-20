@@ -126,8 +126,11 @@ static void notify_impl(void *ud)
     HL_LUA_ARM_KIND(lua, co, HL_RUN_CALLBACK);
 
     int nres = 0;
+    lua_State *prior_notification_co = lua->notification_co;
+    lua->notification_co = co;
     int status = lua_resume(co, lua->L, nargs, &nres);
     status = hl_lua_resume_status(co, lua->L, status);
+    lua->notification_co = prior_notification_co;
     hl_db_registry_guard_stale_txns(lua->base.db_registry);
     if (status == LUA_OK) {
         luaL_unref(lua->L, LUA_REGISTRYINDEX, thread_ref);
@@ -138,7 +141,12 @@ static void notify_impl(void *ud)
                   hl_lua_error_text(lua, co, -1, ebuf, sizeof ebuf));
         luaL_unref(lua->L, LUA_REGISTRYINDEX, thread_ref);
     }
-    /* A yield: the op's continuation owns the coroutine now. */
+    /* The notification never transfers coroutine ownership. All Hull waits
+     * are refused before arming; an unexpected parked yield is an error. */
+    if (status == LUA_YIELD) {
+        log_error("[hull:signal] on_abort yielded without an owner");
+        luaL_unref(lua->L, LUA_REGISTRYINDEX, thread_ref);
+    }
     lua->active_thread_ref = LUA_NOREF;
     lua->active_co = NULL;
     notify_free(n);
