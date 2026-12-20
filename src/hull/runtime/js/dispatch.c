@@ -259,11 +259,8 @@ int hl_js_dispatch(HlJS *js, int handler_id,
     if (result != 1) {
         (void)hl_req_life_commit(life, result == 0 && !undriven
                                        ? HL_REQ_COMPLETED : HL_REQ_FAILED, NULL);
-    }
-
-    /* Suspended: the continuations hold the life now. Otherwise the handler
-     * is done with its request. Either way dispatch drops its own ref. */
-    if (result != 1) {
+        /* A completed or failed handler releases the request in this frame.
+         * Suspended handlers leave these steps to their continuations. */
         /* A body read the handler left parked holds the connection, and has
          * Keel reading the body (kl_http_request_await_body): drop it, as a
          * resume's frame end does, and tell Keel the response is ready -
