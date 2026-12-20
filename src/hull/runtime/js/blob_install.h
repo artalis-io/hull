@@ -2,6 +2,9 @@
 /* Private boot hook, before application code and intrinsic hardening. */
 #include "blob_boot.h"
 #include "hull/shared/work_charge.h"
+#ifdef HL_ENABLE_FILE
+#include "file_install.h"
+#endif
 
 static JSValue hl_js_blob_charge(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
@@ -30,6 +33,9 @@ static int hl_js_install_blob(JSContext *ctx)
                              sizeof blob_boot - 1, "<Blob>", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(result)) return -1;
     JS_FreeValue(ctx, result);
+#ifdef HL_ENABLE_FILE
+    if (hl_js_install_file(ctx) != 0) return -1;
+#endif
     global = JS_GetGlobalObject(ctx);
     if (JS_IsException(global)) return -1;
     JSAtom internal = JS_NewAtom(ctx, "__hullBlobInternal");
