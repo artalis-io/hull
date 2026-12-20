@@ -63,9 +63,12 @@
         initEvent(type, bubbles = false, cancelable = false) {
             const s = state(this);
             if (arguments.length === 0) throw new TypeError("Event type is required");
+            const name = domString(type);
+            const newBubbles = bool(bubbles);
+            const newCancelable = bool(cancelable);
             if (s.dispatching) return;
-            s.type = domString(type);
-            s.bubbles = bool(bubbles); s.cancelable = bool(cancelable);
+            s.type = name;
+            s.bubbles = newBubbles; s.cancelable = newCancelable;
             s.target = null; s.currentTarget = null; s.phase = 0;
             s.stopped = false; s.immediate = false; s.canceled = false;
             s.initialized = true;
@@ -82,14 +85,14 @@
             const list = listeners(this);
             if (arguments.length < 2) throw new TypeError("Listener callback is required");
             const name = domString(type);
-            if (callback == null) return;
-            if (typeof callback !== "function" && typeof callback !== "object")
+            if (callback != null && typeof callback !== "function" && typeof callback !== "object")
                 throw new TypeError("Listener must be callable or an object");
             const capture = option(options, "capture");
             const once = option(options, "once");
             const passive = option(options, "passive");
             if (options != null && typeof options !== "boolean" && options.signal !== undefined)
                 throw new TypeError("AbortSignal listeners are unavailable in this profile");
+            if (callback == null) return;
             if (list.some(x => !x.removed && x.type === name &&
                     x.callback === callback && x.capture === capture)) return;
             list.push({ type: name, callback, capture, once, passive, removed: false });
@@ -98,8 +101,10 @@
             const list = listeners(this);
             if (arguments.length < 2) throw new TypeError("Listener callback is required");
             const name = domString(type);
-            if (callback == null) return;
+            if (callback != null && typeof callback !== "function" && typeof callback !== "object")
+                throw new TypeError("Listener must be callable or an object");
             const capture = option(options, "capture");
+            if (callback == null) return;
             const index = list.findIndex(x => !x.removed && x.type === name &&
                 x.callback === callback && x.capture === capture);
             if (index >= 0) { list[index].removed = true; list.splice(index, 1); }
