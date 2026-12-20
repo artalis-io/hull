@@ -36,6 +36,7 @@
 
 #include <log.h>
 #include <sh_arena.h>
+#include <assert.h>
 #include <stddef.h>
 
 #define HL_REQ_ABORT_TABLE  "__hull_req_abort"
@@ -53,6 +54,8 @@ typedef struct HlLuaReqNotify {
 static void cb_clear(HlLua *lua, HlReqLife *life)
 {
     if (!life || life->rt_ref == 0) return;
+    assert(lua->watched_req_notifications > 0);
+    --lua->watched_req_notifications;
     lua_State *L = lua->L;
     if (lua_checkstack(L, 2)) {
         lua_getfield(L, LUA_REGISTRYINDEX, HL_REQ_ABORT_TABLE);
@@ -252,6 +255,9 @@ static int lua_req_on_abort(lua_State *L)
     HlLua *lua = get_hl_lua_from_L(L);
     if (!lua) return 0;
     int is_fn = lua_isfunction(L, idx);
+    if (is_fn && l->rt_ref == 0 &&
+        lua->watched_req_notifications >= HL_REQ_NOTIFY_MAX_WATCHED)
+        return luaL_error(L, "req:on_abort: watched request limit reached");
     lua_settop(L, idx);
     /* The table, made the first time. */
     lua_getfield(L, LUA_REGISTRYINDEX, HL_REQ_ABORT_TABLE);
@@ -267,6 +273,11 @@ static int lua_req_on_abort(lua_State *L)
         new_ref = luaL_ref(L, -2);   /* may raise: nothing changed yet */
     }
     if (l->rt_ref != 0) luaL_unref(L, -1, l->rt_ref);
+    if (is_fn && l->rt_ref == 0) ++lua->watched_req_notifications;
+    if (!is_fn && l->rt_ref != 0) {
+        assert(lua->watched_req_notifications > 0);
+        --lua->watched_req_notifications;
+    }
     l->rt_ref = new_ref;
     l->watched = new_ref != 0;
     return 0;
