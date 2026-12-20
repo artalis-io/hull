@@ -30,6 +30,10 @@
 /* ── HTTP / body ────────────────────────────────────────────────────── */
 
 #define HL_BODY_MAX_SIZE      (1024 * 1024)     /* 1 MB request body */
+/* The most Hull raises the server body limit to for a multipart route
+ * (serve.c): the raised limit also bounds the drain of a body sent to a path
+ * with no reader, so an app's unbounded cap must not lift it for good. */
+#define HL_MULTIPART_SERVER_LIMIT_MAX ((size_t)4 << 30)   /* 4 GiB */
 
 /* Streaming-multipart caps a route leaves unset (audit 34). Keel's own
  * default for each is 0 = unlimited, and an unbounded part-header buffer
