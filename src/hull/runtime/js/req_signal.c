@@ -307,7 +307,9 @@ static JSValue js_sig_onabort_set(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowRangeError(ctx, "signal.onabort: watched request limit reached");
     JS_FreeValue(ctx, s->onabort);
     s->onabort = is_fn ? JS_DupValue(ctx, v) : JS_UNDEFINED;
-    if (!watches) sig_release(s);
+    /* A queued notification still owns its slot after the last callback is
+     * removed; its timer is released only when it fires or is canceled. */
+    if (!watches && l->notify != HL_REQ_NOTIFY_SCHEDULED) sig_release(s);
     l->watched = watches;
     return JS_UNDEFINED;
 }
