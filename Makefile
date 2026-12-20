@@ -1261,6 +1261,13 @@ else
 CAP_TEST_OBJ := $(BUILDDIR)/cap_test.o
 endif
 
+# Synchronous standalone Event and EventTarget, without AbortSignal.
+HL_ENABLE_EVENT_TARGET ?= 0
+EVENT_TARGET_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_EVENT_TARGET)))
+ifeq ($(HL_ENABLE_EVENT_TARGET),1)
+  CFLAGS += -DHL_ENABLE_EVENT_TARGET
+endif
+
 # JS runtime sources
 JS_RT_SRCS := $(wildcard $(SRCDIR)/hull/runtime/js/*.c)
 ifeq ($(HL_ENABLE_IMAGE),0)
@@ -1759,6 +1766,9 @@ IMAGE_WEAKSTUB_OBJ := $(BUILDDIR)/image_weakstub.o
 # that ran with the stdlib's identity would lend it to app input).
 
 STDLIB_LUA_USER_FILES := $(shell find stdlib/lua -name '*.lua' -not -path '*/tests/*' 2>/dev/null)
+ifneq ($(HL_ENABLE_EVENT_TARGET),1)
+  STDLIB_LUA_USER_FILES := $(filter-out stdlib/lua/hull/event.lua,$(STDLIB_LUA_USER_FILES))
+endif
 STDLIB_LUA_CLI_FILES  := $(shell find stdlib/cli/lua -name '*.lua' -not -path '*/tests/*' 2>/dev/null)
 STDLIB_LUA_FILES      := $(STDLIB_LUA_USER_FILES) $(STDLIB_LUA_CLI_FILES)
 
@@ -1864,6 +1874,9 @@ $(STDLIB_JS_CLI_TEST_REGISTRY_O): $(STDLIB_JS_CLI_TEST_REGISTRY_C) | $(BUILDDIR)
 # feature archive, so a built app carries none of it. `hull types` reads it
 # through tool.types_files() (tool_orchestration.c, weak empty default).
 TYPES_FILES := $(shell find types -name '*.d.ts' 2>/dev/null | LC_ALL=C sort)
+ifneq ($(EVENT_TARGET_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/event-target.d.ts,$(TYPES_FILES))
+endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
 define TYPES_RULE
@@ -2075,7 +2088,7 @@ $(STDLIB_REGISTRY_C): $(CONTEXT_XXD_HDRS) $(STDLIB_STATIC_XXD_HDRS) $(STDLIB_TPL
 	@echo "    { 0, 0, 0 }" >> $@
 	@echo "};" >> $@
 
-$(STDLIB_LUA_REGISTRY_C): $(STDLIB_LUA_XXD_HDRS) | $(BUILDDIR)
+$(STDLIB_LUA_REGISTRY_C): $(STDLIB_LUA_XXD_HDRS) $(BUILDDIR)/.build-config | $(BUILDDIR)
 	@echo "/* Auto-generated stdlib registry - do not edit */" > $@
 	@( for hdr in $(STDLIB_LUA_XXD_HDRS); do \
 		echo "#include \"$$(basename $$hdr)\""; \
@@ -2347,6 +2360,7 @@ INCLUDES := -I$(INCDIR) -I$(QJS_DIR) -I$(LUA_DIR) -I$(KEEL_INC) -I$(KEEL_DIR)/in
 # manual, "Canceling Rules"). Removing stale objects is simpler and
 # doesn't require touching every recipe.
 BUILD_FINGERPRINT := \
+  EVENT_TARGET=$(HL_ENABLE_EVENT_TARGET)|\
   HTTP_SERVER=$(HL_ENABLE_HTTP_SERVER)|\
   HTTP_CLIENT=$(HL_ENABLE_HTTP_CLIENT)|\
   DB=$(HL_ENABLE_DB)|\
@@ -3193,6 +3207,12 @@ $(BUILDDIR)/async_%.o: $(SRCDIR)/hull/async/%.c | $(BUILDDIR)
 # Net backend implementations
 $(BUILDDIR)/net_%.o: $(SRCDIR)/hull/net/%.c | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
+ifeq ($(EVENT_TARGET_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/event_target_boot.h
+$(BUILDDIR)/event_target_boot.h: $(SRCDIR)/hull/runtime/js/event_target.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char event_target_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
 
 # JS runtime sources
 $(BUILDDIR)/js_%.o: $(SRCDIR)/hull/runtime/js/%.c | $(BUILDDIR)
