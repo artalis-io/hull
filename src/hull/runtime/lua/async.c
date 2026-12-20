@@ -12,6 +12,7 @@
 #include "hull/runtime/lua.h"
 #include "internal.h"
 #include "hull/shared/req_life.h"
+#include "hull/shared/completion_mark.h"
 #include "protected.h"
 #include "hull/http_feature.h"  /* hl_lua_http_error_response (HTTP-feature seam) */
 #include "hull/shared/async.h"
@@ -565,6 +566,211 @@ static int hl_lua_async_push_k(lua_State *L)
     return 1;
 }
 
+/* ── The request's holder op (D1a; D1b.1 "Lua has no holder yet") ──────
+ *
+ * The twin of runtime/js/async.c's hold op. A Lua request runs on one
+ * coroutine and waits on one op at a time, so a Lua run arms no holder for
+ * its own waits; res:stream() arms one (FREE to HOLDER) before its head.
+ * While it holds, the run's ops run detached (lua->active_conn is NULL for
+ * them). close() and the run's end commit it (HOLDER to RELEASING): in the
+ * request's own Keel frame it is completed at that frame's end (D1b.2 rule
+ * 1), elsewhere it joins the due list (rule 2); its deadline is the
+ * fallback, through the guarded function. A hang-up cancels it. */
+
+enum { HL_LUA_HOLD_SEND = 1, HL_LUA_HOLD_ERROR = 2, HL_LUA_HOLD_CUT = 3 };
+
+typedef struct {
+    HlAsyncCont    base;
+    HlLua         *lua;
+    HlReqLife     *life;    /* ref held; life->holder is our ctx */
+    KlHttpConn    *conn;
+    KlHttpRequest *req;
+    HlAllocator   *alloc;
+    int            outcome;
+    int            in_frame;   /* 1 dispatch frame, 2 attached resume (as JS) */
+    HlDue          due;
+    HlAsyncCtx    *actx;
+} HlLuaHoldCont;
+
+static void lua_hold_detach(HlLuaHoldCont *h)
+{
+    if (h->life && h->life->holder == h->actx) h->life->holder = NULL;
+    hl_due_unlink(&h->lua->base.due, &h->due);
+}
+
+static void lua_hold_resume(HlAsyncCont *self, void *driver)
+{
+    (void)driver;
+    HlLuaHoldCont *h = (HlLuaHoldCont *)self;
+    lua_hold_detach(h);
+    HL_OWNER_EXPECT(hl_owner_released(&h->life->owner));
+#ifdef HL_ENABLE_HTTP_SERVER
+    if (h->in_frame == 1) return;   /* Keel answers when the frame returns */
+    if (h->outcome == HL_LUA_HOLD_SEND)
+        hl_lua_http_resume_send(h->lua, h->conn, h->req);
+    else if (h->outcome == HL_LUA_HOLD_ERROR)
+        hl_lua_http_resume_error(h->lua, h->conn, h->req);
+    /* HL_LUA_HOLD_CUT: the stream failed; Keel closes with no clean end. */
+#endif
+}
+
+static void lua_hold_cancel(HlAsyncCont *self)
+{
+    HlLuaHoldCont *h = (HlLuaHoldCont *)self;
+    lua_hold_detach(h);
+    HL_OWNER_EXPECT(hl_owner_gone(&h->life->owner));
+    if (h->life->stream && h->life->stream_gone)
+        h->life->stream_gone(h->life->stream);
+    hl_lua_req_commit_hangup(h->lua, h->life);
+    hl_req_life_kill(h->life);
+}
+
+static void lua_hold_destroy(HlAsyncCont *self)
+{
+    HlLuaHoldCont *h = (HlLuaHoldCont *)self;
+    if (hl_due_linked(&h->due)) HL_OWNER_NEVER("a holder was freed while still due");
+    lua_hold_detach(h);
+    hl_req_life_release(h->life);
+    HL_LC_ADD(holds, -1);
+    hl_alloc_free(h->alloc, h, sizeof *h);
+}
+
+static void lua_hold_complete(HlDue *d)
+{
+    HlAsyncCtx *actx = ((HlLuaHoldCont *)(void *)((char *)d - offsetof(HlLuaHoldCont, due)))->actx;
+    hl_net_op_complete(actx->net_ctx, (HlSuspendOp *)&actx->op);
+}
+
+static void lua_hold_due(KlAsyncOp *op, void *user_data)
+{
+    HlLuaHoldCont *h = (HlLuaHoldCont *)((HlAsyncCtx *)user_data)->cont;
+    (void)op;
+    HL_OWNER_ENTRY(h->conn, &h->life->owner, "deadline");
+    HL_OWNER_NOTE(&h->life->owner, "deadline");
+    log_warn("[hull:c] a finished response was handed to Keel by its "
+             "deadline, not at the exit of its entry");
+    /* Completed here, outside any frame of the connection: the outcome is
+     * applied as for a listed holder (an in-frame one relied on its frame's
+     * return to answer, and that frame is long gone). */
+    h->in_frame = 0;
+    hl_due_complete_deadline(&h->lua->base.due, &h->due);
+}
+
+static void lua_hold_release(HlAsyncCtx *hold, int outcome)
+{
+    if (!hold) return;
+    HlLuaHoldCont *h = (HlLuaHoldCont *)hold->cont;
+    if (!hl_owner_release(&h->life->owner)) return;
+    h->outcome = outcome;
+    h->due.complete = lua_hold_complete;
+    h->in_frame = h->lua->frame_life != h->life ? 0
+                : h->lua->frame_dispatch ? 1 : 2;
+    if (!h->in_frame)
+        hl_due_join(&h->lua->base.due, &h->due);
+    hold->op.on_deadline = lua_hold_due;
+    hold->op.deadline_ms = 1;   /* past */
+}
+
+/* --vm-thread: the entry's run was abandoned (D1b.2 rule 1); the twin of
+ * hl_js_vmt_abandoned. 1: touch nothing more; 0: the caller's own finish. */
+int hl_lua_vmt_abandoned(HlLua *lua, HlReqLife *life, const HlVmtHttp *http)
+{
+    int by = hl_vmt_claimed_by(http);
+    if (by == HL_VMT_CLAIM_COMPLETE) return 1;
+    if (!life) return 0;
+    switch (life->owner) {
+    case HL_OWNER_HOLDER:
+    case HL_OWNER_RELEASING:
+        if (life->holder) {
+            HlAsyncCtx *actx = (HlAsyncCtx *)life->holder;
+            HL_OWNER_NOTE(&life->owner, "abandoned_cancel");
+            hl_net_op_cancel(lua->base.net_ctx, (HlSuspendOp *)&actx->op);
+        }
+        return 1;
+    case HL_OWNER_OP:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+int hl_lua_hold_open(HlLua *lua, KlHttpConn *conn, KlHttpRequest *req,
+                     HlReqLife *life)
+{
+    if (!lua || !conn || !life || life->holder || life->owner != HL_OWNER_FREE)
+        return -1;
+    HlAsyncCtx *actx = hl_async_ctx_create(lua->server, lua->base.net_ctx,
+                                           lua->base.alloc);
+    if (!actx) return -1;
+    HlLuaHoldCont *h = hl_alloc_malloc(lua->base.alloc, sizeof *h);
+    if (!h) {
+        hl_async_ctx_free(actx);
+        return -1;
+    }
+    memset(h, 0, sizeof *h);
+    HL_LC_ADD(holds, 1);
+    h->base.resume  = lua_hold_resume;
+    h->base.cancel  = lua_hold_cancel;
+    h->base.destroy = lua_hold_destroy;
+    h->lua = lua; h->conn = conn; h->req = req; h->alloc = lua->base.alloc;
+    h->life = life; hl_req_life_retain(life);
+    h->actx = actx;
+    actx->cont = &h->base;
+    if (hl_net_op_suspend(lua->base.net_ctx, (HlReqHandle *)conn,
+                          (HlSuspendOp *)&actx->op) < 0) {
+        lua_hold_destroy(&h->base);
+        hl_async_ctx_free(actx);
+        return -1;
+    }
+    life->holder = actx;
+    HL_OWNER_EXPECT(hl_owner_hold(&life->owner));
+    HL_OWNER_NOTE(&life->owner, "stream_open");
+    return 0;
+}
+
+int hl_lua_hold_commit(HlLua *lua, HlReqLife *life, int clean)
+{
+    (void)lua;
+    if (!life || !life->holder || life->owner != HL_OWNER_HOLDER) return 0;
+    HL_OWNER_NOTE(&life->owner, "commit");
+    lua_hold_release((HlAsyncCtx *)life->holder,
+                     clean ? HL_LUA_HOLD_SEND : HL_LUA_HOLD_CUT);
+    return life->owner == HL_OWNER_RELEASING;
+}
+
+void hl_lua_hold_frame_end(HlLua *lua, HlReqLife *life)
+{
+    if (!life || !life->holder || life->owner != HL_OWNER_RELEASING) return;
+    HlAsyncCtx *actx = (HlAsyncCtx *)life->holder;
+    HlLuaHoldCont *h = (HlLuaHoldCont *)actx->cont;
+    if (!h->in_frame) return;   /* listed: the exit's */
+    HlVmThread *vmt = lua->base.vm_thread;
+    if (vmt && hl_vmt_on_vm_thread(vmt) &&
+        !hl_vmt_claim_complete(hl_vmt_current_http(vmt))) {
+        HL_OWNER_NOTE(&life->owner, "frame_complete_refused");
+        return;   /* standby's: the loop-side branch cancels the holder */
+    }
+    HL_OWNER_NOTE(&life->owner, "frame_complete");
+    HL_COMPLETION_BEGIN();
+    hl_net_op_complete(actx->net_ctx, (HlSuspendOp *)&actx->op);
+    HL_COMPLETION_END();
+}
+
+int hl_lua_run_end_holder(HlLua *lua, HlReqLife *life, int ok)
+{
+    (void)lua;
+    if (!life) return 0;
+    if (!life->holder || life->owner != HL_OWNER_HOLDER) {
+        if (life->stream) (void)hl_lua_res_stream_finish(life, ok == 1);
+        return 0;
+    }
+    int st = hl_lua_res_stream_finish(life, ok == 1);   /* -1: no stream */
+    int outcome = st >= 0 ? (st ? HL_LUA_HOLD_SEND : HL_LUA_HOLD_CUT)
+                : ok == 1 ? HL_LUA_HOLD_SEND : HL_LUA_HOLD_ERROR;
+    lua_hold_release((HlAsyncCtx *)life->holder, outcome);
+    return 1;
+}
+
 /* --vm-thread (cap/vm_thread.h): an async resume runs on the VM thread. */
 static void hl_lua_async_cancel(HlAsyncCont *self);
 static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver);
@@ -577,9 +783,31 @@ static void hl_lua_async_resume_vmt_job(void *ud)
     hl_lua_async_resume_vmt_args *a = (hl_lua_async_resume_vmt_args *)ud;
     hl_lua_async_resume_impl(a->self, a->driver);
 }
+static void lua_async_resume_entry_body(HlAsyncCont *self, void *driver);
 static void hl_lua_async_resume(HlAsyncCont *self, void *driver)
 {
-    HlVmThread *vmt = ((HlLuaAsyncCont *)self)->lua->base.vm_thread;
+    int cm_saved;
+    HL_COMPLETION_ENTRY_SAVE(cm_saved);
+    lua_async_resume_entry_body(self, driver);
+    HL_COMPLETION_ENTRY_RESTORE(cm_saved);
+}
+
+static void lua_async_resume_entry_body(HlAsyncCont *self, void *driver)
+{
+    HlLuaAsyncCont *lc = (HlLuaAsyncCont *)self;
+    HlVmThread *vmt = lc->lua->base.vm_thread;
+    if (vmt && !hl_vmt_on_vm_thread(vmt) && lc->holds && lc->life) {
+        HlVmtHttp http = { -1, 0, 0, 0 };
+        HlReqLife *life = lc->life;
+        HlLua *lua = lc->lua;
+        hl_req_life_retain(life);
+        hl_lua_async_resume_vmt_args a = { self, driver };
+        int rc = hl_vmt_run(vmt, hl_lua_async_resume_vmt_job, &a, &http, NULL);
+        if (rc == HL_VMT_ABANDONED)
+            (void)hl_lua_vmt_abandoned(lua, life, &http);
+        hl_req_life_release(life);
+        return;
+    }
     if (vmt && !hl_vmt_on_vm_thread(vmt)) {
         hl_lua_async_resume_vmt_args a = { self, driver };
         (void)hl_vmt_run(vmt, hl_lua_async_resume_vmt_job, &a, NULL, NULL);
@@ -595,6 +823,7 @@ static void hl_lua_async_resume(HlAsyncCont *self, void *driver)
 static int lua_frame_may_send(HlLuaAsyncCont *lc)
 {
     if (!lc->life) return 1;
+    if (hl_owner_frame_end(lc->life->owner, 1) == HL_FRAME_RUN_ONLY) return 0;
     if (hl_owner_frame_end(lc->life->owner, 1) == HL_FRAME_SEND)
         return hl_owner_send(&lc->life->owner);
     HL_OWNER_NEVER("a resume may not answer");
@@ -603,7 +832,27 @@ static int lua_frame_may_send(HlLuaAsyncCont *lc)
     return 0;
 }
 
+static void lua_async_resume_body(HlAsyncCont *self, void *driver);
 static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
+{
+    HlLuaAsyncCont *lc = (HlLuaAsyncCont *)self;
+    HlLua *lua = lc->lua;
+    HlReqLife *fl = lc->holds ? lc->life : NULL;
+    HL_OWNER_ENTRY(lc->holds ? (void *)lc->conn : NULL,
+                   lc->life ? (void *)&lc->life->owner : NULL, "resume");
+    hl_req_life_retain(fl);
+    HlReqLife *saved = lua->frame_life;
+    int saved_kind = lua->frame_dispatch;
+    lua->frame_life = fl;
+    lua->frame_dispatch = 0;
+    lua_async_resume_body(self, driver);
+    lua->frame_life = saved;
+    lua->frame_dispatch = saved_kind;
+    hl_lua_hold_frame_end(lua, fl);
+    hl_req_life_release(fl);
+}
+
+static void lua_async_resume_body(HlAsyncCont *self, void *driver)
 {
     HlLuaAsyncCont *lc = (HlLuaAsyncCont *)self;
     lc->settled = 1;
@@ -773,7 +1022,8 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
          * on the poll backend (kl_async_complete alone does not drive a resumed
          * handler's send) and on the streaming-async multipart route resumed from
          * the body reader's on_data. */
-        if (conn && lua_frame_may_send(lc))
+        if (!hl_lua_run_end_holder(lua, lc->life, 1) && conn &&
+            lua_frame_may_send(lc))
             hl_lua_http_resume_send(lua, conn, lc->req);
 
         /* Timer async completion: clear in_flight and reschedule.
@@ -845,7 +1095,8 @@ static void hl_lua_async_resume_impl(HlAsyncCont *self, void *driver)
         }
 
 #ifdef HL_ENABLE_HTTP_SERVER
-        if (conn && lua_frame_may_send(lc))
+        if (!hl_lua_run_end_holder(lua, lc->life, 0) && conn &&
+            lua_frame_may_send(lc))
             hl_lua_http_resume_error(lua, conn, lc->req);  /* 500 + send, behind the seam */
 #endif
 

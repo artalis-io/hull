@@ -12,6 +12,7 @@
 #include "internal.h"
 #include "db_wait.h"   /* hl_js_db_refuse_wait */
 #include "hull/shared/req_life.h"
+#include "hull/shared/completion_mark.h"
 #include "hull/http_feature.h"  /* hl_js_http_error_response (HTTP-feature seam) */
 #include "hull/shared/async.h"
 #include "hull/shared/async_backend.h"
@@ -245,6 +246,11 @@ const char *hl_js_run_once_reason(const HlJS *js, const HlJsRunOnce *once)
 
 int hl_js_frame_may_send(HlJS *js, KlHttpConn *conn, const HlReqLife *life)
 {
+    /* FrameEnd with the response already final (RELEASING: committed by
+     * close(), its holder completed at this frame's end or by the exit;
+     * DONE; GONE): the run is finished, nothing is sent (D1a). */
+    if (life && hl_owner_frame_end(life->owner, 1) == HL_FRAME_RUN_ONLY)
+        return 0;
     /* Keel's own view first, in every build: the record must agree with it
      * (ResponseOwner.tla OwnerIsKeels), and if it ever did not, answering
      * over a live suspension is the recycled-slot class (audits 6 H3, 8 H1).
@@ -309,26 +315,35 @@ int hl_js_run_defer_to_holder(HlJS *js, HlJsRunLink *link, HlReqLife *life)
  * (each op it waits for has its own), and is completed by whichever
  * continuation finishes the run, which tells it how. */
 
-enum { HL_JS_HOLD_SEND = 1, HL_JS_HOLD_ERROR = 2 };
+/* HL_JS_HOLD_CUT: a stream that failed (truncation) - nothing is sent,
+ * and Keel closes the connection with no clean end when the holder
+ * completes (stream_error). */
+enum { HL_JS_HOLD_SEND = 1, HL_JS_HOLD_ERROR = 2, HL_JS_HOLD_CUT = 3 };
 
 typedef struct {
     HlAsyncCont   base;
     HlJS         *js;
-    HlJsRunOnce  *run;      /* ref held; run->hold points at our ctx */
-    HlReqLife    *life;     /* ref held */
+    HlJsRunOnce  *run;      /* ref held (NULL until a run adopts a stream's holder) */
+    HlReqLife    *life;     /* ref held; life->holder is our ctx */
     KlHttpConn   *conn;
     KlHttpRequest *req;
     HlAllocator  *alloc;
     int           outcome;  /* HL_JS_HOLD_*, or 0: send what res holds */
     int           limit;    /* an error outcome is the run's time limit (503) */
-    HlDue         due;      /* in js->base.due while RELEASING, if it is free */
+    /* Due in its own Keel frame (D1b.2 rule 1): completed at that frame's
+     * end, never listed. 1: a handler's dispatch frame (Keel sends when it
+     * returns, as for FREE); 2: an attached op's resume (the resume sends,
+     * as for FREE). */
+    int           in_frame;
+    HlDue         due;      /* in js->base.due's list while RELEASING elsewhere */
     HlAsyncCtx   *actx;
 } HlJsHoldCont;
 
 static void hl_js_hold_detach(HlJsHoldCont *h)
 {
-    if (h->run) h->run->hold = NULL;
-    hl_due_clear(&h->js->base.due, &h->due);
+    if (h->run && h->run->hold == h->actx) h->run->hold = NULL;
+    if (h->life && h->life->holder == h->actx) h->life->holder = NULL;
+    hl_due_unlink(&h->js->base.due, &h->due);
 }
 
 static void hl_js_hold_resume(HlAsyncCont *self, void *driver)
@@ -338,10 +353,14 @@ static void hl_js_hold_resume(HlAsyncCont *self, void *driver)
     hl_js_hold_detach(h);
     HL_OWNER_EXPECT(hl_owner_released(&h->life->owner));
 #ifdef HL_ENABLE_HTTP_SERVER
+    /* In its handler's dispatch frame Keel answers when the frame returns
+     * (the dispatcher writes a failed run's 500 there). */
+    if (h->in_frame == 1) return;
     if (h->outcome == HL_JS_HOLD_SEND)
         hl_js_http_resume_send(h->js, h->conn, h->req);
     else if (h->outcome == HL_JS_HOLD_ERROR)
         hl_js_http_resume_error_limit(h->js, h->conn, h->req, h->limit);
+    /* HL_JS_HOLD_CUT: the stream failed; Keel closes with no clean end. */
 #endif
 }
 
@@ -353,7 +372,10 @@ static void hl_js_hold_cancel(HlAsyncCont *self)
     /* The connection is gone: so is the snapshot its 500 would have kept
      * (audit 12). */
     hl_res_base_forget_conn(&h->js->res_bases, h->conn);
-    /* §3: the client hung up before the response was committed. */
+    /* An open stream retires: cancelled, a parked write cut short (D1). */
+    if (h->life->stream && h->life->stream_gone)
+        h->life->stream_gone(h->life->stream);
+    /* Notification ownership: commit abandonment before the life is killed. */
     hl_js_req_commit_hangup(h->js, h->life);
     hl_req_life_kill(h->life);   /* the connection is gone */
 }
@@ -361,17 +383,24 @@ static void hl_js_hold_cancel(HlAsyncCont *self)
 static void hl_js_hold_destroy(HlAsyncCont *self)
 {
     HlJsHoldCont *h = (HlJsHoldCont *)self;
+    /* Every path that ends a holder unlinked it first (D1b.2 rule 2). */
+    if (hl_due_linked(&h->due)) HL_OWNER_NEVER("a holder was freed while still due");
+    hl_js_hold_detach(h);
     hl_req_life_release(h->life);
     hl_js_run_once_release(h->run);
     HL_LC_ADD(holds, -1);
     hl_alloc_free(h->alloc, h, sizeof *h);
 }
 
-/* Suspend @p conn with a hold op for @p run. 0, or -1 (nothing suspended). */
+/* Suspend @p conn with the request's holder op, for @p run (NULL: armed by
+ * res.stream(), adopted by the run later). FREE to HOLDER. 0, or -1
+ * (nothing suspended, the owner unchanged). */
 static int hl_js_hold_arm(HlJS *js, KlHttpConn *conn, KlHttpRequest *req,
                           HlReqLife *life, HlJsRunOnce *run)
 {
-    if (!run || !life || run->hold) return -1;
+    if (!life || life->holder || (run && run->hold) ||
+        life->owner != HL_OWNER_FREE)
+        return -1;
     HlAsyncCtx *actx = hl_async_ctx_create(js->server, js->base.net_ctx,
                                            js->base.alloc);
     if (!actx) return -1;
@@ -387,7 +416,8 @@ static int hl_js_hold_arm(HlJS *js, KlHttpConn *conn, KlHttpRequest *req,
     h->base.destroy = hl_js_hold_destroy;
     h->js = js; h->conn = conn; h->req = req; h->alloc = js->base.alloc;
     h->life = life; hl_req_life_retain(life);
-    h->run = run;   run->refs++;
+    h->run = run;   if (run) run->refs++;
+    h->actx = actx;
     actx->cont = &h->base;
     if (hl_net_op_suspend(js->base.net_ctx, (HlReqHandle *)conn,
                           (HlSuspendOp *)&actx->op) < 0) {
@@ -395,13 +425,15 @@ static int hl_js_hold_arm(HlJS *js, KlHttpConn *conn, KlHttpRequest *req,
         hl_async_ctx_free(actx);
         return -1;
     }
-    run->hold = actx;
+    if (run) run->hold = actx;
+    life->holder = actx;
     HL_OWNER_EXPECT(hl_owner_hold(&life->owner));
     return 0;
 }
 
 /* The one release: Keel sends the response, and may serve the connection's
- * next request from inside this call. Off the slot already. */
+ * next request from inside this call. Called by the guarded function only,
+ * off the list already (shared/due.h). */
 static void hl_js_hold_complete(HlDue *d)
 {
     HlAsyncCtx *actx = ((HlJsHoldCont *)(void *)((char *)d - offsetof(HlJsHoldCont, due)))->actx;
@@ -413,17 +445,24 @@ static void hl_js_hold_due(KlAsyncOp *op, void *user_data)
 {
     HlJsHoldCont *h = (HlJsHoldCont *)((HlAsyncCtx *)user_data)->cont;
     (void)op;
+    HL_OWNER_ENTRY(h->conn, &h->life->owner, "deadline");
     HL_OWNER_NOTE(&h->life->owner, "deadline");
     /* No exit took it (shared/due.h lists when): the fallback, made visible. */
     log_warn("[hull:c] a finished response was handed to Keel by its "
              "deadline, not at the exit of its entry");
-    hl_due_clear(&h->js->base.due, &h->due);
-    hl_js_hold_complete(&h->due);
+    /* Completed here, outside any frame of the connection: the outcome is
+     * applied as for a listed holder (an in-frame one relied on its frame's
+     * return to answer, and that frame is long gone). */
+    h->in_frame = 0;
+    hl_due_complete_deadline(&h->js->base.due, &h->due);
 }
 
-/* @p run is over: the loop completes its hold op, after which @p outcome is
- * applied and Keel sends the response. The op's own deadline, so nothing is
- * registered and it cannot fail (docs/design/gateway_server_gaps.md D1a). */
+/* The response is final (HOLDER to RELEASING; D1a commit / frame_end):
+ * @p outcome is applied when the holder completes. In the request's own
+ * Keel frame (D1b.2 rule 1) the holder is completed at that frame's end
+ * (hl_js_hold_frame_end) and never listed; elsewhere it joins the due list,
+ * which the entry's exit completes. Either way the op's deadline is the
+ * fallback. */
 static void hl_js_hold_release(HlAsyncCtx *hold, int outcome)
 {
     if (!hold) return;
@@ -432,12 +471,121 @@ static void hl_js_hold_release(HlAsyncCtx *hold, int outcome)
     h->outcome = outcome;
     /* Decided now, from this run's flags: by the time the loop sends, another
      * run may have re-armed them. */
-    h->limit = outcome == HL_JS_HOLD_ERROR && hl_js_run_once_hit_limit(h->js, h->run);
-    h->actx = hold;
+    h->limit = outcome == HL_JS_HOLD_ERROR &&
+               (h->run ? hl_js_run_once_hit_limit(h->js, h->run)
+                       : hl_js_run_hit_limit(h->js));
     h->due.complete = hl_js_hold_complete;
-    hl_due_set(&h->js->base.due, &h->due);
+    h->in_frame = h->js->frame_life != h->life ? 0
+                : h->js->frame_dispatch ? 1 : 2;
+    if (!h->in_frame)
+        hl_due_join(&h->js->base.due, &h->due);
     hold->op.on_deadline = hl_js_hold_due;
     hold->op.deadline_ms = 1;   /* past */
+}
+
+/* The end of a Keel frame of @p life's connection, the VM returned (D1b.2
+ * rule 1): a holder due in this frame is completed here. Keel is inside a
+ * frame of the connection, so it only records the completion and sends (or
+ * closes) when the frame returns. After this the frame touches nothing of
+ * the request's holder. */
+void hl_js_hold_frame_end(HlJS *js, HlReqLife *life)
+{
+    if (!life || !life->holder || life->owner != HL_OWNER_RELEASING) return;
+    HlAsyncCtx *actx = (HlAsyncCtx *)life->holder;
+    HlJsHoldCont *h = (HlJsHoldCont *)actx->cont;
+    if (!h->in_frame) return;   /* listed: the exit's */
+    /* --vm-thread: standby may have abandoned this entry meanwhile; one
+     * atomic claim decides which side ends it (D1b.2 rule 1). */
+    HlVmThread *vmt = js->base.vm_thread;
+    if (vmt && hl_vmt_on_vm_thread(vmt) &&
+        !hl_vmt_claim_complete(hl_vmt_current_http(vmt))) {
+        HL_OWNER_NOTE(&life->owner, "frame_complete_refused");
+        return;   /* standby's: the loop-side branch cancels the holder */
+    }
+    HL_OWNER_NOTE(&life->owner, "frame_complete");
+    HL_COMPLETION_BEGIN();
+    hl_net_op_complete(actx->net_ctx, (HlSuspendOp *)&actx->op);
+    HL_COMPLETION_END();
+}
+
+/* --vm-thread: the entry's run was abandoned (D1b.2 rule 1). If standby
+ * took the claim, act on the recorded owner: HOLDER / RELEASING - cancel the
+ * holder (inside the frame: Keel closes the connection when it returns),
+ * GONE the one terminal; OP - nothing, that op's resume ends the request.
+ * Returns 1 when the caller must touch nothing more of the entry (the
+ * completion took the claim, or the owner branch handled it), 0 for FREE
+ * and the terminal states: the caller's own finish. */
+int hl_js_vmt_abandoned(HlJS *js, HlReqLife *life, const HlVmtHttp *http)
+{
+    int by = hl_vmt_claimed_by(http);
+    if (by == HL_VMT_CLAIM_COMPLETE) return 1;   /* completed in-frame */
+    if (!life) return 0;
+    switch (life->owner) {
+    case HL_OWNER_HOLDER:
+    case HL_OWNER_RELEASING:
+        if (life->holder) {
+            HlAsyncCtx *actx = (HlAsyncCtx *)life->holder;
+            HL_OWNER_NOTE(&life->owner, "abandoned_cancel");
+            hl_net_op_cancel(js->base.net_ctx, (HlSuspendOp *)&actx->op);
+        }
+        return 1;
+    case HL_OWNER_OP:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* res.stream() (runtime/js/res_stream.c): the request's holder, FREE to
+ * HOLDER (armed now) or HOLDER (adopted). 0, or -1 (refused, nothing
+ * changed). */
+int hl_js_hold_open(HlJS *js, KlHttpConn *conn, KlHttpRequest *req,
+                    HlReqLife *life)
+{
+    if (!life || !conn) return -1;
+    if (life->owner == HL_OWNER_HOLDER && life->holder) {
+        HL_OWNER_NOTE(&life->owner, "stream_open");   /* adopted */
+        return 0;
+    }
+    if (life->owner != HL_OWNER_FREE) return -1;
+    if (hl_js_hold_arm(js, conn, req, life, NULL) != 0) return -1;
+    HL_OWNER_NOTE(&life->owner, "stream_open");
+    return 0;
+}
+
+/* close() / a failed write (D1a commit): HOLDER to RELEASING. 1 if this
+ * call committed it. */
+int hl_js_hold_commit(HlJS *js, HlReqLife *life, int clean)
+{
+    (void)js;
+    if (!life || !life->holder || life->owner != HL_OWNER_HOLDER) return 0;
+    HL_OWNER_NOTE(&life->owner, "commit");
+    hl_js_hold_release((HlAsyncCtx *)life->holder,
+                       clean ? HL_JS_HOLD_SEND : HL_JS_HOLD_CUT);
+    return life->owner == HL_OWNER_RELEASING;
+}
+
+/* The run is over with the request's holder in HOLDER (D1a frame_end:
+ * RELEASING): an open stream ends with it - cleanly if @p ok is 1, else cut
+ * short (runtime/js/res_stream.c) - and the holder is released with the
+ * outcome that matches. @p ok -1: the run was given up (it waits on nothing
+ * Hull drives): a stream is cut, a plain response sent as it stands. 1 if
+ * there was a holder to release. */
+int hl_js_run_end_holder(HlJS *js, HlReqLife *life, int ok)
+{
+    (void)js;
+    if (!life) return 0;
+    if (!life->holder || life->owner != HL_OWNER_HOLDER) {
+        /* No holder: a stream with no connection (hull test's capture)
+         * still ends with the run; the frame answers as for FREE. */
+        if (life->stream) (void)hl_js_res_stream_finish(life, ok == 1);
+        return 0;
+    }
+    int st = hl_js_res_stream_finish(life, ok == 1);   /* -1: no stream */
+    int outcome = st >= 0 ? (st ? HL_JS_HOLD_SEND : HL_JS_HOLD_CUT)
+                : ok == 1 ? HL_JS_HOLD_SEND : ok == 0 ? HL_JS_HOLD_ERROR : 0;
+    hl_js_hold_release((HlAsyncCtx *)life->holder, outcome);
+    return 1;
 }
 
 int hl_js_entry_park(HlJS *js, JSValue ret, int *state)
@@ -852,9 +1000,31 @@ static void hl_js_async_resume_vmt_job(void *ud)
     hl_js_async_resume_vmt_args *a = (hl_js_async_resume_vmt_args *)ud;
     hl_js_async_resume_impl(a->self, a->driver);
 }
+static void js_async_resume_entry_body(HlAsyncCont *self, void *driver);
 static void hl_js_async_resume(HlAsyncCont *self, void *driver)
 {
-    HlVmThread *vmt = ((HlJsAsyncCont *)self)->js->base.vm_thread;
+    int cm_saved;
+    HL_COMPLETION_ENTRY_SAVE(cm_saved);
+    js_async_resume_entry_body(self, driver);
+    HL_COMPLETION_ENTRY_RESTORE(cm_saved);
+}
+
+static void js_async_resume_entry_body(HlAsyncCont *self, void *driver)
+{
+    HlJsAsyncCont *jc = (HlJsAsyncCont *)self;
+    HlVmThread *vmt = jc->js->base.vm_thread;
+    if (vmt && !hl_vmt_on_vm_thread(vmt) && jc->holds && jc->life) {
+        HlVmtHttp http = { -1, 0, 0, 0 };
+        HlReqLife *life = jc->life;
+        HlJS *js = jc->js;
+        hl_req_life_retain(life);
+        hl_js_async_resume_vmt_args a = { self, driver };
+        int rc = hl_vmt_run(vmt, hl_js_async_resume_vmt_job, &a, &http, NULL);
+        if (rc == HL_VMT_ABANDONED)
+            (void)hl_js_vmt_abandoned(js, life, &http);
+        hl_req_life_release(life);
+        return;
+    }
     if (vmt && !hl_vmt_on_vm_thread(vmt)) {
         hl_js_async_resume_vmt_args a = { self, driver };
         (void)hl_vmt_run(vmt, hl_js_async_resume_vmt_job, &a, NULL, NULL);
@@ -874,7 +1044,27 @@ static void js_req_end_run_now(HlJS *js, HlReqLife *life)
     hl_req_life_kill(life);
 }
 
+static void js_async_resume_body(HlAsyncCont *self, void *driver);
 static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
+{
+    HlJsAsyncCont *jc = (HlJsAsyncCont *)self;
+    HlJS *js = jc->js;
+    HlReqLife *fl = jc->holds ? jc->life : NULL;
+    HL_OWNER_ENTRY(jc->holds ? (void *)jc->conn : NULL,
+                   jc->life ? (void *)&jc->life->owner : NULL, "resume");
+    hl_req_life_retain(fl);
+    HlReqLife *saved = js->frame_life;
+    int saved_kind = js->frame_dispatch;
+    js->frame_life = fl;
+    js->frame_dispatch = 0;
+    js_async_resume_body(self, driver);
+    js->frame_life = saved;
+    js->frame_dispatch = saved_kind;
+    hl_js_hold_frame_end(js, fl);
+    hl_req_life_release(fl);
+}
+
+static void js_async_resume_body(HlAsyncCont *self, void *driver)
 {
     HlJsAsyncCont *jc = (HlJsAsyncCont *)self;
     HlJS *js = jc->js;
@@ -1112,10 +1302,6 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
         return;
     }
 
-    /* The run's hold op, completed last (below) when this resume ends it. */
-    HlAsyncCtx *release = NULL;
-    int release_outcome = 0;
-
     if (state == JS_PROMISE_FULFILLED) {
         /* Handler completed - clean up */
         int cancelled = 0;
@@ -1152,13 +1338,12 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
          * ends a streamed body and transitions the conn to SENDING (required on
          * the poll backend). Mirrors the Lua path (runtime/lua/async.c). An
          * op that ran detached sends through the run's hold op instead. */
-        if (conn && was_holder && hl_js_frame_may_send(js, conn, jc->life))
+        if (conn && was_holder && !hl_js_run_end_holder(js, jc->life, 1) &&
+            hl_js_frame_may_send(js, conn, jc->life))
             hl_js_http_resume_send(js, conn, jc->req);
 #endif
-        if (conn && !was_holder && jc->link.once) {
-            release = (HlAsyncCtx *)jc->link.once->hold;
-            release_outcome = HL_JS_HOLD_SEND;
-        }
+        if (conn && !was_holder)
+            (void)hl_js_run_end_holder(js, jc->life, 1);
 
         /* Timer async completion: clear in_flight and reschedule.
          * Timers are HTTP-only (app.every / app.daily); CLI builds
@@ -1226,14 +1411,13 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
         }
 
 #ifdef HL_ENABLE_HTTP_SERVER
-        if (conn && was_holder && hl_js_frame_may_send(js, conn, jc->life))
+        if (conn && was_holder && !hl_js_run_end_holder(js, jc->life, 0) &&
+            hl_js_frame_may_send(js, conn, jc->life))
             hl_js_http_resume_error_limit(js, conn, jc->req,   /* 500 / 503 + send */
                 hl_js_run_once_hit_limit(js, jc->link.once));
 #endif
-        if (conn && !was_holder && jc->link.once) {
-            release = (HlAsyncCtx *)jc->link.once->hold;
-            release_outcome = HL_JS_HOLD_ERROR;
-        }
+        if (conn && !was_holder)
+            (void)hl_js_run_end_holder(js, jc->life, 0);
 
         /* Timer error: clear in_flight and reschedule anyway. CLI
          * builds have no timers. */
@@ -1294,13 +1478,15 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
                     js_req_end_run_now(js, jc->life);
                     if (run) run->done = 1;
                 }
-            } else if (run && run->hold && jc->life->attached == 0) {
+            } else if (run && jc->life->holder &&
+                       jc->life->owner == HL_OWNER_HOLDER &&
+                       jc->life->attached == 0) {
                 /* Only the hold keeps it: no op of the run is left. */
                 log_warn("[hull:c] handler awaits a promise Hull does not "
                          "drive; the request ends now and its res is closed");
                 js_req_end_run_now(js, jc->life);
                 run->done = 1;
-                release = (HlAsyncCtx *)run->hold;
+                (void)hl_js_run_end_holder(js, jc->life, -1);
             }
         }
         /* A detached run (a timer, a ws on_close) waiting on nothing Hull
@@ -1344,7 +1530,6 @@ static void hl_js_async_resume_impl(HlAsyncCont *self, void *driver)
     (void)hl_js_entry_end_txn_check(js);   /* audit 6 M1, audit 35 */
     /* Last: Keel sends the response, and may serve the connection's next
      * request from inside this call. */
-    hl_js_hold_release(release, release_outcome);
     if (frame_life) (void)hl_owner_frame_sends(&frame_life->owner);
 }
 
@@ -1634,7 +1819,7 @@ static void js_sleep_timer_fire_vmt_job(void *ud)
 }
 static void js_sleep_timer_fire(void *user)
 {
-    HlDueSlot *due = &((HlJsSleepTimer *)user)->js->base.due;
+    HlDueList *due = &((HlJsSleepTimer *)user)->js->base.due;
     HlVmThread *vmt = ((HlJsSleepTimer *)user)->js->base.vm_thread;
     if (vmt && !hl_vmt_on_vm_thread(vmt)) {
         js_sleep_timer_fire_vmt_args a = { user };

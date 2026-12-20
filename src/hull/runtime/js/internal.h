@@ -460,6 +460,17 @@ struct HlReqLife;
 int hl_js_frame_may_send(HlJS *js, struct KlHttpConn *conn,
                          const struct HlReqLife *life);
 
+/* Keel 4.0 request owner integration for an open native response stream. */
+int hl_js_hold_open(HlJS *js, struct KlHttpConn *conn,
+                    struct KlHttpRequest *req, struct HlReqLife *life);
+int hl_js_hold_commit(HlJS *js, struct HlReqLife *life, int clean);
+void hl_js_hold_frame_end(HlJS *js, struct HlReqLife *life);
+int hl_js_run_end_holder(HlJS *js, struct HlReqLife *life, int ok);
+struct HlVmtHttp;
+int hl_js_vmt_abandoned(HlJS *js, struct HlReqLife *life,
+                        const struct HlVmtHttp *http);
+int hl_js_res_stream_finish(struct HlReqLife *life, int ok);
+
 /* A run is about to wait (its handler returned / re-yielded pending with a
  * continuation, or a multipart read re-parks). The creation-time check
  * (hl_js_db_refuse_wait) cannot see a transaction opened AFTER the op was

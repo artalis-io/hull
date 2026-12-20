@@ -69,7 +69,7 @@ int hl_async_teardown_disown(HlAsyncTeardown **list, const void *owner);
 
 /* ── HlAsyncCont - runtime continuation vtable ────────────────────── */
 
-struct HlDueSlot;
+struct HlDueList;
 typedef struct HlAsyncCont {
     /*
      * Resume the handler after the async operation completes.
@@ -130,7 +130,7 @@ typedef struct HlAsyncCont {
 
     /* The runtime's due slot (shared/due.h), emptied once a detached resume
      * of this continuation has ended and been cleaned up. NULL = none. */
-    struct HlDueSlot *due;
+    struct HlDueList *due;
 } HlAsyncCont;
 
 /* ── HlAsyncCtx - runtime-agnostic async glue ─────────────────────── */

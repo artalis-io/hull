@@ -26,6 +26,8 @@ static inline void hl_vmt_http_capture(HlVmtHttp *out, const KlHttpRequest *req,
 {
     out->fd = -1;
     out->early_ok = 0;
+    out->claim = 0;
+    out->head = 0;
     if (!res) return;
     out->fd = (int)res->conn_fd;
     out->early_ok = req && req->version_major == 1 && res->tls == NULL &&
