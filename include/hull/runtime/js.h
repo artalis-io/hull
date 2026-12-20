@@ -155,6 +155,7 @@ typedef struct HlJS {
     uint32_t        response_class_id;
     int             response_class_registered;
     int             req_signal_class_registered;   /* req.signal (runtime/js/req_signal.c) */
+    int             res_stream_class_registered;   /* res.stream() (runtime/js/res_stream.c) */
 
     /* Manifest-extraction leniency (issue #114): a transient runtime that only
      * reads app.manifest() sets this so an unresolvable `hull:*` import (a
@@ -215,6 +216,10 @@ typedef struct HlJS {
      * a continuation created now takes a reference, and kills it when the
      * handler completes or the continuation is cancelled. */
     struct HlReqLife *active_life;
+    /* A holder due inside its own Keel frame completes at that frame's end. */
+    struct HlReqLife *frame_life;
+    int               frame_dispatch;
+    struct HlReqLife **dispatch_life_out;
     /* The run whose code the active_* fields describe (audit 30). Every
      * entry starts a run with a fresh tag (hl_js_run_tag_new), a resume
      * re-enters its continuation's (hl_js_run_tag_enter), and QuickJS runs a

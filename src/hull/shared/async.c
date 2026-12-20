@@ -10,6 +10,7 @@
 
 #include "hull/shared/lifecycle_stats.h"
 #include "hull/shared/due.h"
+#include "hull/shared/completion_mark.h"
 #include "hull/shared/req_owner.h"
 #include "hull/cap/vm_thread.h"
 #include "log.h"
@@ -51,48 +52,87 @@ void hl_async_teardown_run(HlAsyncTeardown **list, HlAsyncBackendCtx *loop)
 
 /* ── A finished response (shared/due.h) ──────────────────────────────── */
 
-int hl_due_set(HlDueSlot *s, HlDue *d)
+void hl_due_join(HlDueList *l, HlDue *d)
 {
-    if (!s) return 0;
-    if (s->due) {
-        HL_OWNER_NEVER("a second holder became due in one entry");
-        log_warn("[hull:c] a finished response waits for its deadline: "
-                 "another is already due in this entry");
-        return 0;
-    }
-    s->due = d;
-    return 1;
+    if (!l || !d || d->linked) return;
+    d->next = NULL;
+    d->prev = l->tail;
+    if (l->tail) l->tail->next = d; else l->head = d;
+    l->tail = d;
+    d->linked = 1;
+    HL_OWNER_NOTE(NULL, "due-join");
 }
 
-void hl_due_clear(HlDueSlot *s, const HlDue *d)
+void hl_due_unlink(HlDueList *l, HlDue *d)
 {
-    if (s && s->due == d) s->due = NULL;
+    if (!l || !d || !d->linked) return;
+    if (d->prev) d->prev->next = d->next; else l->head = d->next;
+    if (d->next) d->next->prev = d->prev; else l->tail = d->prev;
+    d->prev = d->next = NULL;
+    d->linked = 0;
 }
 
-void hl_due_exit(HlDueSlot *s)
+/* The one function that completes a holder by driving its connection
+ * (D1b.2 rule 3): @p first (if given and still linked), then the list in
+ * join order until it is empty, re-read after every completion. */
+static void due_guarded(HlDueList *l, HlDue *first)
 {
-    if (!s || !s->due) return;
-    if (s->vmt && *s->vmt && hl_vmt_on_vm_thread(*s->vmt)) return;
-    if (s->bindings && *s->bindings > 0) {
-        /* Reached only if an op resumes synchronously inside a binding call
-         * (Keel could not arm its 0 ms timer): its deadline completes it. */
-        HL_OWNER_NOTE(NULL, "exit-under-binding");
-        log_warn("[hull:c] a finished response waits for its deadline: its "
-                 "run ended inside a binding call");
-        return;
+    /* A6: no driving completion starts while another is running. The exit
+     * refuses that case; the deadline asserts it above; anything else that
+     * reaches here nested is a defect. */
+    if (l->completing) HL_OWNER_NEVER("a driving completion started inside another");
+    l->completing = 1;
+    l->last_count = 0;
+    for (;;) {
+        HlDue *d = (first && first->linked) ? first : l->head;
+        first = NULL;
+        if (!d) break;
+        hl_due_unlink(l, d);
+        l->last_count++;
+        HL_OWNER_NOTE(NULL, "due-complete");
+        HL_COMPLETION_BEGIN();
+        d->complete(d);   /* may free the holder; the list's runtime stays */
+        HL_COMPLETION_END();
     }
-    if (s->completing) {
+    l->completing = 0;
+}
+
+void hl_due_exit(HlDueList *l)
+{
+    if (!l || !l->head) return;
+    if (l->vmt && *l->vmt && hl_vmt_on_vm_thread(*l->vmt)) return;
+    if (l->completing) {
+        /* The running guarded call's drain takes what this entry made due. */
         HL_OWNER_NOTE(NULL, "exit-nested");
-        log_warn("[hull:c] a finished response waits for its deadline: its "
-                 "run ended inside another response's completion");
         return;
     }
-    HlDue *d = s->due;
-    s->due = NULL;
+    if (l->bindings && *l->bindings > 0) {
+        /* Reached only if an op resumes synchronously inside a binding call
+         * (Keel could not arm its 0 ms timer): the next exit, or the
+         * holder's deadline, completes the list. */
+        HL_OWNER_NOTE(NULL, "exit-under-binding");
+        log_warn("[hull:c] a finished response waits for the next exit or "
+                 "its deadline: its run ended inside a binding call");
+        return;
+    }
     HL_OWNER_NOTE(NULL, "exit");
-    s->completing = 1;
-    d->complete(d);   /* may free the holder, and the slot's runtime stays */
-    s->completing = 0;
+    due_guarded(l, NULL);
+}
+
+void hl_due_complete_deadline(HlDueList *l, HlDue *d)
+{
+    if (!l || !d) return;
+    /* Keel sweeps deadlines at the top of its loop: no completion and no
+     * binding call can be running, and the deadline was zeroed already. */
+    if (l->completing || (l->bindings && *l->bindings > 0))
+        HL_OWNER_NEVER("a holder's deadline fired under a completion or a binding call");
+    if (!d->linked) {
+        /* Not due (cannot happen: a holder with its deadline set is listed
+         * until it is completed or ended). Complete it alone, guarded. */
+        HL_OWNER_NEVER("a holder's deadline fired while it was not listed");
+        hl_due_join(l, d);
+    }
+    due_guarded(l, d);
 }
 
 int hl_async_teardown_run_owned(HlAsyncTeardown **list, HlAsyncBackendCtx *loop,
@@ -259,7 +299,7 @@ void hl_async_ctx_resume_detached(HlAsyncCtx *ctx)
     if (!ctx || !ctx->cont) return;
     hl_async_teardown_unlink(&ctx->track);
 
-    HlDueSlot *due = ctx->cont->due;
+    HlDueList *due = ctx->cont->due;
     ctx->cont->resume(ctx->cont, ctx->driver);
 
     if (ctx->free_driver && ctx->driver)

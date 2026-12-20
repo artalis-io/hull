@@ -450,4 +450,18 @@ static inline int hl_lua_source_is_stdlib(const char *source)
     return strchr(source, '/') == NULL && strchr(source, '\\') == NULL;
 }
 
+/* Keel 4.0 request owner integration for an open native response stream. */
+struct HlReqLife;
+struct KlHttpConn;
+struct KlHttpRequest;
+int hl_lua_hold_open(HlLua *lua, struct KlHttpConn *conn,
+                     struct KlHttpRequest *req, struct HlReqLife *life);
+int hl_lua_hold_commit(HlLua *lua, struct HlReqLife *life, int clean);
+void hl_lua_hold_frame_end(HlLua *lua, struct HlReqLife *life);
+int hl_lua_run_end_holder(HlLua *lua, struct HlReqLife *life, int ok);
+struct HlVmtHttp;
+int hl_lua_vmt_abandoned(HlLua *lua, struct HlReqLife *life,
+                         const struct HlVmtHttp *http);
+int hl_lua_res_stream_finish(struct HlReqLife *life, int ok);
+
 #endif /* HL_RUNTIME_LUA_INTERNAL_H */

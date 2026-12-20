@@ -139,7 +139,33 @@ typedef struct HlVmtHttp {
     int fd;        /* the request's socket, -1 if none */
     int early_ok;  /* 1: plaintext HTTP/1.x, nothing sent yet - a raw 503
                     * may be written to fd when the run is abandoned */
+    /* The entry's one claim (D1b.2 rule 1), taken by compare-and-swap: by
+     * the VM thread before an in-frame completion (HL_VMT_CLAIM_COMPLETE),
+     * or by standby on entering standby (HL_VMT_CLAIM_STANDBY). Exactly one
+     * side ends the entry. 0 = unclaimed. Atomic. */
+    int claim;
+    /* F9: standby's early 503 and a stream's head are exclusive - each takes
+     * this flag before its first byte (HL_VMT_HEAD_*). Atomic. */
+    int head;
 } HlVmtHttp;
+
+#define HL_VMT_CLAIM_COMPLETE 1
+#define HL_VMT_CLAIM_STANDBY  2
+#define HL_VMT_HEAD_STREAM    1
+#define HL_VMT_HEAD_STANDBY   2
+
+/* The HTTP entry the VM thread is running (the job's HlVmtHttp, or a
+ * nested entry's run inline on the VM thread), else NULL. VM thread only. */
+HlVmtHttp *hl_vmt_current_http(const HlVmThread *t);
+/* The VM thread, before an in-frame completion: 1 if the completion owns
+ * the entry (it took the claim, or had it), 0 if standby took it - complete
+ * nothing then. NULL-safe (1). */
+int hl_vmt_claim_complete(HlVmtHttp *h);
+/* A stream, before its head: 1 if it may send, 0 if standby's early 503
+ * took the head. NULL-safe (1). */
+int hl_vmt_claim_head(HlVmtHttp *h);
+/* Who took the entry's claim (0 = nobody). Loop thread, after the run. */
+int hl_vmt_claimed_by(const HlVmtHttp *h);
 
 /* Outcome of hl_vmt_run. */
 #define HL_VMT_DONE       0   /* the run finished normally */
@@ -152,7 +178,7 @@ typedef struct HlVmtHttp {
  * abandoned) until it finishes. @p http may be NULL (not an HTTP entry);
  * *early_sent (may be NULL) is set to 1 when a raw 503 went out on its fd. */
 int  hl_vmt_run(HlVmThread *t, void (*fn)(void *), void *ud,
-                const HlVmtHttp *http, int *early_sent);
+                HlVmtHttp *http, int *early_sent);
 
 /* Process-wide counters, for tests and diagnostics. */
 typedef struct HlVmtStats {

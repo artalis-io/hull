@@ -104,6 +104,29 @@ declare namespace Hull {
         bytes(body: string | Bytes): void;
         /** Redirect to `url` (status 302 unless given). */
         redirect(url: string, status?: number): void;
+        /** Stream the body; commits the response head before writes. */
+        stream(opts?: ResponseStreamOptions): ResponseStream;
+    }
+
+    /** Options of `res.stream()`. */
+    interface ResponseStreamOptions {
+        /** 200-599, excluding 204 and 304 (default 200). */
+        status?: number;
+        /** Header name to value, added with the same validation as `res.header()`. */
+        headers?: Record<string, string>;
+    }
+
+    /** A native streamed response body, owned by its request's handler run. */
+    interface ResponseStream {
+        /** Copy and write bytes. Only one write may be in progress. */
+        write(data: string | Bytes): Promise<void>;
+        /** Write a server-sent event. */
+        event(name: string | null | undefined, data: string, id?: string | null): Promise<void>;
+        /** Write a server-sent event comment. */
+        comment(text: string): Promise<void>;
+        /** Commit a clean end. Returns false if already closed. */
+        close(): boolean;
+        readonly closed: boolean;
     }
 
     /** A route handler; a returned Promise is awaited before the response is sent. */
