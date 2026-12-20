@@ -9,10 +9,10 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Changed
-- **Keel is pinned to main snapshot `4de163fa`** (from `82cc487d`), a signed commit the Keel
-  maintainer qualified for Hull. It carries the fixes that were on Keel main but not on the old pin,
-  among them the body-copy use-after-free fixed in Keel 3.6.5 (GHSA-569v) and the driving-frame
-  `kl_async_suspend` fix of 3.6.2. What Hull meets with it:
+- **Keel is pinned to main snapshot `271234e5`** (from `82cc487d`, by way of `4de163fa`), a
+  signed commit the Keel maintainer qualified for Hull. It carries the fixes that were on Keel main
+  but not on the old pin, among them the body-copy use-after-free fixed in Keel 3.6.5 (GHSA-569v)
+  and the driving-frame `kl_async_suspend` fix of 3.6.2. What Hull meets with it:
   - Keel's configured allocation alignment: the build asks Keel for `KL_ALLOC_ALIGNMENT` once per
     `make`, passes it to every file that includes a Keel header (pure-compute builds, fuzzers and
     cppcheck included), checks `libkeel.a` was built with the same value, and rebuilds every object
@@ -23,16 +23,20 @@ release-artifact layout).
     startup WARN says larger uploads get 413). Buffered routes stay under `--body-max-size` (and
     1 MB) through their own reader cap, whatever the raised limit, and `app.sse` routes now refuse
     a request body (413).
-  - A failed event-watcher registration fails or drops what it watched (a network stream, the exec
-    broker), since on kqueue only closing the fd clears what the failed add left. A failed first
-    watch of the exec broker leaves `exec.run` failing until the process restarts.
+  - A refused event-watcher registration is clean: an add for a new fd leaves nothing registered,
+    and a refused re-add or change keeps the previous registration whole (callback, data and
+    interest, in Keel and in the kernel). A network stream whose watch is refused fails at once,
+    since nothing would wake it. Closing a watched fd still requires unwatching it first.
+  - A TLS send that fails part way fails its response for good: never resumed, never reused, never
+    logged as delivered, and no close_notify is sent on that session; an mbedTLS write error ends
+    the session. In the access log a failed buffered or file response no longer appears; a failed
+    stream is logged with its head's status.
   - The in-process test fixtures initialise their `KlHttpResponse`; Keel treats a zeroed one as
     released.
 
   Known limits on this snapshot: when a multipart route raised the limit, a body sent to a path
   with no reader (a 404, a WebSocket upgrade path, a middleware-only path) is read and discarded up
-  to the raised limit before its answer; on macOS, a failed registration of the interrupt pipe followed by
-  a signal makes the loop spin until exit (Keel's failed-add correction is next on its main).
+  to the raised limit before its answer.
 
 ### Security
 - **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check

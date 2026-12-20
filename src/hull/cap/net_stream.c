@@ -764,10 +764,10 @@ static int tls_begin(HlNetStream *s, const KlTlsConfig *cfg)
 /* The socket's readiness can no longer be relied on: the backend refused to
  * watch it (add) or to change what it watches (mod). Nothing would wake the
  * stream as it should, so fail it now, as a dead send does: the owner sees the
- * error and closes it at once. (Keel f97bcc95, interim: a failed kqueue add can
- * leave a READ filter that only the fd's close removes, and a failed mod may
- * still apply the refused mask.) The fd is not closed here: callers up this
- * chain still use it; the close path unwatches and closes it. */
+ * error and closes it at once. (Keel keeps no registration for a refused add
+ * and the previous one for a refused mod, so nothing is left to undo.) The fd
+ * is not closed here: callers up this chain still use it; the close path
+ * unwatches and closes it. */
 static void io_watch_failed(HlNetStream *s)
 {
     s->tx_len = s->tx_off = 0;

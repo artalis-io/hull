@@ -10,6 +10,7 @@
 #include "hull/shared/async_backend.h"
 
 #include <string.h>
+#include <unistd.h>
 
 /* ── Fixture ────────────────────────────────────────────────────────── */
 
@@ -168,6 +169,56 @@ UTEST(async_backend, op_deadline_fires_when_not_completed)
     ASSERT_EQ(op_deadlined, 1);
     ASSERT_EQ(op_resumed, 0);
 
+    fixture_free(&f);
+}
+
+/* ── Watchers: a refused add leaves nothing behind (Keel 0ce5fa18+) ─────
+ *
+ * Keel's watcher contract: an add for an fd not yet watched that fails
+ * leaves no watcher and no backend registration. The Hull call sites
+ * (async/keel.c, db_transport.c, smtp_transport.c, exec_broker.c,
+ * main_signal.c) rely on it: they no longer close or drop on a refused add
+ * to clear a leftover kqueue filter. A closed descriptor is refused by epoll
+ * and kqueue; its number, reused for a new pipe, must then report only to
+ * the new watcher. */
+static int refused_hits_old;
+static int refused_hits_new;
+static void refused_cb_old(int fd, unsigned ready, void *u) { (void)fd; (void)ready; (void)u; refused_hits_old++; }
+static void refused_cb_new(int fd, unsigned ready, void *u) { (void)fd; (void)ready; (void)u; refused_hits_new++; }
+
+UTEST(async_backend, refused_add_leaves_no_registration)
+{
+    Fixture f;
+    ASSERT_EQ(fixture_init(&f), 0);
+    if (strcmp(f.be->name, "keel") != 0) {   /* poll accepts any fd (Keel limitation 1) */
+        fixture_free(&f);
+        return;
+    }
+    int p[2];
+    ASSERT_EQ(pipe(p), 0);
+    int stale = p[0];
+    close(p[0]);
+    close(p[1]);
+    refused_hits_old = refused_hits_new = 0;
+    ASSERT_EQ(f.be->watcher_add(f.ctx, stale, HL_ASYNC_READ, refused_cb_old, NULL), -1);
+
+    int q[2];
+    ASSERT_EQ(pipe(q), 0);
+    if (q[0] != stale) {                     /* the number was not reused: nothing to check */
+        close(q[0]);
+        close(q[1]);
+        fixture_free(&f);
+        return;
+    }
+    ASSERT_EQ(f.be->watcher_add(f.ctx, q[0], HL_ASYNC_READ, refused_cb_new, NULL), 0);
+    ASSERT_EQ(write(q[1], "x", 1), 1);
+    for (int i = 0; i < 20 && refused_hits_new == 0; i++)
+        f.be->tick(f.ctx, 10);
+    EXPECT_EQ(refused_hits_new, 1);
+    EXPECT_EQ(refused_hits_old, 0);
+    f.be->watcher_del(f.ctx, q[0]);
+    close(q[0]);
+    close(q[1]);
     fixture_free(&f);
 }
 
