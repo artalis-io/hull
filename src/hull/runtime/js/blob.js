@@ -73,6 +73,8 @@
     }
     function options(value) {
         if (value === undefined || value === null) return { type: "", endings: "transparent" };
+        if (typeof value !== "object" && typeof value !== "function")
+            throw new TypeError("Blob options must be a dictionary");
         const o = Object(value);
         const rawEndings = o.endings;
         const endings = rawEndings === undefined ? "transparent" : "".concat(rawEndings);
@@ -110,6 +112,8 @@
     }
     function prepareBits(bits) {
         if (bits === undefined) bits = [];
+        if (bits === null || (typeof bits !== "object" && typeof bits !== "function"))
+            throw new TypeError("Blob parts must be a sequence");
         // Web IDL converts the sequence before its following dictionary.
         // The iterable is acquired once, and failures close it via for-of.
         const converted = [];
@@ -136,11 +140,19 @@
         if (!r) throw new TypeError("Invalid Blob receiver");
         return r;
     }
-    function integer(value, fallback) {
+    function clampedSliceInteger(value, fallback) {
         if (value === undefined) return fallback;
         const n = +value; // Web IDL's ToNumber rejects BigInt.
-        if (!Number.isFinite(n) || n === 0) return 0;
-        return Number(BigInt.asIntN(64, BigInt(Math.trunc(n))));
+        if (Number.isNaN(n) || n === 0) return 0;
+        // [Clamp] long long rounds half to even and saturates. Blob's own
+        // bounded size lets us saturate earlier without changing slice bounds.
+        if (n >= MAX_BYTES) return MAX_BYTES;
+        if (n <= -MAX_BYTES) return -MAX_BYTES;
+        const magnitude = Math.abs(n);
+        const whole = Math.floor(magnitude);
+        const fraction = magnitude - whole;
+        const rounded = whole + (fraction > 0.5 || (fraction === 0.5 && whole % 2 === 1) ? 1 : 0);
+        return n < 0 ? -rounded : rounded;
     }
     function bound(index, size) {
         return Math.min(Math.max(index < 0 ? size + index : index, 0), size);
@@ -151,8 +163,8 @@
         get type() { return state(this).type; }
         slice(start = 0, end, contentType = "") {
             const r = state(this);
-            const from = bound(integer(start, 0), r.size);
-            const to = Math.max(from, bound(integer(end, r.size), r.size));
+            const from = bound(clampedSliceInteger(start, 0), r.size);
+            const to = Math.max(from, bound(clampedSliceInteger(end, r.size), r.size));
             const parts = [];
             let cursor = 0;
             for (const [bytes, lo, hi] of r.parts) {
