@@ -22515,9 +22515,11 @@ typedef struct RelocEntry {
 } RelocEntry;
 
 typedef struct JumpSlot {
+    /* HULL PATCH: keep LLVM 22 arm64 vectorized position loads within
+       the allocated JumpSlot array. See docs/quickjs_patches.md. */
+    int pos;
     int op;
     int size;
-    int pos;
     int label;
 } JumpSlot;
 

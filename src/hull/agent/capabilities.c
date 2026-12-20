@@ -74,8 +74,11 @@ typedef struct {
 
 static int agg_append(Aggregate *a, const char *src, size_t n)
 {
+    /* The walk can append one final file separator beyond its input limit. */
+    const size_t limit = HL_AGENT_CAPS_MAX_TOTAL + sizeof("\n//---\n") - 1;
+    if (a->len > limit || n > limit - a->len) return -1;
     size_t need = a->len + n + 1;
-    if (need > a->cap) {
+    if (!a->buf || need > a->cap) {
         size_t ncap = a->cap ? a->cap * 2 : 65536;
         while (ncap < need) ncap *= 2;
         char *grow = realloc(a->buf, ncap);

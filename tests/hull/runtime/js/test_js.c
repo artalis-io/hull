@@ -9067,6 +9067,24 @@ JS_WORKER_CASE(a_dispatch_does_not_see_what_the_last_one_left, (void)0,
  * for a 200-deep recursion under the clamp. Deferred until Keel can size its
  * pool threads' stacks. */
 #ifndef __COSMOPOLITAN__
+/* ASan enlarges interpreter C frames. On a pool thread's fixed stack, a
+ * 200-deep second dispatch then overflows even after the first dispatch
+ * unwound correctly. Keep the 200-frame native check; the instrumented
+ * check uses 32 recursive frames to verify recovery without testing the
+ * instrumentation's smaller depth budget. */
+#if defined(__has_feature)
+# if __has_feature(address_sanitizer)
+#  define HL_WORKER_RECOVERY_N 32
+# endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) && !defined(HL_WORKER_RECOVERY_N)
+# define HL_WORKER_RECOVERY_N 32
+#endif
+#ifndef HL_WORKER_RECOVERY_N
+# define HL_WORKER_RECOVERY_N 200
+#endif
+#define HL_WORKER_RECOVERY_STR1(n) #n
+#define HL_WORKER_RECOVERY_STR(n) HL_WORKER_RECOVERY_STR1(n)
 JS_WORKER_CASE(deep_recursion_is_a_stack_overflow_error, (void)0,
     "  let r;\n"
     "  try {\n"
@@ -9087,9 +9105,13 @@ JS_WORKER_CASE(deep_recursion_is_a_stack_overflow_error, (void)0,
     "    s = await worker.dispatch((c) => {\n"
     "      function f(n) { return n === 0 ? 0 : 1 + f(n - 1); }\n"
     "      return f(c.n);\n"
-    "    }, { n: 200 });\n"
+    "    }, { n: " HL_WORKER_RECOVERY_STR(HL_WORKER_RECOVERY_N) " });\n"
     "  } catch (e) { s = e; }\n"
-    "  check(s === 200, 'first: ' + show(r) + ' second: ' + show(s));\n")
+    "  check(s === " HL_WORKER_RECOVERY_STR(HL_WORKER_RECOVERY_N)
+    ", 'first: ' + show(r) + ' second: ' + show(s));\n")
+#undef HL_WORKER_RECOVERY_STR
+#undef HL_WORKER_RECOVERY_STR1
+#undef HL_WORKER_RECOVERY_N
 #endif
 
 #ifdef HL_ENABLE_IMAGE
