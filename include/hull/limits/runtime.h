@@ -21,6 +21,17 @@
 #define HL_JS_DEFAULT_HEAP    (64 * 1024 * 1024) /* 64 MB */
 #define HL_JS_DEFAULT_STACK   (1 * 1024 * 1024)  /* 1 MB */
 #define HL_JS_GC_THRESHOLD    (256 * 1024)       /* 256 KB */
+/* Bound watched requests before accepting an abort callback or promise.
+ * Saturation never drops an already accepted observer. The smaller test
+ * capacity exercises the boundary with fewer live connections. */
+#ifdef HL_REQ_NOTIFY_TEST_CAP
+#if HL_REQ_NOTIFY_TEST_CAP < 1 || HL_REQ_NOTIFY_TEST_CAP > 1024
+#error "HL_REQ_NOTIFY_TEST_CAP must be in [1, 1024]"
+#endif
+#define HL_REQ_NOTIFY_MAX_WATCHED HL_REQ_NOTIFY_TEST_CAP
+#else
+#define HL_REQ_NOTIFY_MAX_WATCHED 1024u
+#endif
 
 /* ── Instruction limits ────────────────────────────────────────────── */
 

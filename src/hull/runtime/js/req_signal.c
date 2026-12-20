@@ -42,6 +42,7 @@
 
 #include <log.h>
 #include <sh_arena.h>
+#include <assert.h>
 #include <string.h>
 
 typedef struct HlJsReqSig {
@@ -52,16 +53,36 @@ typedef struct HlJsReqSig {
     JSValue        onabort;    /* undefined, or the stored function */
     JSValue        promise;    /* undefined until read */
     JSValue        resolve;    /* the promise's resolve, while it may settle */
+    int            reserved;   /* one watched-request capacity slot */
     uint64_t       timer_id;   /* the scheduled notification, 0 = none */
     HlAsyncTeardown teardown;  /* linked while scheduled (unowned) */
 } HlJsReqSig;
 
 static JSClassID js_req_signal_class_id;
 
+static int sig_reserve(HlJsReqSig *s)
+{
+    if (s->reserved) return 0;
+    if (s->js->watched_req_notifications >= HL_REQ_NOTIFY_MAX_WATCHED)
+        return -1;
+    ++s->js->watched_req_notifications;
+    s->reserved = 1;
+    return 0;
+}
+
+static void sig_release(HlJsReqSig *s)
+{
+    if (!s->reserved) return;
+    assert(s->js->watched_req_notifications > 0);
+    --s->js->watched_req_notifications;
+    s->reserved = 0;
+}
+
 /* Drop what the record holds of app values: the request reached a terminal
  * nobody will be told about, or the notification ran. */
 static void sig_drop_values(HlJsReqSig *s)
 {
+    sig_release(s);
     /* By runtime: a finalizer may run in JS_FreeRuntime, after the context. */
     JSRuntime *rt = s->rt;
     JS_FreeValueRT(rt, s->onabort);
@@ -121,6 +142,9 @@ static void sig_notify_impl(void *ud)
     HlJsReqSig *s = (HlJsReqSig *)ud;
     HlJS *js = s->js;
     JSContext *ctx = js->ctx;
+    /* The timer and VM handoff are serialized by the backend baton. Release
+     * the watched-request slot before application code can register again. */
+    sig_release(s);
     s->timer_id = 0;
     hl_async_teardown_unlink(&s->teardown);
 
@@ -278,9 +302,15 @@ static JSValue js_sig_onabort_set(JSContext *ctx, JSValueConst this_val,
                          (l->terminal == HL_REQ_ABORTED &&
                           l->notify == HL_REQ_NOTIFY_SCHEDULED));
     if (!storable) return JS_UNDEFINED;
+    int watches = is_fn || !JS_IsUndefined(s->promise);
+    if (watches && sig_reserve(s) != 0)
+        return JS_ThrowRangeError(ctx, "signal.onabort: watched request limit reached");
     JS_FreeValue(ctx, s->onabort);
     s->onabort = is_fn ? JS_DupValue(ctx, v) : JS_UNDEFINED;
-    l->watched = is_fn || !JS_IsUndefined(s->promise);
+    /* A queued notification still owns its slot after the last callback is
+     * removed; its timer is released only when it fires or is canceled. */
+    if (!watches && l->notify != HL_REQ_NOTIFY_SCHEDULED) sig_release(s);
+    l->watched = watches;
     return JS_UNDEFINED;
 }
 
@@ -290,12 +320,18 @@ static JSValue js_sig_promise(JSContext *ctx, JSValueConst this_val)
     if (!s) return JS_ThrowTypeError(ctx, "not a RequestSignal");
     if (!JS_IsUndefined(s->promise)) return JS_DupValue(ctx, s->promise);
     HlReqLife *l = s->life;
-    JSValue funcs[2];
-    JSValue p = JS_NewPromiseCapability(ctx, funcs);
-    if (JS_IsException(p)) return p;
     int settles = l && (l->terminal == HL_REQ_ACTIVE ||
                         (l->terminal == HL_REQ_ABORTED &&
                          l->notify == HL_REQ_NOTIFY_SCHEDULED));
+    int newly_reserved = settles && !s->reserved;
+    if (settles && sig_reserve(s) != 0)
+        return JS_ThrowRangeError(ctx, "signal.promise: watched request limit reached");
+    JSValue funcs[2];
+    JSValue p = JS_NewPromiseCapability(ctx, funcs);
+    if (JS_IsException(p)) {
+        if (newly_reserved) sig_release(s);
+        return p;
+    }
     if (l && l->terminal == HL_REQ_ABORTED && l->notify == HL_REQ_NOTIFY_DONE) {
         /* After the cutoff: already resolved; its reactions run in the
          * reading run's own drain, not as a notification. */
