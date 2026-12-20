@@ -11,6 +11,11 @@
         if (!s) throw new TypeError("Invalid Event receiver");
         return s;
     };
+    // DOM marks isTrusted [LegacyUnforgeable]: one shared getter is installed
+    // as a non-configurable own property on every Event instance.
+    const isTrustedGetter = Object.getOwnPropertyDescriptor({
+        get isTrusted() { state(this); return false; }
+    }, "isTrusted").get;
     const listeners = value => {
         const s = targets.get(value);
         if (!s) throw new TypeError("Invalid EventTarget receiver");
@@ -32,6 +37,9 @@
                 target: null, currentTarget: null, phase: 0, dispatching: false,
                 stopped: false, immediate: false, canceled: false,
                 passive: false, initialized: true, timeStamp: Date.now() });
+            Object.defineProperty(this, "isTrusted", {
+                get: isTrustedGetter, enumerable: true, configurable: false
+            });
         }
         get type() { return state(this).type; }
         get target() { return state(this).target; }
@@ -42,7 +50,6 @@
         get cancelable() { return state(this).cancelable; }
         get composed() { return state(this).composed; }
         get defaultPrevented() { return state(this).canceled; }
-        get isTrusted() { state(this); return false; }
         get timeStamp() { return state(this).timeStamp; }
         get cancelBubble() { return state(this).stopped; }
         set cancelBubble(v) { if (bool(v)) state(this).stopped = true; }
