@@ -146,18 +146,15 @@ for rt in lua js; do
     for k in ok okasync; do G /$k >/dev/null; eq "$rt: $k: completed, no onabort" "$(G /ev/$k)" "active completed"; done
     for k in err errasync; do G /$k >/dev/null; eq "$rt: $k: failed, no onabort" "$(G /ev/$k)" "active failed"; done
     H /fetch
-    if [ $rt = js ]; then want="active,promise:client_gone,abort:client_gone:aborted:true aborted"
-        # The promise's reaction runs in the entry's drain, after the callback.
-        want2="active,abort:client_gone:aborted:true,promise:client_gone aborted"
-    else want="active,abort:client_gone:aborted:true aborted"; want2="$want"; fi
-    got=$(G /ev/fetch); [ "$got" = "$want" ] && got="$want2"
-    eq "$rt: abort: state, reason, one onabort; code after the await does not run" "$got" "$want2"
+    # R's ordinary Promise reaction keeps R's tag and is suppressed after
+    # abandonment. The explicit onabort notification still runs exactly once.
+    want="active,abort:client_gone:aborted:true aborted"
+    eq "$rt: abort: one notification, no R reaction or post-await code" "$(G /ev/fetch)" "$want"
     eq "$rt: abort: the upstream sees the disconnect" "$(grep -c '^/fetch gone' "$T/up.log")" 1
     H /replace; eq "$rt: onabort replaced: only the last runs" "$(G /ev/replace)" "active,second aborted"
     H /remove;  eq "$rt: onabort removed: none runs" "$(G /ev/remove)" "active aborted"
     H /throws
-    if [ $rt = js ]; then want="active,called,promise aborted"; else want="active,called aborted"; fi
-    eq "$rt: onabort throws: called once, promise settled" "$(G /ev/throws)" "$want"
+    eq "$rt: onabort throws: called once, no R reaction" "$(G /ev/throws)" "active,called aborted"
     eq "$rt: onabort throws: logged once" "$(grep -c 'cb boom' "$T/$rt.log")" 1
     H /trip 1.5; eq "$rt: onabort trips its budget: called once, still serving" "$(G /ev/trip)" "active,called aborted"
     H /late; G /lateset >/dev/null; sleep 0.2
