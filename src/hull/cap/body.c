@@ -20,12 +20,64 @@
 #include <stdint.h>
 #include <string.h>
 
+/* The server body limit (--body-max-size), set once at server start before
+ * the loop accepts a connection (hl_cap_multipart_set_body_limit). */
+static size_t g_mp_body_limit = HL_BODY_MAX_SIZE;
+
+/* A buffered route takes at most the smaller of HL_BODY_MAX_SIZE and the
+ * server body limit. Keel's own limit is not enough: Hull raises it for
+ * multipart routes (serve.c), and a buffered route must stay under the
+ * operator's --body-max-size whatever another route needs. */
 KlHttpBodyReader *hl_cap_body_factory(KlAllocator *alloc, const KlHttpRequest *req,
                                   void *user_data)
 {
     (void)user_data;
-    return kl_http_body_reader_buffer(alloc, req,
-                                 (void *)(size_t)HL_BODY_MAX_SIZE);
+    size_t cap = g_mp_body_limit < (size_t)HL_BODY_MAX_SIZE
+                     ? g_mp_body_limit : (size_t)HL_BODY_MAX_SIZE;
+    return kl_http_body_reader_buffer(alloc, req, (void *)cap);
+}
+
+typedef struct {
+    KlHttpBodyReader base;
+    KlAllocator     *alloc;
+} HlRefuseReader;
+
+static int refuse_on_data(KlHttpBodyReader *self, const char *data, size_t len)
+{
+    (void)self; (void)data;
+    return len > 0 ? -1 : 0;
+}
+
+static void refuse_on_complete(KlHttpBodyReader *self)
+{
+    (void)self;
+}
+
+static void refuse_on_error(KlHttpBodyReader *self)
+{
+    (void)self;
+}
+
+static void refuse_destroy(KlHttpBodyReader *self)
+{
+    HlRefuseReader *r = (HlRefuseReader *)self;
+    kl_free(r->alloc, r, sizeof(*r));
+}
+
+KlHttpBodyReader *hl_cap_body_refuse_factory(KlAllocator *alloc,
+                                             const KlHttpRequest *req,
+                                             void *user_data)
+{
+    (void)req; (void)user_data;
+    HlRefuseReader *r = kl_malloc(alloc, sizeof(*r));
+    if (!r) return NULL;
+    memset(r, 0, sizeof(*r));
+    r->base.on_data     = refuse_on_data;
+    r->base.on_complete = refuse_on_complete;
+    r->base.on_error    = refuse_on_error;
+    r->base.destroy     = refuse_destroy;
+    r->alloc            = alloc;
+    return &r->base;
 }
 
 size_t hl_cap_body_data(const KlHttpBodyReader *reader, const char **out_data)
@@ -114,8 +166,6 @@ static void mp_wrap_destroy(KlHttpBodyReader *self)
     kl_free(w->alloc, w, sizeof(*w));
 }
 
-/* Set once at server start, before the loop accepts a connection. */
-static size_t g_mp_body_limit = HL_BODY_MAX_SIZE;
 /* Set by the in-process test harness around its factory call (one
  * thread, the harness's own dispatch). */
 static int g_mp_whole_body_feed = 0;
@@ -128,6 +178,21 @@ void hl_cap_multipart_set_body_limit(size_t limit)
 static size_t mp_add_sat(size_t a, size_t b)
 {
     return a > SIZE_MAX - b ? SIZE_MAX : a + b;
+}
+
+static size_t g_mp_max_route_total;
+
+void hl_cap_multipart_note_route(const KlHttpMultipartConfig *cfg)
+{
+    KlHttpMultipartConfig eff;
+    hl_cap_multipart_effective_config(cfg, &eff);
+    if (eff.max_total_size > g_mp_max_route_total)
+        g_mp_max_route_total = eff.max_total_size;
+}
+
+size_t hl_cap_multipart_max_route_total(void)
+{
+    return g_mp_max_route_total;
 }
 
 void hl_cap_multipart_effective_config(const KlHttpMultipartConfig *in,

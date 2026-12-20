@@ -63,10 +63,11 @@ app.post("/upload", async (req, res) => {
 ```
 
 JS accepts both snake_case and camelCase cap names; snake_case wins if
-both are present. A streaming route skips the server's `-b` body limit,
-so every cap left unset (or `0`) takes Hull's default - never unlimited
+both are present. The server body limit (`--body-max-size`) bounds every route; Hull
+raises it at startup to the largest multipart route total when that is
+larger, so a streaming route's caps are what bound it. Every cap left unset (or `0`) takes Hull's default - never unlimited
 (audit 34): `max_headers_size` 16 KiB, `max_input_buffer` 1 MiB,
-`max_parts` 1000, and `max_total_size` the server body limit (`-b`,
+`max_parts` 1000, and `max_total_size` the server body limit (`--body-max-size`,
 1 MB by default) raised to fit one `max_part_size` part with its headers;
 `max_part_size` itself is then bounded by the total. Set an explicit
 (larger) value to raise a cap - a route accepting several large files

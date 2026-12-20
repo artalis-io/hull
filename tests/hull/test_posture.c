@@ -333,6 +333,15 @@ UTEST(posture, binary_facts_of_the_test_binary)
 #include <mach-o/dyld.h>
 #include <sys/wait.h>
 
+#if defined(__has_feature)
+# if __has_feature(address_sanitizer)
+#  define HL_TEST_POSTURE_ASAN 1
+# endif
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+# define HL_TEST_POSTURE_ASAN 1
+#endif
+
 /* Run a copy of this test binary re-signed with `codesign -o <opt>` in its
  * print mode; return the predicate it printed, or -2. */
 static int hr_under(const char *opt)
@@ -346,10 +355,37 @@ static int hr_under(const char *opt)
     close(fd);
     unlink(copy);   /* cp onto mkstemp's 0600 file would keep it unexecutable */
     char cmd[8192];
+#ifdef HL_TEST_POSTURE_ASAN
+    /* A hardened ad hoc-signed executable cannot load Homebrew's ASan
+     * dylib: dyld rejects the different signing team. Allow that dylib on
+     * this temporary test copy while keeping CS_RUNTIME and the predicate
+     * under test intact. The hard-only and plain negative controls use the
+     * same entitlement and still must report false. No production binary or
+     * trust store is changed. */
+    char ent[] = "/tmp/hull_test_posture_ent_XXXXXX";
+    int efd = mkstemp(ent);
+    if (efd < 0) { unlink(copy); return -2; }
+    static const char plist[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<plist version=\"1.0\"><dict>"
+        "<key>com.apple.security.cs.disable-library-validation</key><true/>"
+        "</dict></plist>";
+    ssize_t wrote = write(efd, plist, sizeof plist - 1);
+    close(efd);
+    if (wrote != (ssize_t)(sizeof plist - 1)) {
+        unlink(ent); unlink(copy); return -2;
+    }
+    snprintf(cmd, sizeof cmd,
+             "cp '%s' '%s' && codesign -f -s - %s%s "
+             "--entitlements '%s' '%s' >/dev/null 2>&1 && "
+             "HL_POSTURE_PRINT_HR=1 '%s'", self, copy,
+             opt[0] ? "-o " : "", opt, ent, copy, copy);
+#else
     snprintf(cmd, sizeof cmd,
              "cp '%s' '%s' && codesign -f -s - %s%s '%s' >/dev/null 2>&1 && "
              "HL_POSTURE_PRINT_HR=1 '%s'", self, copy,
              opt[0] ? "-o " : "", opt, copy, copy);
+#endif
     FILE *f = popen(cmd, "r");
     int v = -2;
     if (f) {
@@ -357,6 +393,9 @@ static int hr_under(const char *opt)
         pclose(f);
     }
     unlink(copy);
+#ifdef HL_TEST_POSTURE_ASAN
+    unlink(ent);
+#endif
     return v;
 }
 

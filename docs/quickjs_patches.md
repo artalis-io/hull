@@ -883,3 +883,7 @@ awaited read, or one with a `.then`, keeps the wait.
 **On upgrade:** check that `is_handled` still exists, that `perform_promise_then`
 is still the only place reactions are added (`promise_reactions` list adds), and
 that nothing clears the flag.
+
+## JumpSlot position layout on LLVM 22 arm64
+
+The optimized `resolve_labels` loop can use a 64 byte interleaved load for four `pos` fields. With the upstream `op,size,pos,label` layout, the last load starts eight bytes into the final four slots and reads beyond the 120 byte allocation. ASan reported this during compile only evaluation of the pinned WPT harness on macOS, including on the accepted encoder parent. Place `pos` first to keep the interleaved load within the array. This changes only the private in memory layout of `JumpSlot`. The compile only LLVM 22 ASan and UBSan control then completed. Keep the original diagnostic for review and verify the full sanitizer gate separately.

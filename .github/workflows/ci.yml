@@ -2995,8 +2995,14 @@ jobs:
           sh .github/scripts/apt-fallback-mirrors.sh && sudo apt-get update && sudo apt-get install -y clang
           # Not through make: CC=clang would change the build config and
           # clean build/, taking the hull this drives with it.
+          # Keel refuses its headers without the configured allocation
+          # alignment; ask Keel for it directly (not through Hull's make).
+          KEEL_ALLOC=$(make -s --no-print-directory -C vendor/keel alloc-alignment CC=clang)
+          KEEL_ALLOC_DEF=$(printf '%s\n' "$KEEL_ALLOC" | tr ' ' '\n' | sed -n 's/^KL_ALLOC_ALIGNMENT=//p')
+          KEEL_ALLOC_DIR="vendor/keel/$(printf '%s\n' "$KEEL_ALLOC" | awk 'END { print $NF }')"
           clang -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -D_DEFAULT_SOURCE \
-              -Iinclude -Ivendor/keel/include -o fuzz/fuzz_exec_frames \
+              -Iinclude -I"$KEEL_ALLOC_DIR" -DKL_ALLOC_ALIGNMENT="$KEEL_ALLOC_DEF" \
+              -Ivendor/keel/include -o fuzz/fuzz_exec_frames \
               fuzz/fuzz_exec_frames.c src/hull/cap/exec.c fuzz/fuzz_exec_stubs.c
           ABI=$(python3 -c 'import ctypes; print(ctypes.CDLL(None, use_errno=True).syscall(444, None, 0, 1))' 2>/dev/null || echo 0)
           if [ "$ABI" -lt 6 ] 2>/dev/null; then export HULL_FUZZ_DEGRADED=1; fi
