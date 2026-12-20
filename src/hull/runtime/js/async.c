@@ -2132,7 +2132,11 @@ void hl_js_req_commit_hangup(HlJS *js, HlReqLife *life)
 static const void *js_track_owner(const HlJS *js)
 {
     const HlReqLife *l = js->active_life;
-    return (l && l->live && l->terminal == HL_REQ_ACTIVE) ? l : NULL;
+    /* A different run's Promise job may execute inside this request's job
+     * drain. It has no authority to attach a native resource to the request
+     * merely because the surrounding entry still has an active life. */
+    return (l && l->live && l->terminal == HL_REQ_ACTIVE &&
+            !hl_js_run_foreign(js)) ? l : NULL;
 }
 
 void hl_js_async_track(HlJS *js, HlAsyncCtx *actx)
