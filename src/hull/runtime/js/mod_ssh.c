@@ -704,6 +704,9 @@ static JSValue js_ssh_connect(JSContext *ctx, JSValueConst this_val,
 {
     (void)this_val;
     if (!caller_is_stdlib(ctx)) return refuse_caller(ctx);
+    HlJS *js = get_hl_js(ctx);
+    if (hl_js_notification_gate(ctx, js, "ssh.connect") != 0)
+        return JS_EXCEPTION;
     if (argc < 1 || !JS_IsObject(argv[0]))
         return JS_ThrowTypeError(ctx, "ssh: connect requires an options object");
     JSValueConst opts = argv[0];
@@ -755,7 +758,6 @@ static JSValue js_ssh_connect(JSContext *ctx, JSValueConst this_val,
         if (opt_str(ctx, via, "tlsHostname", &via_sni)) goto out;
     }
 
-    HlJS *js = get_hl_js(ctx);
     if (!js) { ret = push_err(ctx, "no runtime"); goto out; }
 
     HlSshOpen req = {

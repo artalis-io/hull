@@ -133,7 +133,10 @@ static void sig_notify_impl(void *ud)
     js->active_timer = NULL;
     js->last_async_cont = NULL;
     js->async_pending = 0;
+    uint64_t prior_notification_tag = js->notification_tag;
     hl_js_budget_arm_as(js, HL_RUN_CALLBACK);
+    uint64_t notification_tag = js->entry_tag;
+    js->notification_tag = notification_tag;
 
     JSValue reason = JS_NewString(ctx, s->life && s->life->reason
                                        ? s->life->reason : "client_gone");
@@ -161,6 +164,10 @@ static void sig_notify_impl(void *ud)
     hl_js_run_jobs(js);
     js->last_async_cont = NULL;
     (void)hl_js_entry_end_txn_check(js);
+    /* Any N reaction that settles after this drain belongs to a retired
+     * run. U's independently tagged reactions remain eligible. */
+    hl_js_run_tag_abandon(js, notification_tag);
+    js->notification_tag = prior_notification_tag;
     sig_unroot(s);
 }
 
