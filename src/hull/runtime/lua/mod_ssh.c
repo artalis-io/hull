@@ -52,6 +52,7 @@
 #ifdef HL_ENABLE_HTTP_CLIENT
 
 #include "internal.h"          /* hl_lua_source_is_stdlib */
+#include "refusal.h"           /* coded notification refusal */
 
 #include "hull/cap/ssh.h"         /* hl_cap_ssh_open */
 #include "hull/cap/net_stream.h"
@@ -606,6 +607,10 @@ static long opt_int_in(lua_State *L, lua_Integer def, lua_Integer lo, lua_Intege
 static int lua_ssh_connect(lua_State *L)
 {
     require_stdlib_caller(L);
+    HlLua *notify_lua = get_hl_lua(L);
+    if (notify_lua && notify_lua->notification_co)
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
+                             "ssh.connect cannot start in an abort notification");
 
     luaL_checktype(L, 1, LUA_TTABLE);
     lua_settop(L, 1);

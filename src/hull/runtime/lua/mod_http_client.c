@@ -265,6 +265,12 @@ static void lua_push_http_response_charged(lua_State *L, KlHttpClientResponse *r
  * (audit 39 - a refused connect in a pcall loop ran ~10 min per budget). */
 static void lua_http_charge_request(lua_State *L)
 {
+    HlLua *lua = get_hl_lua(L);
+    /* A callback may synchronously resume another Lua coroutine. It is still
+     * inside N's one serialized entry and must not regain network authority. */
+    if (lua && lua->notification_co)
+        hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
+                      "http request cannot start in an abort notification");
     lua_hlwork(L, (size_t)HL_WORK_HTTP_REQUEST_UNITS, 0);
 }
 
