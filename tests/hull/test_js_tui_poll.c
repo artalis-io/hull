@@ -111,6 +111,14 @@ HlAsyncCtx *hl_async_ctx_create(KlHttpServer *server, HlNetBackendCtx *net,
 static HlAsyncCtx *tracked;
 void hl_async_ctx_track(HlAsyncCtx *ctx, HlAsyncTeardown **list)
 { (void)list; tracked = ctx; }
+/* This isolated TUI fixture has no request life. Keep the existing tracking
+ * witness while satisfying the request-aware binding's admission seam. */
+void hl_js_async_track(HlJS *js, HlAsyncCtx *ctx)
+{
+    if (js && js->active_life) abort();
+    ctx->track.owner = NULL;
+    hl_async_ctx_track(ctx, NULL);
+}
 void hl_async_ctx_free(HlAsyncCtx *ctx)
 {
     if (ctx == tracked) tracked = NULL;
