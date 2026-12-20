@@ -17,6 +17,9 @@
             // alphabetically: endings, lastModified, type.
             const bits = prepareBits(fileBits);
             const name = usv(fileName);
+            if (opts !== undefined && opts !== null &&
+                typeof opts !== "object" && typeof opts !== "function")
+                throw new TypeError("File options must be a dictionary");
             const o = opts === undefined || opts === null ? {} : Object(opts);
             const rawEndings = o.endings;
             const endings = rawEndings === undefined ? "transparent" : "".concat(rawEndings);
