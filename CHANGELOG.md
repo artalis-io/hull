@@ -29,8 +29,8 @@ release-artifact layout).
     since nothing would wake it. Closing a watched fd still requires unwatching it first.
   - A TLS send that fails part way fails its response for good: never resumed, never reused, never
     logged as delivered, and no close_notify is sent on that session; an mbedTLS write error ends
-    the session. In the access log a failed buffered or file response no longer appears; a failed
-    stream is logged with its head's status.
+    the session. A failed buffered or file response is never access-logged (as before, now also
+    when a TLS send failed part way); a failed stream is logged with its head's status.
   - The in-process test fixtures initialise their `KlHttpResponse`; Keel treats a zeroed one as
     released.
 
