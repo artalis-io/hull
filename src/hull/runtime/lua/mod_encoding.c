@@ -127,5 +127,9 @@ static const luaL_Reg encoding_native[] = {
 int luaopen_hull_encoding_native(lua_State *L)
 {
     hl_lua_newlib(L, encoding_native);
+#ifdef HL_ENABLE_DOM_EXCEPTION
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "dom_exception");
+#endif
     return 1;
 }

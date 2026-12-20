@@ -37,6 +37,15 @@
  * middle of the table are intentional - keep them sorted.
  */
 static const HlModuleSpec REGISTRY[] = {
+#ifdef HL_ENABLE_ABORT_SIGNAL
+    {
+        /* Lua semantic counterpart of the standard Abort globals. */
+        .name = "hull/abort",
+        .api_major = 1, .intrinsic = 0, .pure = 1,
+        .required_caps = 0,
+        .deps = {"hull/dom_exception", "hull/event", 0},
+    },
+#endif
     /* ── Intrinsic core (always present, no declaration needed) ───── */
     {
         .name = "hull/app",
@@ -174,6 +183,13 @@ static const HlModuleSpec REGISTRY[] = {
         .api_major = 1, .intrinsic = 0, .pure = 0,
         .required_caps = HL_MOD_CAP_DB, .deps = {0},
     },
+#ifdef HL_ENABLE_DOM_EXCEPTION
+    {
+        .name = "hull/dom_exception",
+        .api_major = 1, .intrinsic = 0, .pure = 1,
+        .required_caps = 0, .deps = {"hull/encoding", 0},
+    },
+#endif
     {
         .name = "hull/email",
         .api_major = 1, .intrinsic = 0, .pure = 0,

@@ -33,6 +33,10 @@
 #define HL_REQ_NOTIFY_MAX_WATCHED 1024u
 #endif
 
+/* Experimental standalone AbortSignal.timeout timers, independent of the
+ * request notification capacity and still charged to the runtime heap. */
+#define HL_ABORT_TIMEOUT_MAX_PENDING 1024u
+
 /* ── Instruction limits ────────────────────────────────────────────── */
 
 #define HL_DEFAULT_INSTRUCTIONS (100 * 1000 * 1000) /* 100M per handler */

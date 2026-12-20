@@ -18,6 +18,11 @@ candidate; the normative `InvalidStateError` mapping is a known conformance
 gap to close in composition. These limitations preclude full DOM Events
 conformance credit.
 
+The separate experimental Abort composition adds signal-linked listener
+removal, trusted native abort events, and run-tag suppression for listeners
+registered by abandoned requests. See `abort-signal.md`; this does not change
+the independent Event candidate's qualification identity.
+
 The normative references are the WHATWG DOM
 [Event](https://dom.spec.whatwg.org/#interface-event) and
 [EventTarget](https://dom.spec.whatwg.org/#interface-eventtarget) interfaces.
