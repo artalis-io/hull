@@ -2082,7 +2082,7 @@ $(STDLIB_REGISTRY_C): $(CONTEXT_XXD_HDRS) $(STDLIB_STATIC_XXD_HDRS) $(STDLIB_TPL
 	@echo "    { 0, 0, 0 }" >> $@
 	@echo "};" >> $@
 
-$(STDLIB_LUA_REGISTRY_C): $(STDLIB_LUA_XXD_HDRS) | $(BUILDDIR)
+$(STDLIB_LUA_REGISTRY_C): $(STDLIB_LUA_XXD_HDRS) $(BUILDDIR)/.build-config | $(BUILDDIR)
 	@echo "/* Auto-generated stdlib registry - do not edit */" > $@
 	@( for hdr in $(STDLIB_LUA_XXD_HDRS); do \
 		echo "#include \"$$(basename $$hdr)\""; \
