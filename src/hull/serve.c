@@ -1466,17 +1466,22 @@ static void hl_serve_conn_limit_free(HlServerState *s)
 }
 
 
-/* Keel's access-log hook, called once a response is fully sent - the one
- * per-request end Keel reports, including the 404 / 405 it answers itself
- * after the pre-body middleware ran. The runtime drops what it kept for the
+/* Keel's access-log hook, called once for every response whose head was
+ * committed, when its transmission ends - sent (KL_HTTP_ACCESS_COMPLETED) or
+ * not (KL_HTTP_ACCESS_FAILED: a failed send, a cancelled op, a forced stop,
+ * kl_http_server_free) - the one per-request end Keel reports, including the
+ * 404 / 405 it answers itself after the pre-body middleware ran. What it
+ * releases is released whatever the outcome (Keel 4.0: a failed response was
+ * not reported before, so its slot waited for the sweep). The runtime drops what it kept for the
  * request (a middleware's req.ctx): freed only where a handler or a
  * middleware short-circuit ran, a ctx stored for a request that never
  * reached its handler stayed until that connection slot was reused. */
 static void hl_serve_request_done(const KlHttpRequest *req, int status,
+                                  KlHttpAccessOutcome outcome,
                                   size_t body_bytes, double duration_ms,
                                   void *user_data)
 {
-    (void)body_bytes; (void)duration_ms;
+    (void)outcome; (void)body_bytes; (void)duration_ms;
     HlServerState *s = (HlServerState *)user_data;
     if (s && s->req_limiter_on)
         hl_req_limit_release(&s->req_limiter, kl_http_request_conn(req));

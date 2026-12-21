@@ -166,6 +166,27 @@ static int res_header_room(JSContext *ctx, KlHttpResponse *res,
     return 0;
 }
 
+/* kl_http_response_header, a refusal handled as hl_res_header_value_has_crlf
+ * says: a CR or LF in the value is dropped with a WARN (not named in the log:
+ * the value may be the part carrying it), anything else - Keel's
+ * KL_HTTP_RESPONSE_MAX_HEADERS bound, a response already sent - throws.
+ * 0, or -1 with an exception pending. */
+static int res_header_add(JSContext *ctx, KlHttpResponse *res,
+                          const char *what, const char *name,
+                          const char *value)
+{
+    if (kl_http_response_header(res, name, value) == 0) return 0;
+    if (hl_res_header_value_has_crlf(value)) {
+        log_warn("[hull] %s: a header was dropped - its value contains CR or LF",
+                 what);
+        return 0;
+    }
+    JS_ThrowRangeError(ctx, "%s: the response cannot take this header (it holds "
+                       "the most header fields a response may carry, %d, or it "
+                       "was already sent)", what, (int)KL_HTTP_RESPONSE_MAX_HEADERS);
+    return -1;
+}
+
 /* Add a header Hull itself sets, under the same cap as res.header. */
 static int res_set_header(JSContext *ctx, KlHttpResponse *res,
                           const char *what, const char *name,
@@ -173,8 +194,7 @@ static int res_set_header(JSContext *ctx, KlHttpResponse *res,
 {
     if (res_header_room(ctx, res, what, strlen(name), strlen(value)))
         return -1;
-    (void)kl_http_response_header(res, name, value);
-    return 0;
+    return res_header_add(ctx, res, what, name, value);
 }
 
 /* The Content-Type res.json / html / text set. An app's
@@ -254,14 +274,12 @@ static int res_add_app_header(JSContext *ctx, KlHttpResponse *res,
     if (hl_res_is_content_type(name, name_len))
         hl_res_drop_default_content_type(res);
 
-    /* Rejected for a CR or LF (the header-injection guard). Not named in the
-     * log: the name may be the part carrying the CR/LF. An app Content-Type
-     * spelled like Hull's default goes out as "content-type" (audit 11). */
-    if (kl_http_response_header(res, hl_res_app_header_name(name, name_len, value),
-                                value) != 0)
-        log_warn("[hull] %s: a header was dropped - its name or value "
-                 "contains CR or LF", what);
-    return 0;
+    /* A CR or LF is dropped with a WARN (the header-injection guard; the name
+     * is a token, so it is the value), any other refusal throws. An app
+     * Content-Type spelled like Hull's default goes out as "content-type"
+     * (audit 11). */
+    return res_header_add(ctx, res, what,
+                          hl_res_app_header_name(name, name_len, value), value);
 }
 
 static JSValue js_res_header(JSContext *ctx, JSValueConst this_val,
@@ -410,6 +428,14 @@ static JSValue js_res_stream(JSContext *ctx, JSValueConst this_val,
         (nh && res_header_room(ctx, res, "res.stream", hbytes_n, hbytes_v) != 0)) {
         stream_hdrs_free(hdrs, nh);
         return JS_EXCEPTION;
+    }
+    /* Keel's field bound, before the connection is held (D1a): the option
+     * headers go on after it, where a refusal could not be undone. */
+    if (!hl_res_header_count_fits(res, nh)) {
+        stream_hdrs_free(hdrs, nh);
+        return JS_ThrowRangeError(ctx, "res.stream: the response cannot take %u "
+                                  "more headers (a response carries at most %d)",
+                                  (unsigned)nh, (int)KL_HTTP_RESPONSE_MAX_HEADERS);
     }
     /* The open adds them once every refusal is behind it (D1a: a refused
      * call changes nothing, not even its headers). */

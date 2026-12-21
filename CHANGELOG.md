@@ -9,8 +9,9 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Changed
-- **Keel is pinned to main snapshot `271234e5`** (from `82cc487d`, by way of `4de163fa`), a
-  signed commit the Keel maintainer qualified for Hull. It carries the fixes that were on Keel main
+- **Keel is pinned to release candidate `v4.0.0-rc.1`** (`f9d1598b`, from `82cc487d`, by way of
+  main snapshots `4de163fa` and `271234e5`), signed by Keel's release key; its source archive
+  reproduces from the tag. It carries the fixes that were on Keel main
   but not on the old pin, among them the body-copy use-after-free fixed in Keel 3.6.5 (GHSA-569v)
   and the driving-frame `kl_async_suspend` fix of 3.6.2. What Hull meets with it:
   - Keel's configured allocation alignment: the build asks Keel for `KL_ALLOC_ALIGNMENT` once per
@@ -29,8 +30,19 @@ release-artifact layout).
     since nothing would wake it. Closing a watched fd still requires unwatching it first.
   - A TLS send that fails part way fails its response for good: never resumed, never reused, never
     logged as delivered, and no close_notify is sent on that session; an mbedTLS write error ends
-    the session. A failed buffered or file response is never access-logged (as before, now also
-    when a TLS send failed part way); a failed stream is logged with its head's status.
+    the session.
+  - Keel's access-log hook, which Hull uses as the end of a request (the per-client request slot,
+    the connection's keep-alive deadline, a middleware's `req.ctx`), now runs exactly once for every
+    response whose head was committed, failed ones included, and reports the outcome. Hull releases
+    the same things whatever the outcome; a failed response's slot no longer waits for the sweep.
+  - A response holds at most 64 header fields (Keel's `KL_HTTP_RESPONSE_MAX_HEADERS`). The 65th
+    `res.header` / `res:header` raises (Lua) / throws a RangeError (JS), as does a header Hull adds
+    itself (`res.json` / `html` / `text`'s Content-Type, the default CSP, `res.redirect`'s Location)
+    that no longer fits, and `res.stream` refuses option headers that would pass the bound before it
+    holds the connection. Before, every refusal was logged as "contains CR or LF" and the header
+    dropped; a header with a CR or LF in its value is still dropped with that WARN.
+  - An idle keep-alive connection whose Keel read timeout expires is closed without a `408`; a
+    request that has started arriving still gets one.
   - The in-process test fixtures initialise their `KlHttpResponse`; Keel treats a zeroed one as
     released.
 

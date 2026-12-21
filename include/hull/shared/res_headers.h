@@ -360,4 +360,37 @@ static inline int hl_res_header_fits(const KlHttpResponse *res,
            res->hdr_len + name_len + value_len + 4 <= HL_RES_HEADER_BYTES_MAX;
 }
 
+/* ── Keel's header field bound (Keel 4.0) ────────────────────────────────
+ *
+ * Keel refuses kl_http_response_header() for a CR or LF (the injection
+ * guard), on a committed or released response, and past
+ * KL_HTTP_RESPONSE_MAX_HEADERS application fields. Only the first is the
+ * app's text, dropped with a WARN as before; the others are raised: a header
+ * that is silently missing (a CSP, a Content-Type) fails open. */
+static inline int hl_res_header_value_has_crlf(const char *value)
+{
+    return value && strpbrk(value, "\r\n") != NULL;
+}
+
+/* Every line @p res holds now, the ones a Keel body setter derived included:
+ * at least Keel's application-field count, so a check against it refuses no
+ * later than Keel would. Used where every refusal must come before a step
+ * that cannot be undone (res.stream's headers go on after the connection is
+ * held). */
+static inline size_t hl_res_header_lines(const KlHttpResponse *res)
+{
+    size_t n = 0;
+    if (!res || !res->hdr_buf) return 0;
+    for (size_t i = 0; i < res->hdr_len; i++)
+        if (res->hdr_buf[i] == '\n') n++;
+    return n;
+}
+
+static inline int hl_res_header_count_fits(const KlHttpResponse *res, size_t n)
+{
+    size_t have = hl_res_header_lines(res);
+    return have <= KL_HTTP_RESPONSE_MAX_HEADERS &&
+           n <= (size_t)KL_HTTP_RESPONSE_MAX_HEADERS - have;
+}
+
 #endif /* HL_SHARED_RES_HEADERS_H */

@@ -92,8 +92,9 @@ typedef struct {
 /* Add the option headers to res, right before the head: called once every
  * step of the open that can fail is done, so a refused res.stream() leaves
  * res as it was (D1a). Cannot fail: the caller validated each header and
- * checked the room for all of them; one holding CR or LF is dropped with a
- * WARN, as res.header drops it. */
+ * checked the room for all of them, in bytes and against Keel's field bound
+ * (hl_res_header_count_fits); one holding CR or LF is dropped with a WARN, as
+ * res.header drops it. */
 void hl_res_stream_add_headers(struct KlHttpResponse *res,
                                const HlResStreamHdr *h, size_t n);
 

@@ -11684,6 +11684,7 @@ UTEST(js_audit9, crypto_work_is_charged_to_the_budget)
 /* ── Audit 9 follow-up: the JS twins of the Lua response fixes ─────────── */
 
 #include "hull/limits/runtime.h"   /* HL_RES_HEADER_BYTES_MAX */
+#include "hull/shared/res_headers.h"  /* hl_res_header_lines */
 #include <strings.h>               /* strncasecmp */
 
 #ifdef HL_ENABLE_HTTP_SERVER
@@ -11731,7 +11732,7 @@ UTEST(js_audit9, response_headers_are_capped)
     ASSERT_EQ(kl_http_response_init(&res, &alloc), 0);
     KlHttpRequest req = {0};
     EXPECT_EQ(a5_middleware(
-        "(req, res) => { const v = 'v'.repeat(100); let n = 0;"
+        "(req, res) => { const v = 'v'.repeat(4000); let n = 0;"
         " try { for (let i = 0; i < 100000; i++) { res.header('X-A', v); n++; }"
         "   globalThis.__a9_e = 'none'; }"
         " catch (e) { globalThis.__a9_e = e.message; }"
@@ -11741,6 +11742,44 @@ UTEST(js_audit9, response_headers_are_capped)
     free(e);
     EXPECT_LT(eval_int("globalThis.__a9_n"), 1000);
     EXPECT_LE(res.hdr_len, (size_t)HL_RES_HEADER_BYTES_MAX);
+    free_req_ctx(&req);
+    kl_http_response_free(&res);
+    cleanup_js();
+}
+
+/* Keel 4.0 refuses a response's 65th header field
+ * (KL_HTTP_RESPONSE_MAX_HEADERS). Every refusal was logged as "contains CR
+ * or LF" and the header dropped, so a header Hull or the app relies on (a
+ * CSP, the Content-Type) went missing with no error. The 65th res.header
+ * throws now, and so does res.html when its Content-Type cannot go on; a
+ * value with a CR or LF is still dropped with a WARN. */
+UTEST(js_keel4, response_header_field_limit)
+{
+    init_js();
+    ASSERT_TRUE(js_initialized);
+    KlAllocator alloc = kl_allocator_default();
+    KlHttpResponse res;
+    ASSERT_EQ(kl_http_response_init(&res, &alloc), 0);
+    KlHttpRequest req = {0};
+    EXPECT_EQ(a5_middleware(
+        "(req, res) => { res.header('X-Bad', 'a\\r\\nX-Inj: 1');"
+        " for (let i = 1; i <= 64; i++) res.header('X-H' + i, 'v');"
+        " try { res.header('X-Over', 'v'); globalThis.__k4_e = 'none'; }"
+        " catch (e) { globalThis.__k4_e = e.message; }"
+        " try { res.html('<p>'); globalThis.__k4_h = 'none'; }"
+        " catch (e) { globalThis.__k4_h = e.message; }"
+        " return 1; }", &req, &res), 1);
+    char *e = eval_str("globalThis.__k4_e");
+    EXPECT_TRUE(e && strstr(e, "cannot take this header") != NULL);
+    free(e);
+    char *h = eval_str("globalThis.__k4_h");
+    EXPECT_TRUE(h && strstr(h, "res.html: the response cannot take") != NULL);
+    free(h);
+    /* The CR/LF one was dropped (no throw, no line), the 64 went on. */
+    EXPECT_EQ(a9_header_count(&res, "X-Inj"), 0);
+    EXPECT_EQ(a9_header_count(&res, "X-Bad"), 0);
+    EXPECT_EQ(hl_res_header_lines(&res), (size_t)KL_HTTP_RESPONSE_MAX_HEADERS);
+    EXPECT_EQ(a9_header_count(&res, "X-Over"), 0);
     free_req_ctx(&req);
     kl_http_response_free(&res);
     cleanup_js();
