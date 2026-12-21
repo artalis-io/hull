@@ -20,6 +20,91 @@ static JSValue hl_js_stream_owner_failed(JSContext *ctx, JSValueConst self,
     return JS_NewBool(ctx, hl_js_run_tag_failed(js, (uint64_t)tag));
 }
 
+/* A stream's internal settlement must not be discarded with its source run.
+ * An intrinsic Promise with the intrinsic species path is required: that
+ * path cannot execute application code while the temporary cleanup tag is
+ * active. Other own properties, including `then`, do not affect the
+ * intrinsic Promise.prototype.then used below. The private callback only
+ * tears down stream state; it never invokes a source algorithm. */
+static JSValue hl_js_stream_observe_cleanup(JSContext *ctx, JSValueConst self,
+                                            int argc, JSValueConst *args)
+{
+    (void)self;
+    if (argc < 2 || !JS_IsObject(args[0]) ||
+        !JS_IsFunction(ctx, args[1]))
+        return JS_ThrowTypeError(ctx, "Stream cleanup requires a promise and callback");
+    JSValue funcs[2];
+    JSValue fresh = JS_NewPromiseCapability(ctx, funcs);
+    if (JS_IsException(fresh)) return JS_EXCEPTION;
+    JS_FreeValue(ctx, funcs[0]);
+    JS_FreeValue(ctx, funcs[1]);
+    JSValue intrinsic_proto = JS_GetPrototype(ctx, fresh);
+    JS_FreeValue(ctx, fresh);
+    JSValue proto = JS_GetPrototype(ctx, args[0]);
+    if (JS_IsException(intrinsic_proto) || JS_IsException(proto)) {
+        JS_FreeValue(ctx, intrinsic_proto);
+        JS_FreeValue(ctx, proto);
+        return JS_EXCEPTION;
+    }
+    int same = JS_IsObject(intrinsic_proto) && JS_IsObject(proto) &&
+        JS_VALUE_GET_PTR(intrinsic_proto) == JS_VALUE_GET_PTR(proto);
+    JS_FreeValue(ctx, proto);
+    if (!same) {
+        JS_FreeValue(ctx, intrinsic_proto);
+        return JS_ThrowTypeError(ctx, "Stream settlement requires an intrinsic promise");
+    }
+    JSAtom constructor_atom = JS_NewAtom(ctx, "constructor");
+    if (constructor_atom == JS_ATOM_NULL) {
+        JS_FreeValue(ctx, intrinsic_proto);
+        return JS_EXCEPTION;
+    }
+    JSPropertyDescriptor descriptor;
+    int has_constructor = JS_GetOwnProperty(ctx, &descriptor, args[0],
+                                            constructor_atom);
+    JS_FreeAtom(ctx, constructor_atom);
+    if (has_constructor < 0) {
+        JS_FreeValue(ctx, intrinsic_proto);
+        return JS_EXCEPTION;
+    }
+    if (has_constructor) {
+        JSValue intrinsic_constructor = JS_GetPropertyStr(ctx, intrinsic_proto,
+                                                          "constructor");
+        int got_constructor = !JS_IsException(intrinsic_constructor);
+        int safe = got_constructor && !(descriptor.flags & JS_PROP_GETSET) &&
+                   JS_SameValue(ctx, descriptor.value, intrinsic_constructor);
+        JS_FreeValue(ctx, intrinsic_constructor);
+        JS_FreeValue(ctx, descriptor.value);
+        JS_FreeValue(ctx, descriptor.getter);
+        JS_FreeValue(ctx, descriptor.setter);
+        if (!got_constructor) {
+            JS_FreeValue(ctx, intrinsic_proto);
+            return JS_EXCEPTION;
+        }
+        if (!safe) {
+            JS_FreeValue(ctx, intrinsic_proto);
+            return JS_ThrowTypeError(ctx,
+                "Stream settlement promise has an unsafe constructor");
+        }
+    }
+    JSValue then_fn = JS_GetPropertyStr(ctx, intrinsic_proto, "then");
+    JS_FreeValue(ctx, intrinsic_proto);
+    if (JS_IsException(then_fn)) return JS_EXCEPTION;
+    if (!JS_IsFunction(ctx, then_fn)) {
+        JS_FreeValue(ctx, then_fn);
+        return JS_ThrowInternalError(ctx, "Promise.prototype.then is missing");
+    }
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    uint64_t saved_tag = JS_GetJobTag(rt);
+    JS_SetJobTag(rt, 0);
+    JSValueConst callbacks[2] = { args[1], args[1] };
+    JSValue chained = JS_Call(ctx, then_fn, args[0], 2, callbacks);
+    JS_SetJobTag(rt, saved_tag);
+    JS_FreeValue(ctx, then_fn);
+    if (JS_IsException(chained)) return JS_EXCEPTION;
+    JS_FreeValue(ctx, chained);
+    return JS_UNDEFINED;
+}
+
 static int hl_js_install_readable_stream(JSContext *ctx)
 {
     JSValue init = JS_Eval(ctx, (const char *)readable_stream_boot,
@@ -30,11 +115,15 @@ static int hl_js_install_readable_stream(JSContext *ctx)
                                   "streamOwnerTag", 0);
     JSValue failed = JS_NewCFunction(ctx, hl_js_stream_owner_failed,
                                      "streamOwnerFailed", 1);
-    JSValue args[2] = { tag, failed };
-    JSValue result = JS_IsException(tag) || JS_IsException(failed)
-                       ? JS_EXCEPTION : JS_Call(ctx, init, JS_UNDEFINED, 2, args);
+    JSValue cleanup = JS_NewCFunction(ctx, hl_js_stream_observe_cleanup,
+                                      "streamObserveCleanup", 2);
+    JSValue args[3] = { tag, failed, cleanup };
+    JSValue result = JS_IsException(tag) || JS_IsException(failed) ||
+                     JS_IsException(cleanup)
+                       ? JS_EXCEPTION : JS_Call(ctx, init, JS_UNDEFINED, 3, args);
     JS_FreeValue(ctx, tag);
     JS_FreeValue(ctx, failed);
+    JS_FreeValue(ctx, cleanup);
     JS_FreeValue(ctx, init);
     int threw = JS_IsException(result);
     JS_FreeValue(ctx, result);

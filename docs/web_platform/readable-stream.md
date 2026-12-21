@@ -23,8 +23,12 @@ underlying source is application code and retains its registration run tag.
 Subsequent `pull` and `cancel` calls skip that application algorithm after its
 run was abandoned; cancellation still clears the internal queue. This prevents
 an unrelated request from executing an expired source callback. Pending reads
-and detached promise reactions across abandonment, and integration with native
-HTTP transport, remain open qualification obligations.
+whose `start` or `pull` promise settles after abandonment are rejected by a
+private cleanup reaction. It has no application callback or request authority;
+the ordinary source reaction keeps its original run ownership. A source
+promise that never settles may leave its standalone read pending, while native
+request cleanup remains independent. Wider cross-request ownership and
+integration with native HTTP transport remain open qualification obligations.
 
 Normative target: [WHATWG Streams](https://streams.spec.whatwg.org/). Pinned WPT
 accounting, exact-source native and sanitizer controls, ownership tests, and

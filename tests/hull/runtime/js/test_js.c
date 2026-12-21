@@ -21245,4 +21245,56 @@ UTEST(js_db_open_udf, cap_refusal_is_busy)
 
 #endif /* HL_ENABLE_DB && HL_ENABLE_SQLITE */
 
+#ifdef HL_ENABLE_READABLE_STREAM
+/* Internal stream settlement must survive abandonment, while the source's
+ * application reaction retains its original run ownership. The observer
+ * belongs to a later run and must receive a terminal rejection. */
+UTEST(js_readable_owner, pending_pull_settles_after_abandonment)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.pulls=0; globalThis.resolvePull=null;"
+        "globalThis.stream=new ReadableStream({pull(){pulls++;"
+        " return new Promise(r=>{resolvePull=r})}},{highWaterMark:1});"
+        "globalThis.reader=stream.getReader();"
+        "globalThis.pending=reader.read(); 1"), 1);
+    hl_js_run_jobs(&js);
+    ASSERT_EQ(eval_int("pulls"), 1);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    hl_js_run_tag_abandon(&js, owner);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.settled=false; globalThis.rejected=false;"
+        "pending.then(()=>{settled=true},()=>{settled=true;rejected=true});"
+        "resolvePull(); 1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(settled && rejected && pulls===1)"), 1);
+}
+
+UTEST(js_readable_owner, pending_start_settles_after_abandonment)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.pulls=0; globalThis.resolveStart=null;"
+        "globalThis.stream=new ReadableStream({"
+        " start(){return new Promise(r=>{resolveStart=r})},"
+        " pull(){pulls++}},{highWaterMark:0});"
+        "globalThis.reader=stream.getReader();"
+        "globalThis.pending=reader.read(); 1"), 1);
+    hl_js_run_jobs(&js);
+    ASSERT_EQ(eval_int("pulls"), 0);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    hl_js_run_tag_abandon(&js, owner);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.settled=false; globalThis.rejected=false;"
+        "pending.then(()=>{settled=true},()=>{settled=true;rejected=true});"
+        "resolveStart(); 1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(settled && rejected && pulls===0)"), 1);
+}
+#endif
+
 UTEST_MAIN();

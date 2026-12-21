@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Experimental standalone default ReadableStream. Native HTTP streaming is separate.
-((ownerTag, ownerFailed) => {
+((ownerTag, ownerFailed, observeCleanup) => {
     "use strict";
     const streams = new WeakMap();
     const controllers = new WeakMap();
     const readers = new WeakMap();
     const limit = 1024;
+    const OwnerError = Error;
     const deferred = () => {
         let resolve, reject;
         const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
@@ -53,6 +54,13 @@
             for (const request of reader.requests.splice(0)) request.reject(reason);
         }
     }
+    function watchOwner(promise, control) {
+        observeCleanup(promise, () => {
+            if (ownerFailed(control.owner))
+                errorStream(control.stream,
+                    new OwnerError("ReadableStream source owner abandoned"));
+        });
+    }
     function desired(controller) {
         const state = controllerState(controller);
         const stream = streamState(state.stream);
@@ -75,10 +83,12 @@
         let result;
         try { result = state.pull ? state.pull.call(state.source, controller) : undefined; }
         catch (error) { state.pulling = false; errorStream(state.stream, error); return; }
-        Promise.resolve(result).then(() => {
+        const settled = Promise.resolve(result);
+        settled.then(() => {
             state.pulling = false;
             if (state.pullAgain) { state.pullAgain = false; callPull(controller); }
         }, error => { state.pulling = false; errorStream(state.stream, error); });
+        watchOwner(settled, state);
     }
     function cancel(stream, reason) {
         const state = streamState(stream);
@@ -235,10 +245,12 @@
             try {
                 if (start !== undefined) result = start.call(source, controller);
             } catch (error) { errorStream(this, error); throw error; }
-            Promise.resolve(result).then(() => {
+            const settled = Promise.resolve(result);
+            settled.then(() => {
                 control.started = true;
                 callPull(controller);
             }, error => errorStream(this, error));
+            watchOwner(settled, control);
         }
         get locked() { return streamState(this).reader !== null; }
         cancel(reason) {
