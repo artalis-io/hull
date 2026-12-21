@@ -9,14 +9,22 @@
     const iterationEnabled = (features & 2) !== 0;
     const byteEnabled = (features & 4) !== 0;
     const byteControllerStates = new WeakMap();
+    const byobReaderStates = new WeakMap();
     const transferBuffer = ArrayBuffer.prototype.transfer;
+    const arrayBufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype,
+        "byteLength").get;
     const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
     const typedBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer").get;
     const typedOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset").get;
     const typedLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength").get;
+    const typedElementLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length").get;
     const dataBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer").get;
     const dataOffset = Object.getOwnPropertyDescriptor(DataView.prototype, "byteOffset").get;
     const dataLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength").get;
+    const setBytes = Uint8Array.prototype.set;
+    const viewTypes = [Uint8Array, Uint8ClampedArray, Int8Array, Uint16Array,
+        Int16Array, Uint32Array, Int32Array, Float32Array, Float64Array,
+        BigUint64Array, BigInt64Array].filter(type => typeof type === "function");
     const OwnerError = Error;
     const deferred = () => {
         let resolve, reject;
@@ -36,6 +44,8 @@
         return state;
     };
     const readerState = reader => {
+        const byobState = byobReaderStates.get(reader);
+        if (byobState) return byobState;
         const state = getReaderState(reader);
         if (!state) throw new TypeError("Invalid ReadableStreamDefaultReader receiver");
         return state;
@@ -49,6 +59,85 @@
         controller.cancel = null;
         controller.size = null;
     }
+    function byobViewInfo(view) {
+        if (!ArrayBuffer.isView(view)) throw new TypeError("BYOB view is required");
+        let buffer, offset, length, elementSize, constructor;
+        try {
+            buffer = typedBuffer.call(view);
+            offset = typedOffset.call(view);
+            length = typedLength.call(view);
+            const elements = typedElementLength.call(view);
+            elementSize = elements ? length / elements : 1;
+            constructor = viewTypes.find(type => view instanceof type);
+            if (!constructor) throw new TypeError("Unsupported typed array view");
+        } catch (error) {
+            if (!(view instanceof DataView)) throw error;
+            buffer = dataBuffer.call(view);
+            offset = dataOffset.call(view);
+            length = dataLength.call(view);
+            elementSize = 1;
+            constructor = DataView;
+        }
+        if (length === 0 || arrayBufferLength.call(buffer) === 0)
+            throw new TypeError("BYOB view must have attached storage");
+        return {buffer, offset, length, elementSize, constructor};
+    }
+    function byobResult(request) {
+        const length = request.filled / request.elementSize;
+        return request.constructor === DataView
+            ? new DataView(request.buffer, request.offset, request.filled)
+            : new request.constructor(request.buffer, request.offset, length);
+    }
+    function processBYOB(control) {
+        const stream = streamState(control.stream);
+        const reader = stream.reader && readerState(stream.reader);
+        if (!reader || !reader.byob || stream.status !== "readable") return;
+        while (reader.requests.length) {
+            const request = reader.requests[0];
+            // Leave undersized data in the stream queue so releasing a pending
+            // reader does not consume bytes that its read never returned.
+            if (!control.closeRequested && control.total < request.minBytes)
+                break;
+            const available = Math.min(control.total,
+                request.length - request.filled);
+            let remaining = available - available % request.elementSize;
+            if (remaining > 0) {
+                const target = new Uint8Array(request.buffer,
+                    request.offset, request.length);
+                while (remaining > 0) {
+                    const entry = control.queue[0];
+                    const count = Math.min(remaining, entry.size);
+                    const part = new Uint8Array(entry.chunk.buffer,
+                        entry.chunk.byteOffset, count);
+                    setBytes.call(target, part, request.filled);
+                    request.filled += count;
+                    control.total -= count;
+                    remaining -= count;
+                    if (count === entry.size) control.queue.shift();
+                    else {
+                        entry.chunk = new Uint8Array(entry.chunk.buffer,
+                            entry.chunk.byteOffset + count, entry.size - count);
+                        entry.size -= count;
+                    }
+                }
+            }
+            if (request.filled >= request.minBytes ||
+                (control.closeRequested && control.total === 0 && request.filled)) {
+                reader.requests.shift();
+                request.resolve({value: byobResult(request), done: false});
+                continue;
+            }
+            if (control.closeRequested && control.total > 0 &&
+                control.total < request.elementSize) {
+                errorStream(control.stream,
+                    new TypeError("Incomplete BYOB element at stream close"));
+                return;
+            }
+            break;
+        }
+        if (control.closeRequested && control.total === 0)
+            finishClose(control.stream);
+    }
     function finishClose(stream, cancelPending = false) {
         const state = streamState(stream);
         if (state.status !== "readable") return;
@@ -57,8 +146,11 @@
         const reader = state.reader && readerState(state.reader);
         if (reader) {
             reader.closed.resolve(undefined);
-            for (const request of reader.requests.splice(0))
-                request.resolve({ value: undefined, done: true });
+            for (const request of reader.requests.splice(0)) {
+                if (reader.byob && !cancelPending)
+                    request.resolve({ value: byobResult(request), done: true });
+                else request.resolve({ value: undefined, done: true });
+            }
         }
     }
     function errorStream(stream, reason) {
@@ -217,8 +309,17 @@
             const stream = streamState(state.stream);
             if (stream.status !== "readable" || state.closeRequested)
                 throw new TypeError("Stream is not open");
+            const reader = stream.reader && readerState(stream.reader);
+            if (reader && reader.byob && reader.requests.length &&
+                state.total % reader.requests[0].elementSize !== 0) {
+                const error = new TypeError("Incomplete BYOB element at stream close");
+                errorStream(state.stream, error);
+                throw error;
+            }
             state.closeRequested = true;
-            if (state.queue.length === 0) finishClose(state.stream);
+            processBYOB(state);
+            if (state.queue.length === 0 && stream.status === "readable")
+                finishClose(state.stream);
         }
         enqueue(chunk) {
             const state = byteControllerStates.get(this);
@@ -242,7 +343,8 @@
             if (stream.status !== "readable" || state.closeRequested)
                 throw new TypeError("Stream is not open");
             const reader = stream.reader && readerState(stream.reader);
-            if ((!reader || reader.requests.length === 0) && state.queue.length >= limit) {
+            if ((!reader || reader.requests.length === 0 || reader.byob) &&
+                state.queue.length >= limit) {
                 const error = new RangeError("Readable byte queue capacity exceeded");
                 errorStream(state.stream, error);
                 throw error;
@@ -251,12 +353,13 @@
             // caller's view. The stream retains only the transferred buffer.
             const buffer = transferBuffer.call(backing);
             const view = new Uint8Array(buffer, byteOffset, byteLength);
-            if (reader && reader.requests.length)
+            if (reader && reader.requests.length && !reader.byob)
                 reader.requests.shift().resolve({ value: view, done: false });
             else {
                 state.queue.push({ chunk: view, size: byteLength });
                 state.total += byteLength;
             }
+            processBYOB(state);
             callPull(this);
         }
         error(reason) {
@@ -312,6 +415,85 @@
                 return Promise.reject(new RangeError("ReadableStream read capacity exceeded"));
             const request = deferred();
             state.requests.push(request);
+            callPull(stream.controller);
+            return request.promise;
+        }
+        releaseLock() {
+            const state = readerState(this);
+            if (!state.stream) return;
+            const stream = streamState(state.stream);
+            const error = new TypeError("Reader was released");
+            for (const request of state.requests.splice(0)) request.reject(error);
+            stream.reader = null;
+            state.stream = null;
+            state.closed.reject(error);
+            state.closed.promise.catch(() => {});
+            if (stream.status !== "readable") {
+                state.closed = deferred();
+                state.closed.reject(error);
+                state.closed.promise.catch(() => {});
+            }
+        }
+    }
+    class ReadableStreamBYOBReader {
+        constructor(stream) {
+            if (arguments.length === 0) throw new TypeError("Stream is required");
+            const state = streamState(stream);
+            if (!state.byte) throw new TypeError("BYOB requires a byte stream");
+            if (!sameOwner(controllerState(state.controller))) throw ownerError();
+            if (state.reader) throw new TypeError("Stream is locked");
+            const closed = deferred();
+            byobReaderStates.set(this,
+                {stream, requests: [], closed, byob: true});
+            state.reader = this;
+            if (state.status === "closed") closed.resolve(undefined);
+            else if (state.status === "errored") {
+                closed.reject(state.error);
+                closed.promise.catch(() => {});
+            }
+        }
+        get closed() { return readerState(this).closed.promise; }
+        cancel(reason) {
+            const state = readerState(this);
+            if (!state.stream) return Promise.reject(new TypeError("Reader was released"));
+            return cancel(state.stream, reason);
+        }
+        read(view, options = {}) {
+            const state = readerState(this);
+            let info, min;
+            try {
+                info = byobViewInfo(view);
+                const opts = object(options);
+                min = opts.min === undefined ? 1 : Number(opts.min);
+                if (!Number.isSafeInteger(min) || min < 0)
+                    throw new TypeError("Invalid BYOB minimum");
+                if (min === 0) throw new TypeError("BYOB minimum must be positive");
+                if (min * info.elementSize > info.length)
+                    throw new RangeError("BYOB minimum exceeds view length");
+            } catch (error) { return Promise.reject(error); }
+            if (!state.stream) return Promise.reject(new TypeError("Reader was released"));
+            const stream = streamState(state.stream);
+            if (!sameOwner(controllerState(stream.controller)))
+                return Promise.reject(ownerError());
+            stream.disturbed = true;
+            if (stream.status === "errored") return Promise.reject(stream.error);
+            if (state.requests.length >= limit)
+                return Promise.reject(new RangeError("BYOB read capacity exceeded"));
+            let buffer;
+            try { buffer = transferBuffer.call(info.buffer); }
+            catch (error) { return Promise.reject(error); }
+            const request = Object.assign(deferred(), {
+                buffer, offset: info.offset, length: info.length,
+                elementSize: info.elementSize, constructor: info.constructor,
+                minBytes: min * info.elementSize, filled: 0
+            });
+            if (stream.status === "closed") {
+                request.resolve({value: byobResult(request), done: true});
+                return request.promise;
+            }
+            state.requests.push(request);
+            const control = controllerState(stream.controller);
+            processBYOB(control);
             callPull(stream.controller);
             return request.promise;
         }
@@ -402,8 +584,9 @@
                 throw new TypeError("Reader options must be a dictionary");
             const mode = options == null ? undefined : Object(options).mode;
             if (mode !== undefined) {
-                String(mode);
-                throw new TypeError("Only default readers are supported");
+                if (String(mode) === "byob" && byteEnabled)
+                    return new ReadableStreamBYOBReader(this);
+                throw new TypeError("Invalid ReadableStream reader mode");
             }
             return new ReadableStreamDefaultReader(this);
         }
@@ -670,7 +853,8 @@
     }
     const globals = [ReadableStream, ReadableStreamDefaultController,
                      ReadableStreamDefaultReader];
-    if (byteEnabled) globals.push(ReadableByteStreamController);
+    if (byteEnabled) globals.push(ReadableByteStreamController,
+        ReadableStreamBYOBReader);
     for (const C of globals) {
         for (const name of Object.getOwnPropertyNames(C.prototype)) {
             if (name === "constructor") continue;

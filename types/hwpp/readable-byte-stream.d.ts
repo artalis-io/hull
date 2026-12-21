@@ -7,6 +7,17 @@ interface ReadableByteStreamController {
     enqueue(chunk: ArrayBufferView): void;
     error(reason?: unknown): void;
 }
+interface ReadableStreamBYOBReader {
+    readonly closed: Promise<void>;
+    cancel(reason?: unknown): Promise<void>;
+    read<T extends ArrayBufferView>(view: T,
+        options?: { min?: number }): Promise<ReadableStreamReadResult<T>>;
+    releaseLock(): void;
+}
+declare var ReadableStreamBYOBReader: {
+    readonly prototype: ReadableStreamBYOBReader;
+    new(stream: ReadableStream<Uint8Array>): ReadableStreamBYOBReader;
+};
 declare var ReadableByteStreamController: {
     readonly prototype: ReadableByteStreamController;
 };
@@ -18,6 +29,7 @@ interface ReadableStreamByteSource {
 }
 interface ReadableStream<T = unknown> {
     getReader(): ReadableStreamDefaultReader<T>;
+    getReader(options: { mode: 'byob' }): ReadableStreamBYOBReader;
 }
 interface ReadableStreamConstructor {
     new(source: ReadableStreamByteSource,
