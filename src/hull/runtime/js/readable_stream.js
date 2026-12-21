@@ -105,7 +105,8 @@
     }
     function cancel(stream, reason) {
         const state = streamState(stream);
-        if (!sameOwner(controllerState(state.controller)))
+        const source = controllerState(state.controller);
+        if (!sameOwner(source) && !ownerFailed(source.owner))
             return Promise.reject(ownerError());
         state.disturbed = true;
         if (state.status === "closed") return Promise.resolve(undefined);

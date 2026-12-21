@@ -45,7 +45,9 @@ own request authority. A stream registered outside a request (tag zero)
 remains shareable. Cross-request transfer of a live request-owned source is
 an intentional Hull security deviation; transfer buffered data or create an
 application-owned source when sharing is required. Native request cleanup
-remains independent of this JavaScript refusal.
+remains independent of this JavaScript refusal. After the owner run is
+abandoned, another run may still cancel to clear internal state; Hull skips
+the abandoned source's cancellation callback.
 
 Normative target: [WHATWG Streams](https://streams.spec.whatwg.org/). Pinned WPT
 accounting, exact-source native and sanitizer controls, ownership tests, and
