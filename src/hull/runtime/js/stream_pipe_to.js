@@ -230,4 +230,34 @@
     }
     Object.defineProperty(ReadableStream.prototype, "pipeTo",
         { value: pipeTo, writable: true, configurable: true, enumerable: true });
+    if (streamOps[2]) {
+        function pipeThrough(transform, options = {}) {
+            const source = this;
+            readableLocked.call(source);
+            if (transform === null || transform === undefined)
+                throw new TypeError("ReadableWritablePair is required");
+            const pair = Object(transform);
+            const output = pair.readable;
+            readableLocked.call(output);
+            const input = pair.writable;
+            writableLocked.call(input);
+            if (readableLocked.call(source) || writableLocked.call(input))
+                throw new TypeError("Cannot pipe a locked stream");
+            const opts = options == null ? {} : Object(options);
+            const preventAbort = Boolean(opts.preventAbort);
+            const preventCancel = Boolean(opts.preventCancel);
+            const preventClose = Boolean(opts.preventClose);
+            const signal = opts.signal;
+            if (signal !== undefined) signalAborted.call(signal);
+            const completion = pipeTo.call(source, input,
+                { preventAbort, preventCancel, preventClose, signal });
+            // pipeThrough returns the readable side. The internal pipe promise
+            // is intentionally handled without exposing a new continuation.
+            observeCleanup(completion, () => {}, () => {});
+            return output;
+        }
+        Object.defineProperty(ReadableStream.prototype, "pipeThrough",
+            { value: pipeThrough, writable: true, configurable: true,
+              enumerable: true });
+    }
 })

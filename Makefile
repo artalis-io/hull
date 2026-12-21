@@ -1326,6 +1326,14 @@ ifeq ($(HL_ENABLE_TRANSFORM_STREAM),1)
   endif
   CFLAGS += -DHL_ENABLE_TRANSFORM_STREAM
 endif
+HL_ENABLE_STREAM_PIPE_THROUGH ?= 0
+STREAM_PIPE_THROUGH_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_STREAM_PIPE_THROUGH)))
+ifeq ($(HL_ENABLE_STREAM_PIPE_THROUGH),1)
+  ifneq ($(HL_ENABLE_STREAM_PIPE_TO),1)
+    $(error ReadableStream.pipeThrough requires pipeTo)
+  endif
+  CFLAGS += -DHL_ENABLE_STREAM_PIPE_THROUGH
+endif
 
 # JS runtime sources
 JS_RT_SRCS := $(wildcard $(SRCDIR)/hull/runtime/js/*.c)
@@ -1963,6 +1971,9 @@ endif
 ifneq ($(TRANSFORM_STREAM_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/transform-stream.d.ts,$(TYPES_FILES))
 endif
+ifneq ($(STREAM_PIPE_THROUGH_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/stream-pipe-through.d.ts,$(TYPES_FILES))
+endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
 define TYPES_RULE
@@ -2454,6 +2465,7 @@ BUILD_FINGERPRINT := \
   QUEUING_STRATEGIES=$(HL_ENABLE_QUEUING_STRATEGIES)|\
   STREAM_PIPE_TO=$(HL_ENABLE_STREAM_PIPE_TO)|\
   TRANSFORM_STREAM=$(HL_ENABLE_TRANSFORM_STREAM)|\
+  STREAM_PIPE_THROUGH=$(HL_ENABLE_STREAM_PIPE_THROUGH)|\
   HTTP_SERVER=$(HL_ENABLE_HTTP_SERVER)|\
   HTTP_CLIENT=$(HL_ENABLE_HTTP_CLIENT)|\
   DB=$(HL_ENABLE_DB)|\

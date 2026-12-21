@@ -166,6 +166,12 @@ static int hl_js_install_stream_pipe_to(JSContext *ctx, JSValueConst readable_op
         JS_FreeValue(ctx, ops);
         return -1;
     }
+#ifdef HL_ENABLE_STREAM_PIPE_THROUGH
+    if (JS_SetPropertyUint32(ctx, ops, 2, JS_TRUE) < 0) {
+        JS_FreeValue(ctx, ops);
+        return -1;
+    }
+#endif
     int rc = hl_js_install_stream_boot(ctx, stream_pipe_to_boot,
                                        sizeof stream_pipe_to_boot,
                                        "<ReadableStream.pipeTo>", NULL, ops);
