@@ -1301,6 +1301,20 @@ QUEUING_STRATEGIES_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(
 ifeq ($(HL_ENABLE_QUEUING_STRATEGIES),1)
   CFLAGS += -DHL_ENABLE_QUEUING_STRATEGIES
 endif
+HL_ENABLE_STREAM_PIPE_TO ?= 0
+STREAM_PIPE_TO_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_STREAM_PIPE_TO)))
+ifeq ($(HL_ENABLE_STREAM_PIPE_TO),1)
+  ifneq ($(HL_ENABLE_READABLE_STREAM),1)
+    $(error ReadableStream.pipeTo requires ReadableStream)
+  endif
+  ifneq ($(HL_ENABLE_WRITABLE_STREAM),1)
+    $(error ReadableStream.pipeTo requires WritableStream)
+  endif
+  ifneq ($(HL_ENABLE_ABORT_SIGNAL),1)
+    $(error ReadableStream.pipeTo requires AbortSignal)
+  endif
+  CFLAGS += -DHL_ENABLE_STREAM_PIPE_TO
+endif
 
 # JS runtime sources
 JS_RT_SRCS := $(wildcard $(SRCDIR)/hull/runtime/js/*.c)
@@ -1932,6 +1946,9 @@ endif
 ifneq ($(QUEUING_STRATEGIES_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/queuing-strategies.d.ts,$(TYPES_FILES))
 endif
+ifneq ($(STREAM_PIPE_TO_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/stream-pipe-to.d.ts,$(TYPES_FILES))
+endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
 define TYPES_RULE
@@ -2421,6 +2438,7 @@ BUILD_FINGERPRINT := \
   READABLE_STREAM=$(HL_ENABLE_READABLE_STREAM)|\
   WRITABLE_STREAM=$(HL_ENABLE_WRITABLE_STREAM)|\
   QUEUING_STRATEGIES=$(HL_ENABLE_QUEUING_STRATEGIES)|\
+  STREAM_PIPE_TO=$(HL_ENABLE_STREAM_PIPE_TO)|\
   HTTP_SERVER=$(HL_ENABLE_HTTP_SERVER)|\
   HTTP_CLIENT=$(HL_ENABLE_HTTP_CLIENT)|\
   DB=$(HL_ENABLE_DB)|\
@@ -3297,6 +3315,11 @@ ifeq ($(QUEUING_STRATEGIES_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/queuing_strategies_boot.h
 $(BUILDDIR)/queuing_strategies_boot.h: $(SRCDIR)/hull/runtime/js/queuing_strategies.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char queuing_strategies_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(STREAM_PIPE_TO_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/stream_pipe_to_boot.h
+$(BUILDDIR)/stream_pipe_to_boot.h: $(SRCDIR)/hull/runtime/js/stream_pipe_to.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char stream_pipe_to_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 
 # JS runtime sources

@@ -309,4 +309,15 @@
         Object.defineProperty(globalThis, C.name,
             { value: C, configurable: true, writable: true });
     }
+    // Kept only by the boot installer while pipeTo captures internal stream
+    // operations. No application-visible name or property is introduced.
+    return Object.freeze({
+        markDisturbed(stream) { streamState(stream).disturbed = true; },
+        status(stream) { return streamState(stream).status; },
+        error(stream) { return streamState(stream).error; },
+        queueEmpty(stream) {
+            const state = streamState(stream);
+            return controllerState(state.controller).queue.length === 0;
+        }
+    });
 })

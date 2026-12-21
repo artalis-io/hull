@@ -370,4 +370,9 @@
         Object.defineProperty(globalThis, C.name,
             { value: C, configurable: true, writable: true });
     }
+    return Object.freeze({
+        status(stream) { return streamState(stream).status; },
+        error(stream) { return streamState(stream).error; },
+        closeRequested(stream) { return streamState(stream).closeRequested; }
+    });
 })
