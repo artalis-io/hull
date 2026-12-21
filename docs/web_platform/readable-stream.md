@@ -38,6 +38,15 @@ requested close still has queued chunks, those references remain until the
 stream actually closes. A retained stream also keeps an error reason when
 errored, as required for later reads.
 
+A source registered under a nonzero request run tag refuses reader acquisition,
+reads and cancellation from another live run tag. This prevents a caller in a
+different request from invoking the source's JavaScript algorithm under its
+own request authority. A stream registered outside a request (tag zero)
+remains shareable. Cross-request transfer of a live request-owned source is
+an intentional Hull security deviation; transfer buffered data or create an
+application-owned source when sharing is required. Native request cleanup
+remains independent of this JavaScript refusal.
+
 Normative target: [WHATWG Streams](https://streams.spec.whatwg.org/). Pinned WPT
 accounting, exact-source native and sanitizer controls, ownership tests, and
 post-lifecycle-merge integration are required before compatibility claims or

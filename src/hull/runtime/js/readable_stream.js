@@ -26,6 +26,8 @@
         if (!state) throw new TypeError("Invalid ReadableStreamDefaultReader receiver");
         return state;
     };
+    const sameOwner = control => control.owner === 0n || control.owner === ownerTag();
+    const ownerError = () => new OwnerError("ReadableStream source belongs to another request");
     const object = value => value == null ? {} : Object(value);
     function clearAlgorithms(controller) {
         controller.source = null;
@@ -82,6 +84,10 @@
             errorStream(state.stream, new Error("ReadableStream source owner expired"));
             return;
         }
+        if (stream.status === "readable" && !sameOwner(state)) {
+            errorStream(state.stream, ownerError());
+            return;
+        }
         if (!state.started || state.closeRequested || stream.status !== "readable") return;
         const reader = stream.reader && readerState(stream.reader);
         if ((!reader || reader.requests.length === 0) && desired(controller) <= 0) return;
@@ -99,6 +105,8 @@
     }
     function cancel(stream, reason) {
         const state = streamState(stream);
+        if (!sameOwner(controllerState(state.controller)))
+            return Promise.reject(ownerError());
         state.disturbed = true;
         if (state.status === "closed") return Promise.resolve(undefined);
         if (state.status === "errored") return Promise.reject(state.error);
@@ -177,6 +185,7 @@
         constructor(stream) {
             if (arguments.length === 0) throw new TypeError("Stream is required");
             const state = streamState(stream);
+            if (!sameOwner(controllerState(state.controller))) throw ownerError();
             if (state.reader) throw new TypeError("Stream is locked");
             const closed = deferred();
             this.#state = { stream, requests: [], closed };
@@ -197,6 +206,8 @@
             const state = readerState(this);
             if (!state.stream) return Promise.reject(new TypeError("Reader was released"));
             const stream = streamState(state.stream);
+            if (!sameOwner(controllerState(stream.controller)))
+                return Promise.reject(ownerError());
             stream.disturbed = true;
             if (stream.status === "closed")
                 return Promise.resolve({ value: undefined, done: true });
