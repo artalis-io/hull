@@ -310,6 +310,7 @@
             const cancelCompletion = deferred();
             let controllers = [null, null], reading = false, pending = null;
             let finished = false, released = false;
+            let sourceClosed = false, sourceErrored = false, sourceError;
             function release() {
                 if (released) return;
                 released = true;
@@ -364,6 +365,8 @@
                         for (let i = 0; i < 2; i++)
                             if (!canceled[i]) controllers[i].enqueue(value);
                     } catch (error) { failBranches(error, true); }
+                    if (sourceErrored) failBranches(sourceError);
+                    else if (sourceClosed) closeBranches();
                 }, error => { reading = false; failBranches(error); });
                 return pending;
             }
@@ -390,7 +393,13 @@
                 cancel(reason) { return cancelBranch(index, reason); }
             }));
             const closed = reader.closed;
-            closed.then(closeBranches, error => failBranches(error));
+            closed.then(() => {
+                if (reading) sourceClosed = true;
+                else closeBranches();
+            }, error => {
+                if (reading) { sourceErrored = true; sourceError = error; }
+                else failBranches(error);
+            });
             observeCleanup(closed, () => {
                 if (ownerFailed(owner))
                     failBranches(new OwnerError("ReadableStream tee owner abandoned"));
