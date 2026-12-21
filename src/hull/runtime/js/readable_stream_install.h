@@ -151,7 +151,12 @@ static int hl_js_install_readable_stream(JSContext *ctx, JSValue *ops)
 {
     return hl_js_install_stream_boot(ctx, readable_stream_boot,
                                      sizeof readable_stream_boot,
-                                     "<ReadableStream>", ops, JS_UNDEFINED);
+                                     "<ReadableStream>", ops,
+#ifdef HL_ENABLE_READABLE_TEE
+                                     JS_TRUE);
+#else
+                                     JS_UNDEFINED);
+#endif
 }
 #endif
 

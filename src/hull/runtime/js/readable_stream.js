@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Experimental standalone default ReadableStream. Native HTTP streaming is separate.
-((ownerTag, ownerFailed, observeCleanup) => {
+((ownerTag, ownerFailed, observeCleanup, teeEnabled) => {
     "use strict";
     let getStreamState, getControllerState, getReaderState;
     const controllerToken = {};
@@ -296,6 +296,112 @@
             }
             return new ReadableStreamDefaultReader(this);
         }
+    }
+    if (teeEnabled) {
+        function tee() {
+            const source = this;
+            const sourceState = streamState(source);
+            if (sourceState.reader) throw new TypeError("Stream is locked");
+            const reader = new ReadableStreamDefaultReader(source);
+            sourceState.disturbed = true;
+            const owner = ownerTag();
+            const canceled = [false, false];
+            const reasons = [undefined, undefined];
+            const cancelCompletion = deferred();
+            let controllers = [null, null], reading = false, pending = null;
+            let finished = false, released = false;
+            function release() {
+                if (released) return;
+                released = true;
+                reader.releaseLock();
+            }
+            function closeBranches() {
+                if (finished) return;
+                finished = true;
+                for (let i = 0; i < 2; i++)
+                    if (!canceled[i]) controllers[i].close();
+                cancelCompletion.resolve(undefined);
+                release();
+            }
+            function failBranches(reason, cancelSource = false) {
+                if (finished) return;
+                finished = true;
+                for (let i = 0; i < 2; i++)
+                    if (!canceled[i]) controllers[i].error(reason);
+                cancelCompletion.resolve(undefined);
+                if (cancelSource && !ownerFailed(owner)) {
+                    const completion = reader.cancel(reason);
+                    observeCleanup(completion, () => {}, () => {});
+                }
+                release();
+            }
+            function pull() {
+                if (finished || (canceled[0] && canceled[1]))
+                    return Promise.resolve(undefined);
+                if (ownerFailed(owner)) {
+                    failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+                    return Promise.resolve(undefined);
+                }
+                if (reading) return pending;
+                reading = true;
+                const result = reader.read();
+                observeCleanup(result, () => {
+                    if (ownerFailed(owner))
+                        failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+                }, () => {
+                    if (ownerFailed(owner))
+                        failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+                });
+                pending = result.then(({value, done}) => {
+                    reading = false;
+                    if (finished) return;
+                    if (ownerFailed(owner)) {
+                        failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+                        return;
+                    }
+                    if (done) { closeBranches(); return; }
+                    try {
+                        for (let i = 0; i < 2; i++)
+                            if (!canceled[i]) controllers[i].enqueue(value);
+                    } catch (error) { failBranches(error, true); }
+                }, error => { reading = false; failBranches(error); });
+                return pending;
+            }
+            function cancelBranch(index, reason) {
+                canceled[index] = true;
+                reasons[index] = reason;
+                if (canceled[0] && canceled[1] && !finished) {
+                    finished = true;
+                    if (ownerFailed(owner)) {
+                        cancelCompletion.resolve(undefined);
+                        release();
+                    } else {
+                        const completion = reader.cancel(reasons);
+                        observeCleanup(completion,
+                            () => { cancelCompletion.resolve(undefined); release(); },
+                            error => { cancelCompletion.reject(error); release(); });
+                    }
+                }
+                return cancelCompletion.promise;
+            }
+            const branches = [0, 1].map(index => new ReadableStream({
+                start(controller) { controllers[index] = controller; },
+                pull,
+                cancel(reason) { return cancelBranch(index, reason); }
+            }));
+            const closed = reader.closed;
+            closed.then(closeBranches, error => failBranches(error));
+            observeCleanup(closed, () => {
+                if (ownerFailed(owner))
+                    failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+            }, () => {
+                if (ownerFailed(owner))
+                    failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+            });
+            return branches;
+        }
+        Object.defineProperty(ReadableStream.prototype, "tee",
+            {value: tee, writable: true, configurable: true, enumerable: true});
     }
     for (const C of [ReadableStream, ReadableStreamDefaultController,
                      ReadableStreamDefaultReader]) {
