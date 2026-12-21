@@ -149,14 +149,20 @@ static int hl_js_install_stream_boot(JSContext *ctx, const unsigned char *boot,
 #ifdef HL_ENABLE_READABLE_STREAM
 static int hl_js_install_readable_stream(JSContext *ctx, JSValue *ops)
 {
-    return hl_js_install_stream_boot(ctx, readable_stream_boot,
-                                     sizeof readable_stream_boot,
-                                     "<ReadableStream>", ops,
+    int features = 0;
 #ifdef HL_ENABLE_READABLE_TEE
-                                     JS_TRUE);
-#else
-                                     JS_UNDEFINED);
+    features |= 1;
 #endif
+#ifdef HL_ENABLE_READABLE_ASYNC_ITERATION
+    features |= 2;
+#endif
+    JSValue enabled = JS_NewInt32(ctx, features);
+    if (JS_IsException(enabled)) return -1;
+    int rc = hl_js_install_stream_boot(ctx, readable_stream_boot,
+                                       sizeof readable_stream_boot,
+                                       "<ReadableStream>", ops, enabled);
+    JS_FreeValue(ctx, enabled);
+    return rc;
 }
 #endif
 

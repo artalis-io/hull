@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Experimental standalone default ReadableStream. Native HTTP streaming is separate.
-((ownerTag, ownerFailed, observeCleanup, teeEnabled) => {
+((ownerTag, ownerFailed, observeCleanup, features) => {
     "use strict";
     let getStreamState, getControllerState, getReaderState;
     const controllerToken = {};
     const limit = 1024;
+    const teeEnabled = (features & 1) !== 0;
+    const iterationEnabled = (features & 2) !== 0;
     const OwnerError = Error;
     const deferred = () => {
         let resolve, reject;
@@ -423,6 +425,144 @@
         }
         Object.defineProperty(ReadableStream.prototype, "tee",
             {value: tee, writable: true, configurable: true, enumerable: true});
+    }
+    if (iterationEnabled) {
+        const iteratorStates = new WeakMap();
+        const asyncIteratorPrototype = Object.getPrototypeOf(
+            Object.getPrototypeOf(async function* () {}).prototype);
+        const iteratorPrototype = Object.create(asyncIteratorPrototype);
+        const iteratorState = iterator => {
+            const state = iteratorStates.get(iterator);
+            if (!state) throw new TypeError("Invalid ReadableStream async iterator");
+            return state;
+        };
+        function flushAbandoned(state) {
+            if (!ownerFailed(state.owner)) return;
+            state.done = true;
+            if (state.reader) {
+                state.reader.releaseLock();
+                state.reader = null;
+            }
+            for (const task of state.queue.splice(0))
+                task.completion.reject(new OwnerError("ReadableStream iterator owner abandoned"));
+        }
+        function finishIteration(state, task, failed, value) {
+            state.running = false;
+            if (failed) task.completion.reject(value);
+            else task.completion.resolve(value);
+            flushAbandoned(state);
+        }
+        function runNextIteration(state) {
+            if (state.running || state.queue.length === 0) return;
+            flushAbandoned(state);
+            if (state.queue.length) runIteration(state, state.queue.shift());
+        }
+        function runIteration(state, task) {
+            state.running = true;
+            // Cleanup can settle the iterator after its request abandons, but
+            // only the owner-tagged reaction may start the next source read.
+            observeCleanup(task.completion.promise,
+                () => flushAbandoned(state), () => flushAbandoned(state));
+            task.completion.promise.then(
+                () => runNextIteration(state), () => runNextIteration(state));
+            if (ownerFailed(state.owner)) {
+                finishIteration(state, task, true,
+                    new OwnerError("ReadableStream iterator owner abandoned"));
+                return;
+            }
+            if (task.kind === "next") {
+                if (state.done) {
+                    finishIteration(state, task, false,
+                        {value: undefined, done: true});
+                    return;
+                }
+                let result;
+                try { result = state.reader.read(); }
+                catch (error) { finishIteration(state, task, true, error); return; }
+                observeCleanup(Promise.resolve(result), value => {
+                    if (ownerFailed(state.owner)) {
+                        state.reader.releaseLock();
+                        state.reader = null;
+                        state.done = true;
+                        finishIteration(state, task, true,
+                            new OwnerError("ReadableStream iterator owner abandoned"));
+                        return;
+                    }
+                    if (value.done) {
+                        state.reader.releaseLock();
+                        state.reader = null;
+                        state.done = true;
+                    }
+                    finishIteration(state, task, false, value);
+                }, error => {
+                    state.reader.releaseLock();
+                    state.reader = null;
+                    state.done = true;
+                    finishIteration(state, task, true, error);
+                });
+                return;
+            }
+            if (state.done) {
+                finishIteration(state, task, false,
+                    {value: task.value, done: true});
+                return;
+            }
+            let result;
+            try {
+                result = state.preventCancel
+                    ? Promise.resolve(undefined) : state.reader.cancel(task.value);
+            } catch (error) {
+                state.reader.releaseLock();
+                state.reader = null;
+                state.done = true;
+                finishIteration(state, task, true, error);
+                return;
+            }
+            // Web IDL releases the lock before the cancellation settles.
+            state.reader.releaseLock();
+            state.reader = null;
+            state.done = true;
+            observeCleanup(Promise.resolve(result), () =>
+                finishIteration(state, task, ownerFailed(state.owner),
+                    ownerFailed(state.owner)
+                        ? new OwnerError("ReadableStream iterator owner abandoned")
+                        : {value: task.value, done: true}), error =>
+                finishIteration(state, task, true, error));
+        }
+        function enqueueIteration(iterator, kind, value) {
+            const state = iteratorState(iterator);
+            if (!sameOwner(state)) return Promise.reject(ownerError());
+            if (state.queue.length >= limit)
+                return Promise.reject(new RangeError("ReadableStream iterator capacity exceeded"));
+            const task = {kind, value, completion: deferred()};
+            if (state.running) state.queue.push(task);
+            else runIteration(state, task);
+            return task.completion.promise;
+        }
+        Object.defineProperties(iteratorPrototype, {
+            next: {value: function next() {
+                return enqueueIteration(this, "next", undefined);
+            }, writable: true, configurable: true, enumerable: true},
+            return: {value: function iteratorReturn(value) {
+                return enqueueIteration(this, "return", value);
+            }, writable: true, configurable: true, enumerable: true}
+        });
+        Object.defineProperty(iteratorPrototype.return, "name", {value: "return"});
+        function values(options = {}) {
+            if (options !== null && typeof options !== "object" &&
+                typeof options !== "function")
+                throw new TypeError("Iterator options must be a dictionary");
+            const preventCancel = options == null ? false : Boolean(options.preventCancel);
+            const reader = new ReadableStreamDefaultReader(this);
+            const iterator = Object.create(iteratorPrototype);
+            iteratorStates.set(iterator, {reader, owner: ownerTag(),
+                preventCancel, done: false, running: false, queue: []});
+            return iterator;
+        }
+        Object.defineProperty(ReadableStream.prototype, "values",
+            {value: values, writable: true, configurable: true, enumerable: true});
+        Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator,
+            {value: values, writable: true, configurable: true, enumerable: true});
     }
     for (const C of [ReadableStream, ReadableStreamDefaultController,
                      ReadableStreamDefaultReader]) {
