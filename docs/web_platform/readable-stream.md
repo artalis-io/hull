@@ -32,6 +32,11 @@ ordinary source reactions keep their original run ownership. A source promise
 that never settles may leave its standalone read or cancellation result pending,
 while native request cleanup remains independent. Wider cross-request ownership and
 integration with native HTTP transport remain open qualification obligations.
+After the final queued chunk is read, or after error or cancellation, a retained
+stream releases references to source callbacks and the source object. While a
+requested close still has queued chunks, those references remain until the
+stream actually closes. A retained stream also keeps an error reason when
+errored, as required for later reads.
 
 Normative target: [WHATWG Streams](https://streams.spec.whatwg.org/). Pinned WPT
 accounting, exact-source native and sanitizer controls, ownership tests, and

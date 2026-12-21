@@ -27,10 +27,17 @@
         return state;
     };
     const object = value => value == null ? {} : Object(value);
-    function finishClose(stream) {
+    function clearAlgorithms(controller) {
+        controller.source = null;
+        controller.pull = null;
+        controller.cancel = null;
+        controller.size = null;
+    }
+    function finishClose(stream, cancelPending = false) {
         const state = streamState(stream);
         if (state.status !== "readable") return;
         state.status = "closed";
+        if (!cancelPending) clearAlgorithms(controllerState(state.controller));
         const reader = state.reader && readerState(state.reader);
         if (reader) {
             for (const request of reader.requests.splice(0))
@@ -46,6 +53,7 @@
         const controller = controllerState(state.controller);
         controller.queue.length = 0;
         controller.total = 0;
+        clearAlgorithms(controller);
         const reader = state.reader && readerState(state.reader);
         if (reader) {
             reader.closed.reject(reason);
@@ -97,17 +105,25 @@
         const controller = controllerState(state.controller);
         controller.queue.length = 0;
         controller.total = 0;
-        finishClose(stream);
-        if (ownerFailed(controller.owner)) return Promise.resolve(undefined);
+        finishClose(stream, true);
+        if (ownerFailed(controller.owner)) {
+            clearAlgorithms(controller);
+            return Promise.resolve(undefined);
+        }
+        let result;
         try {
-            const result = controller.cancel
+            result = controller.cancel
                 ? controller.cancel.call(controller.source, reason) : undefined;
-            const completion = deferred();
-            observeCleanup(Promise.resolve(result),
-                () => completion.resolve(undefined),
-                error => completion.reject(error));
-            return completion.promise;
-        } catch (error) { return Promise.reject(error); }
+        } catch (error) {
+            clearAlgorithms(controller);
+            return Promise.reject(error);
+        }
+        clearAlgorithms(controller);
+        const completion = deferred();
+        observeCleanup(Promise.resolve(result),
+            () => completion.resolve(undefined),
+            error => completion.reject(error));
+        return completion.promise;
     }
     class ReadableStreamDefaultController {
         #state;

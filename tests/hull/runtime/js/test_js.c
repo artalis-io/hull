@@ -21270,6 +21270,50 @@ UTEST(js_readable_owner, unreachable_stream_cycles_are_collected)
     EXPECT_LE(after.obj_count - before.obj_count, 32);
 }
 
+/* A retained terminal stream must release its no-longer-callable source.
+ * A close with queued data is the positive control: the source remains until
+ * the last chunk is read and the stream actually closes. */
+UTEST(js_readable_owner, terminal_stream_releases_source_algorithms)
+{
+    init_js();
+    JSMemoryUsage before = {0}, pending = {0}, after = {0};
+    JS_RunGC(js.rt);
+    JS_ComputeMemoryUsage(js.rt, &before);
+    ASSERT_EQ(eval_int(
+        "(()=>{const source={payload:Array.from({length:1000},()=>({})),"
+        "start(c){c.enqueue('x');c.close()}};"
+        "globalThis.heldStream=new ReadableStream(source,{highWaterMark:0})})(),1"), 1);
+    hl_js_run_jobs(&js);
+    JS_RunGC(js.rt);
+    JS_ComputeMemoryUsage(js.rt, &pending);
+    EXPECT_GE(pending.obj_count - before.obj_count, 900);
+    ASSERT_EQ(eval_int("heldStream.getReader().read();1"), 1);
+    hl_js_run_jobs(&js);
+    JS_RunGC(js.rt);
+    JS_RunGC(js.rt);
+    JS_ComputeMemoryUsage(js.rt, &after);
+    EXPECT_LE(after.obj_count - before.obj_count, 64);
+
+    const char *terminal[] = {
+        "(()=>{const source={payload:Array.from({length:1000},()=>({})),"
+        "start(c){c.close()}};globalThis.heldStream=new ReadableStream(source)})(),1",
+        "(()=>{const source={payload:Array.from({length:1000},()=>({})),"
+        "start(c){c.error(new Error('expected'))}};"
+        "globalThis.heldStream=new ReadableStream(source)})(),1",
+        "(()=>{const source={payload:Array.from({length:1000},()=>({})),"
+        "cancel(){}};globalThis.heldStream=new ReadableStream(source);"
+        "heldStream.cancel('done')})(),1"
+    };
+    for (size_t i = 0; i < sizeof terminal / sizeof terminal[0]; i++) {
+        ASSERT_EQ(eval_int(terminal[i]), 1);
+        hl_js_run_jobs(&js);
+        JS_RunGC(js.rt);
+        JS_RunGC(js.rt);
+        JS_ComputeMemoryUsage(js.rt, &after);
+        EXPECT_LE(after.obj_count - before.obj_count, 64);
+    }
+}
+
 /* Internal stream settlement must survive abandonment, while the source's
  * application reaction retains its original run ownership. The observer
  * belongs to a later run and must receive a terminal rejection. */
