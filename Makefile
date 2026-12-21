@@ -1296,6 +1296,11 @@ ifeq ($(HL_ENABLE_WRITABLE_STREAM),1)
   endif
   CFLAGS += -DHL_ENABLE_WRITABLE_STREAM
 endif
+HL_ENABLE_QUEUING_STRATEGIES ?= 0
+QUEUING_STRATEGIES_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_QUEUING_STRATEGIES)))
+ifeq ($(HL_ENABLE_QUEUING_STRATEGIES),1)
+  CFLAGS += -DHL_ENABLE_QUEUING_STRATEGIES
+endif
 
 # JS runtime sources
 JS_RT_SRCS := $(wildcard $(SRCDIR)/hull/runtime/js/*.c)
@@ -1924,6 +1929,9 @@ endif
 ifneq ($(WRITABLE_STREAM_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/writable-stream.d.ts,$(TYPES_FILES))
 endif
+ifneq ($(QUEUING_STRATEGIES_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/queuing-strategies.d.ts,$(TYPES_FILES))
+endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
 define TYPES_RULE
@@ -2412,6 +2420,7 @@ BUILD_FINGERPRINT := \
   ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
   READABLE_STREAM=$(HL_ENABLE_READABLE_STREAM)|\
   WRITABLE_STREAM=$(HL_ENABLE_WRITABLE_STREAM)|\
+  QUEUING_STRATEGIES=$(HL_ENABLE_QUEUING_STRATEGIES)|\
   HTTP_SERVER=$(HL_ENABLE_HTTP_SERVER)|\
   HTTP_CLIENT=$(HL_ENABLE_HTTP_CLIENT)|\
   DB=$(HL_ENABLE_DB)|\
@@ -3283,6 +3292,11 @@ ifeq ($(WRITABLE_STREAM_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/writable_stream_boot.h
 $(BUILDDIR)/writable_stream_boot.h: $(SRCDIR)/hull/runtime/js/writable_stream.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char writable_stream_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(QUEUING_STRATEGIES_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/queuing_strategies_boot.h
+$(BUILDDIR)/queuing_strategies_boot.h: $(SRCDIR)/hull/runtime/js/queuing_strategies.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char queuing_strategies_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 
 # JS runtime sources
