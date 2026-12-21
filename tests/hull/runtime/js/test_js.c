@@ -21246,6 +21246,27 @@ UTEST(js_db_open_udf, cap_refusal_is_busy)
 #endif /* HL_ENABLE_DB && HL_ENABLE_SQLITE */
 
 #ifdef HL_ENABLE_READABLE_STREAM
+/* Private stream, controller and reader state must be collectible even
+ * though those objects refer to one another. A WeakMap value that refers
+ * back to its key is retained by this QuickJS build, so exercise the
+ * complete source lifecycle after dropping all application references. */
+UTEST(js_readable_owner, unreachable_stream_cycles_are_collected)
+{
+    init_js();
+    JSMemoryUsage before = {0}, after = {0};
+    JS_RunGC(js.rt);
+    JS_ComputeMemoryUsage(js.rt, &before);
+    ASSERT_EQ(eval_int(
+        "(()=>{for(let i=0;i<1000;i++){"
+        "new ReadableStream({}, {highWaterMark:0}).getReader();"
+        "}})(); 1"), 1);
+    hl_js_run_jobs(&js);
+    JS_RunGC(js.rt);
+    JS_RunGC(js.rt);
+    JS_ComputeMemoryUsage(js.rt, &after);
+    EXPECT_LE(after.obj_count - before.obj_count, 32);
+}
+
 /* Internal stream settlement must survive abandonment, while the source's
  * application reaction retains its original run ownership. The observer
  * belongs to a later run and must receive a terminal rejection. */

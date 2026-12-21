@@ -2,9 +2,8 @@
 // Experimental standalone default ReadableStream. Native HTTP streaming is separate.
 ((ownerTag, ownerFailed, observeCleanup) => {
     "use strict";
-    const streams = new WeakMap();
-    const controllers = new WeakMap();
-    const readers = new WeakMap();
+    let getStreamState, getControllerState, getReaderState;
+    const controllerToken = {};
     const limit = 1024;
     const OwnerError = Error;
     const deferred = () => {
@@ -13,17 +12,17 @@
         return { promise, resolve, reject };
     };
     const streamState = stream => {
-        const state = streams.get(stream);
+        const state = getStreamState(stream);
         if (!state) throw new TypeError("Invalid ReadableStream receiver");
         return state;
     };
     const controllerState = controller => {
-        const state = controllers.get(controller);
+        const state = getControllerState(controller);
         if (!state) throw new TypeError("Invalid ReadableStreamDefaultController receiver");
         return state;
     };
     const readerState = reader => {
-        const state = readers.get(reader);
+        const state = getReaderState(reader);
         if (!state) throw new TypeError("Invalid ReadableStreamDefaultReader receiver");
         return state;
     };
@@ -111,7 +110,12 @@
         } catch (error) { return Promise.reject(error); }
     }
     class ReadableStreamDefaultController {
-        constructor() { throw new TypeError("Illegal constructor"); }
+        #state;
+        static { getControllerState = controller => controller.#state; }
+        constructor(token, state) {
+            if (token !== controllerToken) throw new TypeError("Illegal constructor");
+            this.#state = state;
+        }
         get desiredSize() { return desired(this); }
         close() {
             const state = controllerState(this);
@@ -151,12 +155,14 @@
         error(reason) { errorStream(controllerState(this).stream, reason); }
     }
     class ReadableStreamDefaultReader {
+        #state;
+        static { getReaderState = reader => reader.#state; }
         constructor(stream) {
             if (arguments.length === 0) throw new TypeError("Stream is required");
             const state = streamState(stream);
             if (state.reader) throw new TypeError("Stream is locked");
             const closed = deferred();
-            readers.set(this, { stream, requests: [], closed });
+            this.#state = { stream, requests: [], closed };
             state.reader = this;
             if (state.status === "closed") closed.resolve(undefined);
             else if (state.status === "errored") {
@@ -212,6 +218,8 @@
         }
     }
     class ReadableStream {
+        #state;
+        static { getStreamState = stream => stream.#state; }
         constructor(underlyingSource = {}, strategy = {}) {
             if (underlyingSource === null) throw new TypeError("Underlying source is null");
             const source = object(underlyingSource);
@@ -237,14 +245,13 @@
                 throw new TypeError("Underlying pull must be callable");
             if (cancelAlgorithm !== undefined && typeof cancelAlgorithm !== "function")
                 throw new TypeError("Underlying cancel must be callable");
-            const controller = Object.create(ReadableStreamDefaultController.prototype);
             const control = { stream: this, source, queue: [], total: 0,
                 highWaterMark, size, pull, cancel: cancelAlgorithm,
                 owner: ownerTag(),
                 started: false, pulling: false, pullAgain: false, closeRequested: false };
-            controllers.set(controller, control);
-            streams.set(this, { status: "readable", error: undefined, reader: null,
-                controller, disturbed: false });
+            const controller = new ReadableStreamDefaultController(controllerToken, control);
+            this.#state = { status: "readable", error: undefined, reader: null,
+                controller, disturbed: false };
             let result;
             try {
                 if (start !== undefined) result = start.call(source, controller);
