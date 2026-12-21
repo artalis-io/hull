@@ -554,10 +554,15 @@
                 throw new TypeError("Iterator options must be a dictionary");
             const preventCancel = options == null ? false : Boolean(options.preventCancel);
             const reader = new ReadableStreamDefaultReader(this);
-            const iterator = Object.create(iteratorPrototype);
-            iteratorStates.set(iterator, {reader, owner: ownerTag(),
-                preventCancel, done: false, running: false, queue: []});
-            return iterator;
+            try {
+                const iterator = Object.create(iteratorPrototype);
+                iteratorStates.set(iterator, {reader, owner: ownerTag(),
+                    preventCancel, done: false, running: false, queue: []});
+                return iterator;
+            } catch (error) {
+                reader.releaseLock();
+                throw error;
+            }
         }
         Object.defineProperty(ReadableStream.prototype, "values",
             {value: values, writable: true, configurable: true, enumerable: true});
