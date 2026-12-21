@@ -101,9 +101,13 @@
         finishClose(stream);
         if (ownerFailed(controller.owner)) return Promise.resolve(undefined);
         try {
-            return Promise.resolve(controller.cancel
-                ? controller.cancel.call(controller.source, reason) : undefined)
-                .then(() => undefined);
+            const result = controller.cancel
+                ? controller.cancel.call(controller.source, reason) : undefined;
+            const completion = deferred();
+            observeCleanup(Promise.resolve(result),
+                () => completion.resolve(undefined),
+                error => completion.reject(error));
+            return completion.promise;
         } catch (error) { return Promise.reject(error); }
     }
     class ReadableStreamDefaultController {

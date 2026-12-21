@@ -24,10 +24,13 @@ Subsequent `pull` and `cancel` calls skip that application algorithm after its
 run was abandoned; cancellation still clears the internal queue. This prevents
 an unrelated request from executing an expired source callback. Pending reads
 whose `start` or `pull` promise settles after abandonment are rejected by a
-private cleanup reaction. It has no application callback or request authority;
-the ordinary source reaction keeps its original run ownership. A source
-promise that never settles may leave its standalone read pending, while native
-request cleanup remains independent. Wider cross-request ownership and
+private cleanup reaction. A pending `cancel` result also settles when its
+underlying cancellation promise settles, so a later live observer receives
+fulfillment or rejection while the abandoned run's observer stays suppressed.
+These private reactions have no application callback or request authority;
+ordinary source reactions keep their original run ownership. A source promise
+that never settles may leave its standalone read or cancellation result pending,
+while native request cleanup remains independent. Wider cross-request ownership and
 integration with native HTTP transport remain open qualification obligations.
 
 Normative target: [WHATWG Streams](https://streams.spec.whatwg.org/). Pinned WPT

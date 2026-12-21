@@ -21295,6 +21295,30 @@ UTEST(js_readable_owner, pending_start_settles_after_abandonment)
     hl_js_run_jobs(&js);
     EXPECT_EQ(eval_int("Number(settled && rejected && pulls===0)"), 1);
 }
+
+UTEST(js_readable_owner, pending_cancel_settles_after_abandonment)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.cancelCalls=0; globalThis.resolveCancel=null;"
+        "globalThis.stream=new ReadableStream({cancel(){cancelCalls++;"
+        " return new Promise(r=>{resolveCancel=r})}},{highWaterMark:0});"
+        "globalThis.cancelResult=stream.cancel('release');"
+        "globalThis.oldRan=false; cancelResult.then(()=>{oldRan=true}); 1"), 1);
+    hl_js_run_jobs(&js);
+    ASSERT_EQ(eval_int("cancelCalls"), 1);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    hl_js_run_tag_abandon(&js, owner);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.settled=false; globalThis.rejected=false;"
+        "cancelResult.then(()=>{settled=true},"
+        "()=>{settled=true;rejected=true});"
+        "resolveCancel(); 1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(settled && !rejected && !oldRan && cancelCalls===1)"), 1);
+}
 #endif
 
 UTEST_MAIN();

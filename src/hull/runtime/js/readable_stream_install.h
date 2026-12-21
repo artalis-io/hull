@@ -31,7 +31,8 @@ static JSValue hl_js_stream_observe_cleanup(JSContext *ctx, JSValueConst self,
 {
     (void)self;
     if (argc < 2 || !JS_IsObject(args[0]) ||
-        !JS_IsFunction(ctx, args[1]))
+        !JS_IsFunction(ctx, args[1]) ||
+        (argc >= 3 && !JS_IsFunction(ctx, args[2])))
         return JS_ThrowTypeError(ctx, "Stream cleanup requires a promise and callback");
     JSValue funcs[2];
     JSValue fresh = JS_NewPromiseCapability(ctx, funcs);
@@ -96,7 +97,7 @@ static JSValue hl_js_stream_observe_cleanup(JSContext *ctx, JSValueConst self,
     JSRuntime *rt = JS_GetRuntime(ctx);
     uint64_t saved_tag = JS_GetJobTag(rt);
     JS_SetJobTag(rt, 0);
-    JSValueConst callbacks[2] = { args[1], args[1] };
+    JSValueConst callbacks[2] = { args[1], argc >= 3 ? args[2] : args[1] };
     JSValue chained = JS_Call(ctx, then_fn, args[0], 2, callbacks);
     JS_SetJobTag(rt, saved_tag);
     JS_FreeValue(ctx, then_fn);
