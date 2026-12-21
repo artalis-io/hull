@@ -143,6 +143,7 @@ typedef struct HlJS {
      * max_heap_bytes (read_buf_append, audit 19: the cap was per part, so
      * concurrent uploads held max_heap_bytes each). */
     size_t          mp_read_bytes;
+    size_t          watched_req_notifications; /* active or scheduled observers */
 
     /* Module search paths */
     const char     *app_dir;         /* application root directory */
