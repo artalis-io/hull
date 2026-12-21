@@ -1515,9 +1515,11 @@ hull agent endpoint GET / examples/hello
 hull agent eval "1+1" examples/hello
 # → {"ok":true,"result":2}
 
-# Validate a file
+# Validate a file (.lua, .js, .ts or .mts; imports are not followed)
 hull agent validate examples/hello/app.lua
 # → {"file":"...","runtime":"lua","ok":true,"findings":[]}
+hull agent validate app.ts
+# → {"file":"app.ts","runtime":"ts","ok":true,"findings":[]}
 
 # Capabilities analysis
 hull agent capabilities examples/hello
