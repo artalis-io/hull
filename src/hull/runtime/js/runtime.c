@@ -26,7 +26,7 @@
 #ifdef HL_ENABLE_ABORT_SIGNAL
 #include "abort_signal_install.h"
 #endif
-#ifdef HL_ENABLE_READABLE_STREAM
+#if defined(HL_ENABLE_READABLE_STREAM) || defined(HL_ENABLE_WRITABLE_STREAM)
 #include "readable_stream_install.h"
 #endif
 #include "mod_buffer.h"   /* hl_js_blob_release */
@@ -1392,6 +1392,12 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
 #endif
 #ifdef HL_ENABLE_READABLE_STREAM
     if (hl_js_install_readable_stream(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_WRITABLE_STREAM
+    if (hl_js_install_writable_stream(js->ctx) != 0) {
         hl_js_free(js);
         return -1;
     }
