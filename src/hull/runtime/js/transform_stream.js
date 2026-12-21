@@ -115,9 +115,9 @@
                     readableClose.call(state.readableController);
             }
             catch (error) { errorBoth(state, error); throw error; }
+            state.terminationReason = new TypeError("TransformStream terminated");
             if (state.writableController)
-                writableError.call(state.writableController,
-                    new TypeError("TransformStream terminated"));
+                writableError.call(state.writableController, state.terminationReason);
             state.transformer = null;
             setBackpressure(state, false);
         }
@@ -186,6 +186,7 @@
                     const perform = () => {
                         if (state.abortBeforeWrite) throw state.abortReason;
                         if (state.errored) throw state.error;
+                        if (state.terminated) throw state.terminationReason;
                         let outcome;
                         try {
                             outcome = state.transform
