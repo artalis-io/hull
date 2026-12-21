@@ -21314,6 +21314,23 @@ UTEST(js_readable_owner, terminal_stream_releases_source_algorithms)
     }
 }
 
+UTEST(js_readable_owner, close_settles_reader_closed_before_pending_reads)
+{
+    init_js();
+    ASSERT_EQ(eval_int(
+        "globalThis.order=[];let controller;"
+        "const stream=new ReadableStream({start(c){controller=c}},"
+        "{highWaterMark:0});const reader=stream.getReader();"
+        "reader.closed.then(()=>order.push('closed'));"
+        "reader.read().then(r=>order.push(r.done?'read':'chunk'));"
+        "controller.close();1"), 1);
+    hl_js_run_jobs(&js);
+    char *result = eval_str("order.join(',')");
+    ASSERT_NE(result, NULL);
+    EXPECT_STREQ(result, "closed,read");
+    free(result);
+}
+
 /* Internal stream settlement must survive abandonment, while the source's
  * application reaction retains its original run ownership. The observer
  * belongs to a later run and must receive a terminal rejection. */

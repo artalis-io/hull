@@ -40,9 +40,9 @@
         if (!cancelPending) clearAlgorithms(controllerState(state.controller));
         const reader = state.reader && readerState(state.reader);
         if (reader) {
+            reader.closed.resolve(undefined);
             for (const request of reader.requests.splice(0))
                 request.resolve({ value: undefined, done: true });
-            reader.closed.resolve(undefined);
         }
     }
     function errorStream(stream, reason) {
