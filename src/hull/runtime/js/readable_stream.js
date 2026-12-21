@@ -7,6 +7,16 @@
     const limit = 1024;
     const teeEnabled = (features & 1) !== 0;
     const iterationEnabled = (features & 2) !== 0;
+    const byteEnabled = (features & 4) !== 0;
+    const byteControllerStates = new WeakMap();
+    const transferBuffer = ArrayBuffer.prototype.transfer;
+    const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+    const typedBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer").get;
+    const typedOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset").get;
+    const typedLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength").get;
+    const dataBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer").get;
+    const dataOffset = Object.getOwnPropertyDescriptor(DataView.prototype, "byteOffset").get;
+    const dataLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength").get;
     const OwnerError = Error;
     const deferred = () => {
         let resolve, reject;
@@ -19,6 +29,8 @@
         return state;
     };
     const controllerState = controller => {
+        const byteState = byteControllerStates.get(controller);
+        if (byteState) return byteState;
         const state = getControllerState(controller);
         if (!state) throw new TypeError("Invalid ReadableStreamDefaultController receiver");
         return state;
@@ -182,6 +194,75 @@
         }
         error(reason) { errorStream(controllerState(this).stream, reason); }
     }
+    class ReadableByteStreamController {
+        constructor() {
+            if (arguments[0] !== controllerToken)
+                throw new TypeError("Illegal constructor");
+            byteControllerStates.set(this, arguments[1]);
+        }
+        get byobRequest() {
+            if (!byteControllerStates.has(this))
+                throw new TypeError("Invalid ReadableByteStreamController receiver");
+            return null;
+        }
+        get desiredSize() {
+            if (!byteControllerStates.has(this))
+                throw new TypeError("Invalid ReadableByteStreamController receiver");
+            return desired(this);
+        }
+        close() {
+            const state = byteControllerStates.get(this);
+            if (!state) throw new TypeError("Invalid ReadableByteStreamController receiver");
+            const stream = streamState(state.stream);
+            if (stream.status !== "readable" || state.closeRequested)
+                throw new TypeError("Stream is not open");
+            state.closeRequested = true;
+            if (state.queue.length === 0) finishClose(state.stream);
+        }
+        enqueue(chunk) {
+            const state = byteControllerStates.get(this);
+            if (!state) throw new TypeError("Invalid ReadableByteStreamController receiver");
+            if (!ArrayBuffer.isView(chunk))
+                throw new TypeError("Byte stream chunk must be an ArrayBufferView");
+            let backing, byteOffset, byteLength;
+            try {
+                backing = typedBuffer.call(chunk);
+                byteOffset = typedOffset.call(chunk);
+                byteLength = typedLength.call(chunk);
+            } catch (_) {
+                backing = dataBuffer.call(chunk);
+                byteOffset = dataOffset.call(chunk);
+                byteLength = dataLength.call(chunk);
+            }
+            if (byteLength === 0)
+                throw new TypeError("Byte stream chunk must not be empty");
+            const stream = streamState(state.stream);
+            if (stream.status !== "readable" || state.closeRequested)
+                throw new TypeError("Stream is not open");
+            const reader = stream.reader && readerState(stream.reader);
+            if ((!reader || reader.requests.length === 0) && state.queue.length >= limit) {
+                const error = new RangeError("Readable byte queue capacity exceeded");
+                errorStream(state.stream, error);
+                throw error;
+            }
+            // QuickJS transfers the backing ArrayBuffer and detaches the
+            // caller's view. The stream retains only the transferred buffer.
+            const buffer = transferBuffer.call(backing);
+            const view = new Uint8Array(buffer, byteOffset, byteLength);
+            if (reader && reader.requests.length)
+                reader.requests.shift().resolve({ value: view, done: false });
+            else {
+                state.queue.push({ chunk: view, size: byteLength });
+                state.total += byteLength;
+            }
+            callPull(this);
+        }
+        error(reason) {
+            const state = byteControllerStates.get(this);
+            if (!state) throw new TypeError("Invalid ReadableByteStreamController receiver");
+            errorStream(state.stream, reason);
+        }
+    }
     class ReadableStreamDefaultReader {
         #state;
         static { getReaderState = reader => reader.#state; }
@@ -256,20 +337,25 @@
             const source = object(underlyingSource);
             const settings = object(strategy);
             const sourceType = source.type;
-            if (sourceType !== undefined) {
+            const bytes = sourceType !== undefined;
+            if (bytes) {
                 const type = String(sourceType);
                 if (type !== "bytes") throw new TypeError("Invalid ReadableStream source type");
-                throw new RangeError("Byte ReadableStreams are unsupported");
+                if (!byteEnabled) throw new RangeError("Byte ReadableStreams are unsupported");
             }
             const size = settings.size;
+            if (bytes && size !== undefined)
+                throw new RangeError("Byte stream strategy size is unsupported");
             if (size !== undefined && typeof size !== "function")
                 throw new TypeError("Strategy size must be callable");
             const highWaterMark = settings.highWaterMark === undefined
-                ? 1 : Number(settings.highWaterMark);
+                ? (bytes ? 0 : 1) : Number(settings.highWaterMark);
             if (Number.isNaN(highWaterMark) || highWaterMark < 0)
                 throw new RangeError("Invalid highWaterMark");
             const pull = source.pull, cancelAlgorithm = source.cancel;
             const start = source.start;
+            if (bytes && source.autoAllocateChunkSize !== undefined)
+                throw new RangeError("Byte auto allocation requires BYOB support");
             if (start !== undefined && typeof start !== "function")
                 throw new TypeError("Underlying start must be callable");
             if (pull !== undefined && typeof pull !== "function")
@@ -280,9 +366,11 @@
                 highWaterMark, size, pull, cancel: cancelAlgorithm,
                 owner: ownerTag(),
                 started: false, pulling: false, pullAgain: false, closeRequested: false };
-            const controller = new ReadableStreamDefaultController(controllerToken, control);
+            const controller = bytes
+                ? new ReadableByteStreamController(controllerToken, control)
+                : new ReadableStreamDefaultController(controllerToken, control);
             this.#state = { status: "readable", error: undefined, reader: null,
-                controller, disturbed: false };
+                controller, disturbed: false, byte: bytes };
             let result;
             try {
                 if (start !== undefined) result = start.call(source, controller);
@@ -315,6 +403,8 @@
         function tee() {
             const source = this;
             const sourceState = streamState(source);
+            if (sourceState.byte)
+                throw new RangeError("Byte stream tee requires BYOB support");
             if (sourceState.reader) throw new TypeError("Stream is locked");
             const reader = new ReadableStreamDefaultReader(source);
             sourceState.disturbed = true;
@@ -569,8 +659,10 @@
         Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator,
             {value: values, writable: true, configurable: true, enumerable: true});
     }
-    for (const C of [ReadableStream, ReadableStreamDefaultController,
-                     ReadableStreamDefaultReader]) {
+    const globals = [ReadableStream, ReadableStreamDefaultController,
+                     ReadableStreamDefaultReader];
+    if (byteEnabled) globals.push(ReadableByteStreamController);
+    for (const C of globals) {
         for (const name of Object.getOwnPropertyNames(C.prototype)) {
             if (name === "constructor") continue;
             const descriptor = Object.getOwnPropertyDescriptor(C.prototype, name);

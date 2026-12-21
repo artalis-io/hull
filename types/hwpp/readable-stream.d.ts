@@ -37,8 +37,9 @@ interface ReadableStream<T = unknown> {
     cancel(reason?: unknown): Promise<void>;
     getReader(): ReadableStreamDefaultReader<T>;
 }
-declare var ReadableStream: {
+interface ReadableStreamConstructor {
     readonly prototype: ReadableStream<unknown>;
     new<T = unknown>(source?: ReadableStreamUnderlyingSource<T>,
                      strategy?: ReadableStreamQueuingStrategy<T>): ReadableStream<T>;
-};
+}
+declare var ReadableStream: ReadableStreamConstructor;
