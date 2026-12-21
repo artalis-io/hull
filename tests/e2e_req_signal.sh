@@ -169,7 +169,7 @@ for rt in lua js; do
     H /streamfetch
     eq "$rt: hang-up while a stream holds the connection" "$(G /ev/streamfetch)" "active,abort aborted"
     eq "$rt: ... the detached fetch's upstream is aborted" "$(grep -c '^/streamfetch gone' "$T/up.log")" 1
-    python3 "$T/c.py" $PORT hang /closed 0.15; 
+    python3 "$T/c.py" $PORT hang /closed 0.15;
     eq "$rt: hang-up after close(): still active while the run goes on" "$(G /ev/closed)" "active active"
     sleep 0.6; eq "$rt: ... then completed, no onabort" "$(G /ev/closed)" "active,ran:active completed"
     # Teardown with a request in flight: no notification, clean exit.

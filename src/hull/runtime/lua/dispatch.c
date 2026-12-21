@@ -33,7 +33,18 @@
 #include "log.h"
 
 #include <limits.h>
+#include <stdlib.h>
 #include <string.h>
+
+/* Frame completion can synchronously destroy a holder. Drop the dispatch
+ * and frame references as one operation so neither release can observe an
+ * already freed life. A missing reference is a lifecycle invariant failure. */
+static void dispatch_life_release(HlReqLife *life, int count)
+{
+    if (!life || count < 1 || life->refs < count) abort();
+    life->refs -= count - 1;
+    hl_req_life_release(life);
+}
 
 /* Forget the request ctx a middleware left (its table, kept by
  * bindings.c), or the JSON one the test harness injected. Never raises. */
@@ -172,12 +183,14 @@ int hl_lua_dispatch(HlLua *lua, int handler_id,
         if (!hl_lua_run_end_holder(lua, life, status == LUA_OK) &&
             life->owner == HL_OWNER_FREE)
             HL_OWNER_EXPECT(hl_owner_send(&life->owner));
-        hl_req_life_end(life);
+        /* Retire request authority before completing the holder, while the
+         * dispatch reference still keeps life valid for frame_end. */
+        hl_req_life_kill(life);
     }
     lua->frame_life = saved_frame;
     lua->frame_dispatch = saved_frame_kind;
     hl_lua_hold_frame_end(lua, life);
-    hl_req_life_release(life);
+    dispatch_life_release(life, status != LUA_YIELD ? 2 : 1);
 
     if (status == LUA_OK) {
         /* Synchronous completion - same as lua_pcall path */

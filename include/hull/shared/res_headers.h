@@ -74,7 +74,14 @@ static inline void hl_res_header_remove(KlHttpResponse *res, const char *name)
     }
 }
 
-/* Called by res.json / html / text before they store (and maybe gzip) a body:
+/* Keel (f97bcc95) tracks which header lines a body setter derived
+ * (hdr_derived). This removes lines by hand, so a removed derived line's bit
+ * stays set until the Keel body setter that every caller runs next
+ * (kl_http_response_body_copy / _borrow / _compress) clears it; nothing reads
+ * the bits in between. An app-set Content-Encoding is not derived, so Keel
+ * would keep it: removing it here is still needed.
+ *
+ * Called by res.json / html / text before they store (and maybe gzip) a body:
  * a body an earlier call gzipped left "Content-Encoding" and "Vary:
  * Accept-Encoding" (Keel's http_compress adds both), which described bytes
  * that are about to be replaced - a plain second body went out labelled gzip,

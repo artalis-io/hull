@@ -578,10 +578,16 @@ int hl_js_run_end_holder(HlJS *js, HlReqLife *life, int ok)
     if (!life->holder || life->owner != HL_OWNER_HOLDER) {
         /* No holder: a stream with no connection (hull test's capture)
          * still ends with the run; the frame answers as for FREE. */
+#ifdef HL_ENABLE_HTTP_SERVER
         if (life->stream) (void)hl_js_res_stream_finish(life, ok == 1);
+#endif
         return 0;
     }
+#ifdef HL_ENABLE_HTTP_SERVER
     int st = hl_js_res_stream_finish(life, ok == 1);   /* -1: no stream */
+#else
+    int st = -1;   /* no HTTP response stream is composed in this build */
+#endif
     int outcome = st >= 0 ? (st ? HL_JS_HOLD_SEND : HL_JS_HOLD_CUT)
                 : ok == 1 ? HL_JS_HOLD_SEND : ok == 0 ? HL_JS_HOLD_ERROR : 0;
     hl_js_hold_release((HlAsyncCtx *)life->holder, outcome);

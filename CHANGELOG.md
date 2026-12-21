@@ -8,6 +8,32 @@ release-artifact layout).
 
 ## [Unreleased]
 
+### Changed
+- **Keel is pinned to main snapshot `4de163fa`** (from `82cc487d`), a signed commit the Keel
+  maintainer qualified for Hull. It carries the fixes that were on Keel main but not on the old pin,
+  among them the body-copy use-after-free fixed in Keel 3.6.5 (GHSA-569v) and the driving-frame
+  `kl_async_suspend` fix of 3.6.2. What Hull meets with it:
+  - Keel's configured allocation alignment: the build asks Keel for `KL_ALLOC_ALIGNMENT` once per
+    `make`, passes it to every file that includes a Keel header (pure-compute builds, fuzzers and
+    cppcheck included), checks `libkeel.a` was built with the same value, and rebuilds every object
+    when the value changes.
+  - The server body limit now bounds every route, streaming multipart ones too. After routes are
+    wired Hull raises it (`kl_http_server_set_max_body_size`) to the largest multipart route total
+    when that is larger than `--body-max-size`, and logs the raise (at most 4 GiB; past it a
+    startup WARN says larger uploads get 413). Buffered routes stay under `--body-max-size` (and
+    1 MB) through their own reader cap, whatever the raised limit, and `app.sse` routes now refuse
+    a request body (413).
+  - A failed event-watcher registration fails or drops what it watched (a network stream, the exec
+    broker), since on kqueue only closing the fd clears what the failed add left. A failed first
+    watch of the exec broker leaves `exec.run` failing until the process restarts.
+  - The in-process test fixtures initialise their `KlHttpResponse`; Keel treats a zeroed one as
+    released.
+
+  Known limits on this snapshot: when a multipart route raised the limit, a body sent to a path
+  with no reader (a 404, a WebSocket upgrade path, a middleware-only path) is read and discarded up
+  to the raised limit before its answer; on macOS, a failed registration of the interrupt pipe followed by
+  a signal makes the loop spin until exit (Keel's failed-add correction is next on its main).
+
 ### Security
 - **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check
   (`hl_macos_hardened_runtime_active`) tested `CS_HARD` (0x100), which `codesign -o hard` sets

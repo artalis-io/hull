@@ -761,12 +761,18 @@ int hl_lua_run_end_holder(HlLua *lua, HlReqLife *life, int ok)
     (void)lua;
     if (!life) return 0;
     if (!life->holder || life->owner != HL_OWNER_HOLDER) {
+#ifdef HL_ENABLE_HTTP_SERVER
         if (life->stream) (void)hl_lua_res_stream_finish(life, ok == 1);
+#endif
         return 0;
     }
+#ifdef HL_ENABLE_HTTP_SERVER
     int st = hl_lua_res_stream_finish(life, ok == 1);   /* -1: no stream */
     int outcome = st >= 0 ? (st ? HL_LUA_HOLD_SEND : HL_LUA_HOLD_CUT)
                 : ok == 1 ? HL_LUA_HOLD_SEND : HL_LUA_HOLD_ERROR;
+#else
+    int outcome = ok == 1 ? HL_LUA_HOLD_SEND : HL_LUA_HOLD_ERROR;
+#endif
     lua_hold_release((HlAsyncCtx *)life->holder, outcome);
     return 1;
 }

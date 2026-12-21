@@ -416,20 +416,25 @@ static JSValue js_rs_write(JSContext *ctx, JSValueConst this_val, int argc,
         JS_FreeCString(ctx, s);
     } else {
         HlBufferView view = { 0 };
-        const char *sv = NULL;
-        int sfree = 0;
+        /* js_get_buffer never converts an object to a string. Its string
+         * output is only used for primitive inputs, handled above. */
+        const char *unused_str = NULL;
+        int unused_str_needs_free = 0;
         size_t tlen = 0;
         const uint8_t *tp = NULL;
-        if (JS_IsObject(argv[0]) && js_get_buffer(ctx, argv[0], &view, &sv, &sfree) && !sv) {
+        int have_buffer = JS_IsObject(argv[0]) &&
+                          js_get_buffer(ctx, argv[0], &view, &unused_str,
+                                        &unused_str_needs_free);
+        if (have_buffer) {
             tp = view.data;
             tlen = view.len;
         } else {
-            if (sfree && sv) JS_FreeCString(ctx, sv);
-            tp = hl_js_bytes_view(ctx, &tlen, argv[0]);
-            if (!tp)
+            const uint8_t *fallback = hl_js_bytes_view(ctx, &tlen, argv[0]);
+            if (!fallback)
                 return JS_ThrowTypeError(ctx, "stream.write: data must be a string, "
                                          "an ArrayBuffer, a typed array, a "
                                          "MappedBuffer or a WasmBuffer");
+            tp = fallback;
         }
         /* Again: a getter during the lookup is app code (review 7). */
         if (write_preflight(ctx, r, "stream.write") != 0) return JS_EXCEPTION;

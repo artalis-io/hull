@@ -153,9 +153,8 @@ static void on_edge(void *ctx)
     HlRsWrite r = pump(s);
     if (r == HL_RS_W_PARKED) return;
     HlRsWriteDoneFn fn = s->on_done;
-    void *ud = s->on_done_ud;
     write_clear(s);
-    if (fn) fn(s, r, ud);
+    if (fn) fn(s, r, s->on_done_ud);
 }
 
 HlRsWrite hl_res_stream_write(HlResStream *s, char *buf, size_t len,
@@ -216,9 +215,8 @@ static void cut_write(HlResStream *s)
 {
     if (!s->writing) return;
     HlRsWriteDoneFn fn = s->on_done;
-    void *ud = s->on_done_ud;
     write_clear(s);
-    if (fn) fn(s, HL_RS_W_CLOSED, ud);
+    if (fn) fn(s, HL_RS_W_CLOSED, s->on_done_ud);
 }
 
 void hl_res_stream_fail(HlResStream *s)

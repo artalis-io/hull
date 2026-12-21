@@ -149,8 +149,16 @@ app.get("/big", async (req, res) => {
 });
 app.get("/hang", async (req, res) => {
     const s = res.stream(), piece = "z".repeat(65536);
-    try { for (;;) await s.write(piece); }
-    catch (e) { log.info("hang write failed code=" + e.code); }
+    req.signal.onabort = () => log.info("hang abort notified");
+    try {
+        for (;;) {
+            await s.write(piece);
+            if (req.signal.aborted) log.info("BAD: hang continuation after abort");
+        }
+    } catch (e) {
+        if (req.signal.aborted) log.info("BAD: hang catch after abort");
+        else log.info("hang pre-abort failure code=" + e.code);
+    }
 });
 // The client goes away while the stream is idle (no write parked): the
 // stream retires with the request (D1 "Retained references"). The request's
@@ -329,8 +337,15 @@ app.get("/big", function(req, res)
 end)
 app.get("/hang", function(req, res)
     local s, piece = res:stream(), string.rep("z", 65536)
-    local ok, err = pcall(function() while true do s:write(piece) end end)
-    log.info("hang write failed: " .. tostring(err):match("%[hull:(%w+)%]"))
+    req:on_abort(function() log.info("hang abort notified") end)
+    local ok, err = pcall(function()
+        while true do
+            s:write(piece)
+            if req:aborted() then log.info("BAD: hang continuation after abort") end
+        end
+    end)
+    if req:aborted() then log.info("BAD: hang catch after abort")
+    else log.info("hang pre-abort failure: " .. tostring(err):match("%[hull:(%w+)%]")) end
 end)
 app.get("/early", function(req, res)
     local s = res:stream()
@@ -479,12 +494,20 @@ for rt in ${RT:-js lua}; do
         else fail "lua: slow reader parked" "waits=0"; fi
     fi
 
-    # Hangup while a write is parked.
+    # Keel may fail the parked write before cancellation commits, ending the
+    # run normally, or cancellation may commit first and deliver onabort.
+    # Ordinary handler code must never resume after commit (§3 "What the
+    # handler sees"). A terminal observation and final cleanup are required.
     expect_line "$rt: client hangs up mid-stream" "$(C GET /hang hangup 200000)" "closed"
-    sleep 0.5
-    if [ "$rt" = js ]; then want="hang write failed code=closed"; else want="hang write failed: closed"; fi
-    if grep -q "$want" "$T/$rt.log"; then pass "$rt: the parked write failed coded closed"
-    else fail "$rt: parked write after hangup" "$(grep -i hang "$T/$rt.log" | tail -2)"; fi
+    for i in $(seq 1 40); do
+        if grep -q 'hang abort notified\|hang pre-abort failure' "$T/$rt.log"; then break; fi
+        sleep 0.05
+    done
+    if grep -q 'hang abort notified' "$T/$rt.log"; then pass "$rt: hangup committed abort"
+    elif grep -q 'hang pre-abort failure.*closed' "$T/$rt.log"; then pass "$rt: hangup failed the write before abort"
+    else fail "$rt: hangup terminal observation" "$(grep -i hang "$T/$rt.log" | tail -2)"; fi
+    if grep -q 'BAD: hang ' "$T/$rt.log"; then fail "$rt: abandoned handler resumed" "$(grep 'BAD: hang ' "$T/$rt.log" | tail -2)"
+    else pass "$rt: abandoned handler did not resume"; fi
     if [ "$rt" = js ]; then
         got=$(C GET /twowriters slow 32768)
         case "$got" in ended=1\ *) pass "js: two writers of one run: the stream completes" ;;
