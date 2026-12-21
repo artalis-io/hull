@@ -1648,6 +1648,25 @@ app.sse("/sse/events", async (req, stream) => {
 
 **Implementation:** Uses Keel's `kl_sse_begin` / `kl_sse_event` / `kl_sse_end` over chunked transfer encoding. The handler runs as a coroutine (Lua) or async function (JS) that can yield with `hull.sleep()` between events.
 
+### Streamed responses (`res.stream()`)
+
+A route may send its response head and write a body in pieces. JavaScript uses
+`const s = res.stream({ status: 200, headers: { "Content-Type": "text/event-stream" } })`
+and `await s.write(bytes)`, `await s.event(name, data, id)`, or
+`await s.comment(text)`. Lua uses `res:stream(opts)` and `s:write(data)`,
+`s:event(name, data, id)`, or `s:comment(text)`. `close()` commits a clean end;
+otherwise a successful handler run ends the stream. A failed run cuts the
+stream so clients cannot mistake a truncated body for a complete one.
+
+Each write copies its input into bounded native staging and waits for Keel
+backpressure. Only the handler's run may use the stream, and only one write
+may be outstanding. A stream does not grant network authority beyond the
+request's existing response capability. Once the client abandons the request,
+ordinary continuations from that run stay suppressed; a retained stream
+cannot write into a later request on the same connection. `res.stream()` is
+unavailable on streaming multipart routes. This is Hull's native response
+API and does not expose a standardized Web `Response` object.
+
 ### Streaming Multipart Uploads
 
 Routes can opt into streaming `multipart/form-data` parsing via `opts.multipart` on `app.<verb>(...)`. The handler runs before the body is buffered and pulls bytes out of the socket on demand via an iterator. There is no `req.body` for these routes - `req:multipart()` / `req.multipart()` is the only way to read the body.

@@ -11,7 +11,9 @@
 
 #include "hull/keel_calls.h"
 #include "hull/shared/lifecycle_stats.h"
+#include "hull/shared/completion_mark.h"
 #include "internal.h"
+#include "req_signal.h"
 #include "hull/shared/req_life.h"
 #include "hull/http_feature.h"  /* hl_js_http_error_response (HTTP-feature seam) */
 
@@ -163,10 +165,26 @@ int hl_js_dispatch(HlJS *js, int handler_id,
      * connection unaccounted for (audit 8 H1). */
     life->no_conn = js->base.test_dispatching > 0;   /* test.get */
     if (!life->no_conn) hl_req_life_bind(life, js->active_conn);   /* net_life.h */
+    hl_js_req_life_arm(js, life);   /* §3: its terminal, retirement, onabort */
     js->active_life = life;
+    HlReqLife *saved_frame = js->frame_life;
+    int saved_frame_kind = js->frame_dispatch;
+    js->frame_life = life;
+    js->frame_dispatch = 1;
+    HL_OWNER_ENTRY(kl_http_request_conn(req), &life->owner, "dispatch");
+    if (js->dispatch_life_out) {
+        hl_req_life_retain(life);
+        *js->dispatch_life_out = life;
+        js->dispatch_life_out = NULL;
+    }
 
     /* Build JS request and response objects */
     JSValue js_req = hl_js_make_request(js->ctx, req, life);
+    if (!JS_IsException(js_req) &&
+        hl_js_req_signal_install(js, js_req, life) != 0) {   /* req.signal, req.state */
+        JS_FreeValue(js->ctx, js_req);
+        js_req = JS_EXCEPTION;
+    }
     JSValue js_res = hl_js_make_response_life(js, req, res, life);
     /* js_req.ctx holds its own reference now: nothing reads req->ctx after
      * the handler is called, however the handler ends. */
@@ -181,6 +199,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
                   : JS_Call(js->ctx, handler, JS_UNDEFINED, 2, argv);
 
     int result = 0;
+    int undriven = 0;   /* waits on a promise Hull does not drive (§3) */
     if (JS_IsException(ret)) {
         js->active_life = NULL;
         hl_js_dump_error(js);
@@ -213,6 +232,7 @@ int hl_js_dispatch(HlJS *js, int handler_id,
              * (it used to stay usable, onto a finished request). */
             log_warn("[hull:c] handler awaits a promise Hull does not "
                      "drive; the request ends now and its res is closed");
+            undriven = 1;
         } else if (st == JS_PROMISE_REJECTED) {
             /* Async handler threw - the Promise is rejected (not an
              * exception). Log and return -1 so the caller writes a 500. */
@@ -233,9 +253,14 @@ int hl_js_dispatch(HlJS *js, int handler_id,
     JS_FreeValue(js->ctx, handler);
     JS_FreeValue(js->ctx, store);
 
-    /* Suspended: the continuations hold the life now. Otherwise the handler
-     * is done with its request. Either way dispatch drops its own ref. */
+    /* §3: the run is over - completed, or failed. A handler left waiting on
+     * a promise Hull does not drive ended now: its code after that await is
+     * the run's, and must not run once req.state says it is over. */
     if (result != 1) {
+        (void)hl_req_life_commit(life, result == 0 && !undriven
+                                       ? HL_REQ_COMPLETED : HL_REQ_FAILED, NULL);
+        /* A completed or failed handler releases the request in this frame.
+         * Suspended handlers leave these steps to their continuations. */
         /* A body read the handler left parked holds the connection, and has
          * Keel reading the body (kl_http_request_await_body): drop it, as a
          * resume's frame end does, and tell Keel the response is ready -
@@ -246,11 +271,16 @@ int hl_js_dispatch(HlJS *js, int handler_id,
          * nothing reacts to, review L1). */
         if (life->read_dropped)
             (void)hl_kl_send_response_logged(req, "js dispatch (dropped read)");
+        /* Commit an open stream before the frame gives up its owner. */
+        (void)hl_js_run_end_holder(js, life, undriven ? -1 : result == 0);
         /* This frame answers it, unless an op the handler left un-awaited
          * has the connection: Keel then answers when that op resumes. */
         (void)hl_owner_frame_sends(&life->owner);
         hl_req_life_kill(life);
     }
+    js->frame_life = saved_frame;
+    js->frame_dispatch = saved_frame_kind;
+    hl_js_hold_frame_end(js, life);
     hl_req_life_release(life);
 
     /* result == 1: handler suspended; async resume completes it (and
@@ -295,22 +325,51 @@ static void vmt_middleware_job(void *ud)
 
 /* Run a handler / middleware entry on the VM thread; 1 when the run was
  * abandoned (*early: a raw 503 already went out on its socket). */
-static int vmt_run_http(HlJsVmtJob *j, void (*fn)(void *), int *early)
+static int vmt_run_http_ex(HlJsVmtJob *j, void (*fn)(void *), int *early,
+                           HlVmtHttp *http)
 {
-    HlVmtHttp http;
-    hl_vmt_http_capture(&http, j->req, j->res);
-    return hl_vmt_run(j->js->base.vm_thread, fn, j, &http, early)
+    hl_vmt_http_capture(http, j->req, j->res);
+    return hl_vmt_run(j->js->base.vm_thread, fn, j, http, early)
            == HL_VMT_ABANDONED;
 }
 
+static int vmt_run_http(HlJsVmtJob *j, void (*fn)(void *), int *early)
+{
+    HlVmtHttp http;
+    return vmt_run_http_ex(j, fn, early, &http);
+}
+
+static void js_keel_handler_entry_body(KlHttpRequest *req, KlHttpResponse *res, void *user_data);
+
 void hl_js_keel_handler(KlHttpRequest *req, KlHttpResponse *res, void *user_data)
+{
+    int cm_saved;
+    HL_COMPLETION_ENTRY_SAVE(cm_saved);
+    js_keel_handler_entry_body(req, res, user_data);
+    HL_COMPLETION_ENTRY_RESTORE(cm_saved);
+}
+
+static void js_keel_handler_entry_body(KlHttpRequest *req, KlHttpResponse *res, void *user_data)
 {
     HlJSRoute *route = (HlJSRoute *)user_data;
     if (route->js->base.vm_thread &&
         !hl_vmt_on_vm_thread(route->js->base.vm_thread)) {
         HlJsVmtJob j = { route->js, route->handler_id, req, res, -1 };
         int early = 0;
-        int abandoned = vmt_run_http(&j, vmt_handler_job, &early);
+        HlVmtHttp http;
+        HlReqLife *life = NULL;
+        route->js->dispatch_life_out = &life;
+        int abandoned = vmt_run_http_ex(&j, vmt_handler_job, &early, &http);
+        route->js->dispatch_life_out = NULL;
+        if (abandoned && hl_js_vmt_abandoned(route->js, life, &http)) {
+            if (life && j.rc < 0 &&
+                hl_vmt_claimed_by(&http) != HL_VMT_CLAIM_COMPLETE &&
+                life->owner == HL_OWNER_OP)
+                hl_js_http_error_response(route->js, res);
+            hl_req_life_release(life);
+            return;
+        }
+        hl_req_life_release(life);
         if (j.rc == 1) return;   /* suspended: the run waits on an op */
         if (!abandoned) {
             if (j.rc < 0) hl_js_http_error_response(route->js, res);
@@ -514,7 +573,18 @@ int hl_js_dispatch_middleware(HlJS *js, int handler_id,
     return result;
 }
 
+static int js_keel_middleware_entry_body(KlHttpRequest *req, KlHttpResponse *res, void *user_data);
+
 int hl_js_keel_middleware(KlHttpRequest *req, KlHttpResponse *res, void *user_data)
+{
+    int cm_saved;
+    HL_COMPLETION_ENTRY_SAVE(cm_saved);
+    int rc = js_keel_middleware_entry_body(req, res, user_data);
+    HL_COMPLETION_ENTRY_RESTORE(cm_saved);
+    return rc;
+}
+
+static int js_keel_middleware_entry_body(KlHttpRequest *req, KlHttpResponse *res, void *user_data)
 {
     HlJSRoute *ctx = (HlJSRoute *)user_data;
     if (ctx->js->base.vm_thread &&

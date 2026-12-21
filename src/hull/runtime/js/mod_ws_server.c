@@ -178,6 +178,8 @@ static JSValue js_ws_conn_set_data(JSContext *ctx, JSValueConst this_val,
 static JSValue js_ws_conn_send(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
 {
+    if (hl_js_notification_gate(ctx, get_hl_js(ctx), "ws.send") != 0)
+        return JS_EXCEPTION;
     (void)argc;
     HlJSWsConnUD *ud = (HlJSWsConnUD *)JS_GetOpaque(this_val,
                                                          js_ws_conn_class_id);
@@ -212,6 +214,8 @@ static JSValue js_ws_conn_send(JSContext *ctx, JSValueConst this_val,
 static JSValue js_ws_conn_send_binary(JSContext *ctx, JSValueConst this_val,
                                         int argc, JSValueConst *argv)
 {
+    if (hl_js_notification_gate(ctx, get_hl_js(ctx), "ws.sendBinary") != 0)
+        return JS_EXCEPTION;
     (void)argc;
     HlJSWsConnUD *ud = (HlJSWsConnUD *)JS_GetOpaque(this_val,
                                                          js_ws_conn_class_id);
@@ -274,6 +278,8 @@ static JSValue js_ws_conn_close(JSContext *ctx, JSValueConst this_val,
 static JSValue js_ws_conn_ping(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
 {
+    if (hl_js_notification_gate(ctx, get_hl_js(ctx), "ws.ping") != 0)
+        return JS_EXCEPTION;
     HlJSWsConnUD *ud = (HlJSWsConnUD *)JS_GetOpaque(this_val,
                                                          js_ws_conn_class_id);
     if (!ud || !ud->conn || ud->conn->closed || !ud->conn->kl_ws)
@@ -326,6 +332,8 @@ static JSValue js_ws_broadcast(JSContext *ctx, JSValueConst this_val,
 {
     (void)this_val;
     HlJS *js = get_hl_js(ctx);
+    if (hl_js_notification_gate(ctx, js, "ws.broadcast") != 0)
+        return JS_EXCEPTION;
     HlWsRegistry *reg = js->base.ws_registry;
     if (!reg)
         return JS_NewInt32(ctx, 0);

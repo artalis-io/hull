@@ -199,6 +199,7 @@ typedef struct HlLua {
     KlHttpRequest  *active_req;         /* current request (for compression check) */
     int         active_thread_ref;  /* registry ref to coroutine (LUA_NOREF = none) */
     lua_State  *active_co;          /* coroutine state (NULL = none) */
+    lua_State  *notification_co;    /* terminal notification: cannot park */
 
     /* Timer callback context: if non-NULL, hl_lua_async_cont_create
      * will wire timer_ctx on the new continuation. */
@@ -213,6 +214,10 @@ typedef struct HlLua {
     /* The life of the request whose handler is running (dispatch.c, its
      * resumes); NULL in any other code: a task, a timer, a callback. */
     struct HlReqLife *active_life;
+    /* A holder due inside its own Keel frame completes at that frame's end. */
+    struct HlReqLife *frame_life;
+    int               frame_dispatch;
+    struct HlReqLife **dispatch_life_out;
 
     /* UDF lifecycle: 1 while Lua state is valid, 0 before lua_close.
      * UDF destroy callbacks check this before calling luaL_unref. */
