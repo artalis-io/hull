@@ -5,6 +5,8 @@
     let getStreamState, getControllerState, getWriterState;
     const controllerToken = {};
     const limit = 1024;
+    const sameOwner = control => control.owner === 0n || control.owner === ownerTag();
+    const ownerError = () => new Error("WritableStream sink belongs to another request");
     const deferred = () => {
         let resolve, reject;
         const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
@@ -70,6 +72,11 @@
     function finishErroring(stream) {
         const state = streamState(stream);
         if (state.status !== "erroring" || state.inFlight || !state.started) return;
+        /* An abort sink algorithm is application code. A tag-zero cleanup
+         * reaction may settle state, but its owner-tagged peer invokes it. */
+        const control = controllerState(state.controller);
+        if (state.pendingAbort && !sameOwner(control) &&
+            !ownerFailed(control.owner)) return;
         const reason = state.error;
         state.status = "errored";
         const pending = state.pendingAbort;
@@ -83,7 +90,6 @@
             for (const completion of delayedClose) reject(completion, reason);
         };
         state.total = 0;
-        const control = controllerState(state.controller);
         if (!pending) {
             clearAlgorithms(control);
             rejectClosed(state.writer, reason);
@@ -189,10 +195,12 @@
         });
         /* Cleanup runs under tag zero. The next sink algorithm must remain
          * a reaction of the creating run, and is dropped if it abandons. */
-        operation.then(() => advance(stream), () => {});
+        operation.then(() => advance(stream), () => finishErroring(stream));
     }
     function close(stream) {
         const state = streamState(stream);
+        if (!sameOwner(controllerState(state.controller)))
+            return Promise.reject(ownerError());
         if (state.status === "errored" || state.status === "closed" || state.closeRequested)
             return Promise.reject(new TypeError("Stream is closing or closed"));
         state.closeRequested = true;
@@ -204,6 +212,8 @@
     }
     function abort(stream, reason) {
         const state = streamState(stream);
+        if (!sameOwner(controllerState(state.controller)))
+            return Promise.reject(ownerError());
         if (state.status === "closed" || state.status === "errored")
             return Promise.resolve(undefined);
         controllerState(state.controller).abortController.abort(reason);
@@ -232,6 +242,7 @@
         constructor(stream) {
             if (arguments.length === 0) throw new TypeError("Stream is required");
             const state = streamState(stream);
+            if (!sameOwner(controllerState(state.controller))) throw ownerError();
             if (state.writer) throw new TypeError("Stream is locked");
             const ready = deferred(), closed = deferred();
             this.#state = { stream, ready, closed };
@@ -273,6 +284,7 @@
             const streamObject = writer.stream;
             const stream = streamState(streamObject);
             const control = controllerState(stream.controller);
+            if (!sameOwner(control)) return Promise.reject(ownerError());
             let size;
             try {
                 const sizeAlgorithm = control.size;
@@ -352,7 +364,7 @@
                 startErroring(this, error);
             });
             /* The cleanup observer cannot invoke application sink methods. */
-            operation.then(() => advance(this), () => {});
+            operation.then(() => advance(this), () => finishErroring(this));
         }
         get locked() { return streamState(this).writer !== null; }
         abort(reason) {
