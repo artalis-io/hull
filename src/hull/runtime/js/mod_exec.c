@@ -321,7 +321,7 @@ static JSValue exec_run_broker(JSContext *ctx, HlJS *js, const char *name,
     } else {
         /* No request holds it: a teardown cancels it, and the op's free
          * sends KILL. */
-        hl_async_ctx_track(actx, &js->base.async_live);
+        hl_js_async_track(js, actx);
     }
     return promise;
 }
@@ -896,7 +896,7 @@ static JSValue stream_park(JSContext *ctx, HlExecStream *s, JSValueConst self, i
             return JS_ThrowInternalError(ctx, "%s: failed to suspend", what);
         }
     } else {
-        hl_async_ctx_track(actx, &js->base.async_live);
+        hl_js_async_track(js, actx);
     }
     return promise;
 }

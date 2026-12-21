@@ -371,7 +371,7 @@ struct HlRuntime {
 
     /* The finished response to hand to Keel at the exit of the outermost entry
      * (shared/due.h). */
-    HlDueSlot due;
+    HlDueList due;
     /* http.fetch ops in flight on this VM (attached and detached), at most
      * HL_HTTP_MAX_INFLIGHT; each op's ctx decrements it when it goes
      * (HlAsyncCtx.inflight, audit 31). */

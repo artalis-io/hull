@@ -521,7 +521,7 @@ static int lua_tui_poll(lua_State *L)
         return luaL_error(L, "tui.poll: could not arm a timer");
     }
     async->on_shutdown = tui_poll_shutdown;
-    hl_async_ctx_track(async, &lua->base.async_live);
+    hl_lua_async_track(lua, async);
     return lua_yieldk(L, 0, 0, NULL);
 }
 

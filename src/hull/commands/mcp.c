@@ -207,7 +207,7 @@ static const McpTool mcp_tools[] = {
                               SCHEMA_ENDPOINT },
     { "hull_capabilities",   "Capability declared-vs-used analysis (source walk vs manifest)",
                               SCHEMA_APP_DIR_ONLY },
-    { "hull_validate",       "Parse + sandbox-check a Lua/JS file in isolation",
+    { "hull_validate",       "Parse + sandbox-check a Lua/JS/TS file in isolation",
                               SCHEMA_VALIDATE },
     { "hull_vfs",            "List embedded files (path, size, bucket)",
                               SCHEMA_APP_DIR_ONLY },
