@@ -213,6 +213,7 @@
         close() {
             const state = byteControllerStates.get(this);
             if (!state) throw new TypeError("Invalid ReadableByteStreamController receiver");
+            if (!sameOwner(state)) throw ownerError();
             const stream = streamState(state.stream);
             if (stream.status !== "readable" || state.closeRequested)
                 throw new TypeError("Stream is not open");
@@ -222,6 +223,7 @@
         enqueue(chunk) {
             const state = byteControllerStates.get(this);
             if (!state) throw new TypeError("Invalid ReadableByteStreamController receiver");
+            if (!sameOwner(state)) throw ownerError();
             if (!ArrayBuffer.isView(chunk))
                 throw new TypeError("Byte stream chunk must be an ArrayBufferView");
             let backing, byteOffset, byteLength;
@@ -260,6 +262,7 @@
         error(reason) {
             const state = byteControllerStates.get(this);
             if (!state) throw new TypeError("Invalid ReadableByteStreamController receiver");
+            if (!sameOwner(state)) throw ownerError();
             errorStream(state.stream, reason);
         }
     }
