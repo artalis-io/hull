@@ -21253,6 +21253,9 @@ UTEST(js_db_open_udf, cap_refusal_is_busy)
 UTEST(js_readable_owner, unreachable_stream_cycles_are_collected)
 {
     init_js();
+    EXPECT_EQ(eval_int("ReadableStreamDefaultController.length"), 0);
+    EXPECT_EQ(eval_int("(()=>{try{new ReadableStreamDefaultController();"
+                       "return 0}catch(e){return e instanceof TypeError}})()"), 1);
     JSMemoryUsage before = {0}, after = {0};
     JS_RunGC(js.rt);
     JS_ComputeMemoryUsage(js.rt, &before);

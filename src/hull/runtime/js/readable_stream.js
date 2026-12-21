@@ -112,9 +112,10 @@
     class ReadableStreamDefaultController {
         #state;
         static { getControllerState = controller => controller.#state; }
-        constructor(token, state) {
-            if (token !== controllerToken) throw new TypeError("Illegal constructor");
-            this.#state = state;
+        constructor() {
+            if (arguments[0] !== controllerToken)
+                throw new TypeError("Illegal constructor");
+            this.#state = arguments[1];
         }
         get desiredSize() { return desired(this); }
         close() {
