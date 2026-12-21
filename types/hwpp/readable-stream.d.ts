@@ -24,6 +24,7 @@ declare var ReadableStreamDefaultReader: {
     new<T>(stream: ReadableStream<T>): ReadableStreamDefaultReader<T>;
 };
 interface ReadableStreamUnderlyingSource<T> {
+    type?: undefined;
     start?(controller: ReadableStreamDefaultController<T>): void | PromiseLike<void>;
     pull?(controller: ReadableStreamDefaultController<T>): void | PromiseLike<void>;
     cancel?(reason?: unknown): void | PromiseLike<void>;

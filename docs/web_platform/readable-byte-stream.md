@@ -15,11 +15,12 @@ pointer is retained by the JavaScript stream. A queued byte chunk counts by
 its byte length, while the existing 1024-entry queue cap limits operation
 count. Native HTTP streaming remains separate.
 
-BYOB readers and requests, pull-into descriptors, auto-allocation, and byte
-stream tee remain unsupported in this first increment. `getReader({mode:
-"byob"})` and `tee()` on a byte stream reject explicitly. The standard
-requires these algorithms for full byte-stream compatibility, so this
-increment receives only its executed upstream and local-control credit.
-It is partial, opt-in and release pending.
+The initial byte-controller increment is independently reviewed. The
+dependent [BYOB profile](readable-byob.md) adds readers and source-facing
+pull-into descriptors, including default-reader buffers when the source sets
+`autoAllocateChunkSize`. [Byte tee](readable-tee.md) also requires
+`HL_ENABLE_READABLE_TEE=1`. The original byte-stream WPT denominator
+remains 248; upstream credit depends on complete execution at the exact
+revision. The profile is partial, opt-in and release pending.
 
 Normative target: [WHATWG Streams](https://streams.spec.whatwg.org/).

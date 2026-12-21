@@ -17,11 +17,23 @@
 #include "hull/shared/main_signal.h"
 #include "hull/utils/secure_zero.h"
 #include "internal.h"
+#ifdef HL_ENABLE_HEADERS
+#include "headers_install.h"
+#endif
+#ifdef HL_ENABLE_URL_SEARCH_PARAMS
+#include "web_install.h"
+#endif
+#ifdef HL_ENABLE_BLOB
+#include "blob_install.h"
+#endif
 #ifdef HL_ENABLE_EVENT_TARGET
 #include "event_target_install.h"
 #endif
 #ifdef HL_ENABLE_DOM_EXCEPTION
 #include "dom_exception_install.h"
+#endif
+#ifdef HL_ENABLE_STRUCTURED_CLONE
+#include "structured_clone_install.h"
 #endif
 #ifdef HL_ENABLE_ABORT_SIGNAL
 #include "abort_signal_install.h"
@@ -1393,13 +1405,21 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
 #ifdef HL_ENABLE_EVENT_TARGET
     JS_FreeValue(js->ctx, trusted_event_factory);
 #endif
-#ifdef HL_ENABLE_STREAM_PIPE_TO
+#ifdef HL_ENABLE_STRUCTURED_CLONE
+    if (hl_js_install_structured_clone(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#if defined(HL_ENABLE_STREAM_PIPE_TO) || defined(HL_ENABLE_FETCH)
     JSValue pipe_readable_ops = JS_UNDEFINED;
+#endif
+#ifdef HL_ENABLE_STREAM_PIPE_TO
     JSValue pipe_writable_ops = JS_UNDEFINED;
 #endif
 #ifdef HL_ENABLE_READABLE_STREAM
     if (hl_js_install_readable_stream(js->ctx,
-#ifdef HL_ENABLE_STREAM_PIPE_TO
+#if defined(HL_ENABLE_STREAM_PIPE_TO) || defined(HL_ENABLE_FETCH)
                                       &pipe_readable_ops
 #else
                                       NULL
@@ -1408,6 +1428,24 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
         hl_js_free(js);
         return -1;
     }
+#endif
+#ifdef HL_ENABLE_HEADERS
+    if (hl_js_install_headers(js->ctx,
+#ifdef HL_ENABLE_FETCH
+                              pipe_readable_ops
+#else
+                              JS_UNDEFINED
+#endif
+                              ) != 0) {
+#if defined(HL_ENABLE_STREAM_PIPE_TO) || defined(HL_ENABLE_FETCH)
+        JS_FreeValue(js->ctx, pipe_readable_ops);
+#endif
+        hl_js_free(js);
+        return -1;
+    }
+#if defined(HL_ENABLE_FETCH) && !defined(HL_ENABLE_STREAM_PIPE_TO)
+    JS_FreeValue(js->ctx, pipe_readable_ops);
+#endif
 #endif
 #ifdef HL_ENABLE_WRITABLE_STREAM
     if (hl_js_install_writable_stream(js->ctx,
@@ -1443,6 +1481,31 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
 #endif
 #ifdef HL_ENABLE_TRANSFORM_STREAM
     if (hl_js_install_transform_stream(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+
+#ifdef HL_ENABLE_TEXT_ENCODER
+    if (hl_js_install_text_encoder(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_TEXT_DECODER
+    if (hl_js_install_text_decoder(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_URL_SEARCH_PARAMS
+    if (install_web(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_BLOB
+    if (hl_js_install_blob(js->ctx) != 0) {
         hl_js_free(js);
         return -1;
     }

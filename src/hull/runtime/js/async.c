@@ -658,10 +658,10 @@ int hl_js_entry_park(HlJS *js, JSValue ret, int *state)
 }
 
 /* The failed-run set (HlJS.txn_dead_tags) is a sorted array. A tag leaves
- * it only in a sweep, and only once no pending job and no reaction on a
- * pending promise carries it (JS_ForEachLiveJobTag): nothing of that run can
+ * it only in a sweep, once no job or pending reaction (JS_ForEachLiveJobTag)
+ * or registered event listener carries it: nothing of that run can
  * run any more, so nothing is left to drop. A tag that stays is backed by at
- * least one live reaction or job, each a JS-heap allocation, so the set is
+ * least one live reaction, job or listener on the JS heap, so the set is
  * bounded by the VM heap limit, not by a count that could evict a live run;
  * the sweep runs when the set has doubled since the last one (at least
  * HL_JS_DEAD_TAG_SWEEP_MIN), which keeps its O(heap) walk amortised over the
@@ -700,6 +700,12 @@ static void hl_js_dead_tag_sweep(HlJS *js)
     if (!live) return;   /* keep them all: never forget a live one */
     HlJsDeadSweep sw = { js, live };
     if (JS_ForEachLiveJobTag(js->rt, hl_js_dead_tag_seen, &sw) == 0) {
+#ifdef HL_ENABLE_EVENT_TARGET
+        /* A retained listener can be invoked synchronously, with no pending
+         * promise reaction to keep its abandoned tag in the set. */
+        for (HlJsEventOwner *o = js->event_owners; o; o = o->next)
+            hl_js_dead_tag_seen(&sw, o->tag);
+#endif
         size_t w = 0;
         for (size_t i = 0; i < n; i++)
             if (live[i]) js->txn_dead_tags[w++] = js->txn_dead_tags[i];

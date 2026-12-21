@@ -1262,6 +1262,55 @@ CAP_TEST_OBJ := $(BUILDDIR)/cap_test.o
 endif
 
 # Standalone Event, EventTarget, DOMException and experimental AbortSignal.
+HL_ENABLE_TEXT_ENCODER ?= 0
+TEXT_ENCODER_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_TEXT_ENCODER)))
+ifeq ($(TEXT_ENCODER_ENABLED),1)
+  CFLAGS += -DHL_ENABLE_TEXT_ENCODER
+endif
+HL_ENABLE_TEXT_DECODER ?= 0
+TEXT_DECODER_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_TEXT_DECODER)))
+ifeq ($(HL_ENABLE_TEXT_DECODER),1)
+  CFLAGS += -DHL_ENABLE_TEXT_DECODER
+endif
+HL_ENABLE_HEADERS ?= 0
+HEADERS_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_HEADERS)))
+ifeq ($(HL_ENABLE_HEADERS),1)
+  CFLAGS += -DHL_ENABLE_HEADERS
+endif
+HL_ENABLE_URL ?= 0
+HL_ENABLE_URL_SEARCH_PARAMS ?= $(HL_ENABLE_URL)
+URL_SEARCH_PARAMS_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_URL_SEARCH_PARAMS)))
+ifeq ($(HL_ENABLE_URL_SEARCH_PARAMS),1)
+  CFLAGS += -DHL_ENABLE_URL_SEARCH_PARAMS
+endif
+URL_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_URL)))
+ifeq ($(URL_ENABLED),1)
+  ifneq ($(HL_ENABLE_URL_SEARCH_PARAMS),1)
+    $(error URL requires URL_SEARCH_PARAMS)
+  endif
+  CFLAGS += -DHL_ENABLE_URL
+endif
+HL_ENABLE_BLOB ?= 0
+BLOB_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_BLOB)))
+ifeq ($(HL_ENABLE_BLOB),1)
+  CFLAGS += -DHL_ENABLE_BLOB
+endif
+HL_ENABLE_FILE ?= 0
+FILE_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_FILE)))
+ifeq ($(HL_ENABLE_FILE),1)
+  ifneq ($(HL_ENABLE_BLOB),1)
+    $(error FILE requires BLOB)
+  endif
+  CFLAGS += -DHL_ENABLE_FILE
+endif
+HL_ENABLE_FORM_DATA ?= 0
+FORM_DATA_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_FORM_DATA)))
+ifeq ($(HL_ENABLE_FORM_DATA),1)
+  ifneq ($(HL_ENABLE_FILE),1)
+    $(error FORM_DATA requires FILE)
+  endif
+  CFLAGS += -DHL_ENABLE_FORM_DATA
+endif
 HL_ENABLE_EVENT_TARGET ?= 0
 EVENT_TARGET_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_EVENT_TARGET)))
 ifeq ($(HL_ENABLE_EVENT_TARGET),1)
@@ -1271,6 +1320,14 @@ HL_ENABLE_DOM_EXCEPTION ?= 0
 DOM_EXCEPTION_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_DOM_EXCEPTION)))
 ifeq ($(HL_ENABLE_DOM_EXCEPTION),1)
   CFLAGS += -DHL_ENABLE_DOM_EXCEPTION
+endif
+HL_ENABLE_STRUCTURED_CLONE ?= 0
+STRUCTURED_CLONE_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_STRUCTURED_CLONE)))
+ifeq ($(HL_ENABLE_STRUCTURED_CLONE),1)
+  ifneq ($(HL_ENABLE_DOM_EXCEPTION),1)
+    $(error structuredClone requires DOMException)
+  endif
+  CFLAGS += -DHL_ENABLE_STRUCTURED_CLONE
 endif
 HL_ENABLE_ABORT_SIGNAL ?= 0
 ABORT_SIGNAL_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_ABORT_SIGNAL)))
@@ -1360,6 +1417,17 @@ ifeq ($(HL_ENABLE_STREAM_PIPE_THROUGH),1)
 endif
 
 # JS runtime sources
+HL_ENABLE_FETCH ?= 0
+FETCH_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_FETCH)))
+ifeq ($(FETCH_ENABLED),1)
+  ifneq ($(HEADERS_ENABLED)$(URL_ENABLED)$(ABORT_SIGNAL_ENABLED)$(BLOB_ENABLED)$(TEXT_ENCODER_ENABLED)$(TEXT_DECODER_ENABLED)$(READABLE_BYTE_STREAM_ENABLED)$(READABLE_TEE_ENABLED),11111111)
+    $(error Fetch requires Headers, URL, AbortSignal, Blob, TextEncoder, TextDecoder, byte streams and tee)
+  endif
+  ifeq ($(HL_ENABLE_HTTP_CLIENT),0)
+    $(error Fetch requires the HTTP client)
+  endif
+  CFLAGS += -DHL_ENABLE_FETCH
+endif
 JS_RT_SRCS := $(wildcard $(SRCDIR)/hull/runtime/js/*.c)
 ifeq ($(HL_ENABLE_IMAGE),0)
   JS_RT_SRCS := $(filter-out $(SRCDIR)/hull/runtime/js/mod_image.c,$(JS_RT_SRCS))
@@ -1407,6 +1475,12 @@ ifeq ($(HL_ENABLE_TUI),0)
   JS_RT_SRCS := $(filter-out \
       $(SRCDIR)/hull/runtime/js/mod_tui.c, \
       $(JS_RT_SRCS))
+endif
+ifneq ($(TEXT_ENCODER_ENABLED),1)
+  JS_RT_SRCS := $(filter-out $(SRCDIR)/hull/runtime/js/text_encoder.c,$(JS_RT_SRCS))
+endif
+ifneq ($(TEXT_DECODER_ENABLED),1)
+  JS_RT_SRCS := $(filter-out $(SRCDIR)/hull/runtime/js/text_decoder.c,$(JS_RT_SRCS))
 endif
 JS_RT_OBJS := $(patsubst $(SRCDIR)/hull/runtime/js/%.c,$(BUILDDIR)/js_%.o,$(JS_RT_SRCS))
 
@@ -1866,6 +1940,21 @@ endif
 ifneq ($(HL_ENABLE_ABORT_SIGNAL),1)
   STDLIB_LUA_USER_FILES := $(filter-out stdlib/lua/hull/abort.lua,$(STDLIB_LUA_USER_FILES))
 endif
+ifneq ($(HL_ENABLE_HEADERS),1)
+  STDLIB_LUA_USER_FILES := $(filter-out stdlib/lua/hull/encoding/headers.lua,$(STDLIB_LUA_USER_FILES))
+endif
+ifneq ($(HL_ENABLE_URL_SEARCH_PARAMS),1)
+  STDLIB_LUA_USER_FILES := $(filter-out stdlib/lua/hull/encoding/url_search_params.lua,$(STDLIB_LUA_USER_FILES))
+endif
+ifneq ($(HL_ENABLE_BLOB),1)
+  STDLIB_LUA_USER_FILES := $(filter-out stdlib/lua/hull/encoding/blob.lua,$(STDLIB_LUA_USER_FILES))
+endif
+ifneq ($(HL_ENABLE_FILE),1)
+  STDLIB_LUA_USER_FILES := $(filter-out stdlib/lua/hull/encoding/file.lua,$(STDLIB_LUA_USER_FILES))
+endif
+ifneq ($(HL_ENABLE_FORM_DATA),1)
+  STDLIB_LUA_USER_FILES := $(filter-out stdlib/lua/hull/encoding/form_data.lua,$(STDLIB_LUA_USER_FILES))
+endif
 STDLIB_LUA_CLI_FILES  := $(shell find stdlib/cli/lua -name '*.lua' -not -path '*/tests/*' 2>/dev/null)
 STDLIB_LUA_FILES      := $(STDLIB_LUA_USER_FILES) $(STDLIB_LUA_CLI_FILES)
 
@@ -1971,11 +2060,53 @@ $(STDLIB_JS_CLI_TEST_REGISTRY_O): $(STDLIB_JS_CLI_TEST_REGISTRY_C) | $(BUILDDIR)
 # feature archive, so a built app carries none of it. `hull types` reads it
 # through tool.types_files() (tool_orchestration.c, weak empty default).
 TYPES_FILES := $(shell find types -name '*.d.ts' 2>/dev/null | LC_ALL=C sort)
+ifneq ($(TEXT_ENCODER_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/text-encoder.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(TEXT_DECODER_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/text-decoder.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(FETCH_ENABLED)$(FORM_DATA_ENABLED),11)
+  TYPES_FILES := $(filter-out types/hwpp/fetch-form-data.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(FETCH_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/fetch.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(HEADERS_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/headers.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(URL_SEARCH_PARAMS_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/url-search-params.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(URL_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/url.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(BLOB_ENABLED)$(READABLE_STREAM_ENABLED)$(TEXT_DECODER_ENABLED),111)
+  TYPES_FILES := $(filter-out types/hwpp/blob-text-stream.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(BLOB_ENABLED)$(READABLE_BYTE_STREAM_ENABLED),11)
+  TYPES_FILES := $(filter-out types/hwpp/blob-stream.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(BLOB_ENABLED)$(TEXT_DECODER_ENABLED),11)
+  TYPES_FILES := $(filter-out types/hwpp/blob-text.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(BLOB_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/blob.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(FILE_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/file.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(FORM_DATA_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/form-data.d.ts,$(TYPES_FILES))
+endif
 ifneq ($(EVENT_TARGET_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/event-target.d.ts,$(TYPES_FILES))
 endif
 ifneq ($(DOM_EXCEPTION_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/dom-exception.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(STRUCTURED_CLONE_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/structured-clone.d.ts,$(TYPES_FILES))
 endif
 ifneq ($(ABORT_SIGNAL_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/abort-signal.d.ts,$(TYPES_FILES))
@@ -2490,7 +2621,17 @@ INCLUDES := -I$(INCDIR) -I$(QJS_DIR) -I$(LUA_DIR) -I$(KEEL_INC) -I$(KEEL_DIR)/in
 # manual, "Canceling Rules"). Removing stale objects is simpler and
 # doesn't require touching every recipe.
 BUILD_FINGERPRINT := \
+  TEXT_ENCODER=$(HL_ENABLE_TEXT_ENCODER)|\
+  TEXT_DECODER=$(HL_ENABLE_TEXT_DECODER)|\
+  FETCH=$(HL_ENABLE_FETCH)|\
+  HEADERS=$(HL_ENABLE_HEADERS)|\
+  URL_SEARCH_PARAMS=$(HL_ENABLE_URL_SEARCH_PARAMS)|\
+  URL=$(HL_ENABLE_URL)|\
+  BLOB=$(HL_ENABLE_BLOB)|\
+  FILE=$(HL_ENABLE_FILE)|\
+  FORM_DATA=$(HL_ENABLE_FORM_DATA)|\
   EVENT_TARGET=$(HL_ENABLE_EVENT_TARGET)|\
+  STRUCTURED_CLONE=$(HL_ENABLE_STRUCTURED_CLONE)|\
   DOM_EXCEPTION=$(HL_ENABLE_DOM_EXCEPTION)|\
   ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
   READABLE_STREAM=$(HL_ENABLE_READABLE_STREAM)|\
@@ -2614,6 +2755,7 @@ $(shell test "$$(cat $(BUILD_CONFIG_FILE) 2>/dev/null)" = "$(BUILD_FINGERPRINT)"
           $(BUILDDIR)/compiler.o $(BUILDDIR)/obj_emit.o $(BUILDDIR)/linker_system.o $(BUILDDIR)/linker_lld.o $(BUILDDIR)/linker_zig.o $(BUILDDIR)/bundled_objs.o \
           $(BUILDDIR)/hull_alloc.o $(BUILDDIR)/hull_async.o $(BUILDDIR)/hull_compress.o \
           $(BUILDDIR)/worker_db.o $(BUILDDIR)/worker_wasm.o $(BUILDDIR)/worker_gpu.o \
+          $(TYPES_REGISTRY_C) $(TYPES_REGISTRY_O) \
           $(BUILDDIR)/stdlib_registry.o $(BUILDDIR)/app_entries_default.o \
           $(BUILDDIR)/stdlib_lua_registry.o $(BUILDDIR)/stdlib_js_registry.o \
           $(BUILDDIR)/stdlib_toolchain_registry.o $(BUILDDIR)/runtime_toolchain_registry.o \
@@ -3349,10 +3491,47 @@ $(BUILDDIR)/async_%.o: $(SRCDIR)/hull/async/%.c | $(BUILDDIR)
 $(BUILDDIR)/net_%.o: $(SRCDIR)/hull/net/%.c | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
+ifeq ($(FETCH_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/fetch_boot.h
+$(BUILDDIR)/fetch_boot.h: $(SRCDIR)/hull/runtime/js/fetch.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char fetch_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(HEADERS_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/headers_boot.h
+$(BUILDDIR)/headers_boot.h: $(SRCDIR)/hull/runtime/js/headers.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char headers_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+WEB_BOOT := $(SRCDIR)/hull/runtime/js/web
+WEB_PARTS := $(WEB_BOOT)/start.js $(WEB_BOOT)/url_search_params.js $(if $(filter 1,$(URL_ENABLED)),$(WEB_BOOT)/url.js) $(WEB_BOOT)/end.js
+ifeq ($(URL_SEARCH_PARAMS_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/web_boot.h
+$(BUILDDIR)/web_boot.h: $(WEB_PARTS) $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char web_boot[] = {'; cat $(WEB_PARTS) | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(BLOB_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/blob_boot.h
+$(BUILDDIR)/blob_boot.h: $(SRCDIR)/hull/runtime/js/blob.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char blob_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(FILE_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/file_boot.h
+$(BUILDDIR)/file_boot.h: $(SRCDIR)/hull/runtime/js/file.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char file_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(FORM_DATA_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/form_data_boot.h
+$(BUILDDIR)/form_data_boot.h: $(SRCDIR)/hull/runtime/js/form_data.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char form_data_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
 ifeq ($(EVENT_TARGET_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/event_target_boot.h
 $(BUILDDIR)/event_target_boot.h: $(SRCDIR)/hull/runtime/js/event_target.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char event_target_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(STRUCTURED_CLONE_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/structured_clone_boot.h
+$(BUILDDIR)/structured_clone_boot.h: $(SRCDIR)/hull/runtime/js/structured_clone.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char structured_clone_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 ifeq ($(DOM_EXCEPTION_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/dom_exception_boot.h

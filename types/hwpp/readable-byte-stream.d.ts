@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Experimental default-reader byte-stream increment; BYOB follows separately. */
+/** Experimental byte-stream and BYOB profile; byte tee remains separate. */
 interface ReadableByteStreamController {
-    readonly byobRequest: null;
+    readonly byobRequest: ReadableStreamBYOBRequest | null;
     readonly desiredSize: number | null;
     close(): void;
     enqueue(chunk: ArrayBufferView): void;
     error(reason?: unknown): void;
 }
+interface ReadableStreamBYOBRequest {
+    readonly view: Uint8Array | null;
+    respond(bytesWritten: number): void;
+    respondWithNewView(view: ArrayBufferView): void;
+}
+declare var ReadableStreamBYOBRequest: {
+    readonly prototype: ReadableStreamBYOBRequest;
+};
 interface ReadableStreamBYOBReader {
     readonly closed: Promise<void>;
     cancel(reason?: unknown): Promise<void>;
@@ -23,6 +31,7 @@ declare var ReadableByteStreamController: {
 };
 interface ReadableStreamByteSource {
     type: 'bytes';
+    autoAllocateChunkSize?: number;
     start?(controller: ReadableByteStreamController): void | PromiseLike<void>;
     pull?(controller: ReadableByteStreamController): void | PromiseLike<void>;
     cancel?(reason?: unknown): void | PromiseLike<void>;
