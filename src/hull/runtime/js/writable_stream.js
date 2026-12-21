@@ -155,7 +155,8 @@
             finishErroring(stream);
             return;
         }
-        observeCleanup(Promise.resolve(result), () => {
+        const operation = Promise.resolve(result);
+        observeCleanup(operation, () => {
             state.inFlight = null;
             state.queue.shift();
             if (entry.close) {
@@ -172,7 +173,8 @@
             state.total = Math.max(0, state.total - entry.size);
             resolve(entry.completion, undefined);
             updateBackpressure(stream);
-            advance(stream);
+            if (ownerFailed(control.owner))
+                startErroring(stream, new Error("WritableStream sink owner abandoned"));
         }, error => {
             state.inFlight = null;
             state.queue.shift();
@@ -185,6 +187,9 @@
             startErroring(stream, error);
             finishErroring(stream);
         });
+        /* Cleanup runs under tag zero. The next sink algorithm must remain
+         * a reaction of the creating run, and is dropped if it abandons. */
+        operation.then(() => advance(stream), () => {});
     }
     function close(stream) {
         const state = streamState(stream);
@@ -336,16 +341,18 @@
             let result;
             try { result = start ? start.call(source, controller) : undefined; }
             catch (error) { startErroring(this, error); throw error; }
-            observeCleanup(Promise.resolve(result), () => {
+            const operation = Promise.resolve(result);
+            observeCleanup(operation, () => {
                 const state = streamState(this);
                 state.started = true;
                 if (ownerFailed(control.owner))
                     startErroring(this, new Error("WritableStream sink owner abandoned"));
-                else advance(this);
             }, error => {
                 streamState(this).started = true;
                 startErroring(this, error);
             });
+            /* The cleanup observer cannot invoke application sink methods. */
+            operation.then(() => advance(this), () => {});
         }
         get locked() { return streamState(this).writer !== null; }
         abort(reason) {
