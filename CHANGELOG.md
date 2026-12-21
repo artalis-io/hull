@@ -33,6 +33,16 @@ release-artifact layout).
   with no reader (a 404, a WebSocket upgrade path, a middleware-only path) is read and discarded up
   to the raised limit before its answer; on macOS, a failed registration of the interrupt pipe followed by
   a signal makes the loop spin until exit (Keel's failed-add correction is next on its main).
+### Fixed
+- **`hull agent validate` checks files with imports, and TypeScript.** QuickJS resolves every
+  imported module even for a compile-only check, and validate's runtime had no module loader, so
+  any JavaScript file with an `import` - every app - failed with "could not load module". Each
+  import now resolves to an empty module, so the file is checked in isolation (its syntax, not
+  its imports' exports). `.ts` and `.mts` files, refused before as an unknown extension, are erased
+  by the same TypeScript frontend as `hull agent inspect` and then checked as JavaScript, with the
+  sandbox pattern scan; a construct the erasure refuses, or a syntax error, fails with its line and
+  column in the TypeScript file. The MCP `hull_validate` tool gets the same. A build without the
+  JavaScript frontend answers that TypeScript needs it.
 
 ### Security
 - **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check
