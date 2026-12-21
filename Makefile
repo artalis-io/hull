@@ -1283,6 +1283,11 @@ ifeq ($(HL_ENABLE_ABORT_SIGNAL),1)
   endif
   CFLAGS += -DHL_ENABLE_ABORT_SIGNAL
 endif
+HL_ENABLE_READABLE_STREAM ?= 0
+READABLE_STREAM_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_READABLE_STREAM)))
+ifeq ($(HL_ENABLE_READABLE_STREAM),1)
+  CFLAGS += -DHL_ENABLE_READABLE_STREAM
+endif
 
 # JS runtime sources
 JS_RT_SRCS := $(wildcard $(SRCDIR)/hull/runtime/js/*.c)
@@ -1905,6 +1910,9 @@ endif
 ifneq ($(ABORT_SIGNAL_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/abort-signal.d.ts,$(TYPES_FILES))
 endif
+ifneq ($(READABLE_STREAM_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/readable-stream.d.ts,$(TYPES_FILES))
+endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
 define TYPES_RULE
@@ -2391,6 +2399,7 @@ BUILD_FINGERPRINT := \
   EVENT_TARGET=$(HL_ENABLE_EVENT_TARGET)|\
   DOM_EXCEPTION=$(HL_ENABLE_DOM_EXCEPTION)|\
   ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
+  READABLE_STREAM=$(HL_ENABLE_READABLE_STREAM)|\
   HTTP_SERVER=$(HL_ENABLE_HTTP_SERVER)|\
   HTTP_CLIENT=$(HL_ENABLE_HTTP_CLIENT)|\
   DB=$(HL_ENABLE_DB)|\
@@ -3252,6 +3261,11 @@ ifeq ($(ABORT_SIGNAL_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/abort_signal_boot.h
 $(BUILDDIR)/abort_signal_boot.h: $(SRCDIR)/hull/runtime/js/abort_signal.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char abort_signal_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(READABLE_STREAM_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/readable_stream_boot.h
+$(BUILDDIR)/readable_stream_boot.h: $(SRCDIR)/hull/runtime/js/readable_stream.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char readable_stream_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 
 # JS runtime sources

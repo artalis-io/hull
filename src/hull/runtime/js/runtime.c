@@ -26,6 +26,9 @@
 #ifdef HL_ENABLE_ABORT_SIGNAL
 #include "abort_signal_install.h"
 #endif
+#ifdef HL_ENABLE_READABLE_STREAM
+#include "readable_stream_install.h"
+#endif
 #include "mod_buffer.h"   /* hl_js_blob_release */
 
 #include "hull/runtime/js_bytecode_cache.h"
@@ -1386,6 +1389,12 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
 #endif
 #ifdef HL_ENABLE_EVENT_TARGET
     JS_FreeValue(js->ctx, trusted_event_factory);
+#endif
+#ifdef HL_ENABLE_READABLE_STREAM
+    if (hl_js_install_readable_stream(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
 #endif
 
     /* Freeze the standard intrinsics and lock the standard globals - after

@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Experimental standalone default ReadableStream. Native HTTP streaming is separate.
+((ownerTag, ownerFailed) => {
+    "use strict";
+    const streams = new WeakMap();
+    const controllers = new WeakMap();
+    const readers = new WeakMap();
+    const limit = 1024;
+    const deferred = () => {
+        let resolve, reject;
+        const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+        return { promise, resolve, reject };
+    };
+    const streamState = stream => {
+        const state = streams.get(stream);
+        if (!state) throw new TypeError("Invalid ReadableStream receiver");
+        return state;
+    };
+    const controllerState = controller => {
+        const state = controllers.get(controller);
+        if (!state) throw new TypeError("Invalid ReadableStreamDefaultController receiver");
+        return state;
+    };
+    const readerState = reader => {
+        const state = readers.get(reader);
+        if (!state) throw new TypeError("Invalid ReadableStreamDefaultReader receiver");
+        return state;
+    };
+    const object = value => value == null ? {} : Object(value);
+    function finishClose(stream) {
+        const state = streamState(stream);
+        if (state.status !== "readable") return;
+        state.status = "closed";
+        const reader = state.reader && readerState(state.reader);
+        if (reader) {
+            for (const request of reader.requests.splice(0))
+                request.resolve({ value: undefined, done: true });
+            reader.closed.resolve(undefined);
+        }
+    }
+    function errorStream(stream, reason) {
+        const state = streamState(stream);
+        if (state.status !== "readable") return;
+        state.status = "errored";
+        state.error = reason;
+        const controller = controllerState(state.controller);
+        controller.queue.length = 0;
+        controller.total = 0;
+        const reader = state.reader && readerState(state.reader);
+        if (reader) {
+            reader.closed.reject(reason);
+            reader.closed.promise.catch(() => {});
+            for (const request of reader.requests.splice(0)) request.reject(reason);
+        }
+    }
+    function desired(controller) {
+        const state = controllerState(controller);
+        const stream = streamState(state.stream);
+        if (stream.status === "errored") return null;
+        if (stream.status === "closed") return 0;
+        return state.highWaterMark - state.total;
+    }
+    function callPull(controller) {
+        const state = controllerState(controller);
+        const stream = streamState(state.stream);
+        if (stream.status === "readable" && ownerFailed(state.owner)) {
+            errorStream(state.stream, new Error("ReadableStream source owner expired"));
+            return;
+        }
+        if (!state.started || state.closeRequested || stream.status !== "readable") return;
+        const reader = stream.reader && readerState(stream.reader);
+        if ((!reader || reader.requests.length === 0) && desired(controller) <= 0) return;
+        if (state.pulling) { state.pullAgain = true; return; }
+        state.pulling = true;
+        let result;
+        try { result = state.pull ? state.pull.call(state.source, controller) : undefined; }
+        catch (error) { state.pulling = false; errorStream(state.stream, error); return; }
+        Promise.resolve(result).then(() => {
+            state.pulling = false;
+            if (state.pullAgain) { state.pullAgain = false; callPull(controller); }
+        }, error => { state.pulling = false; errorStream(state.stream, error); });
+    }
+    function cancel(stream, reason) {
+        const state = streamState(stream);
+        state.disturbed = true;
+        if (state.status === "closed") return Promise.resolve(undefined);
+        if (state.status === "errored") return Promise.reject(state.error);
+        const controller = controllerState(state.controller);
+        controller.queue.length = 0;
+        controller.total = 0;
+        finishClose(stream);
+        if (ownerFailed(controller.owner)) return Promise.resolve(undefined);
+        try {
+            return Promise.resolve(controller.cancel
+                ? controller.cancel.call(controller.source, reason) : undefined)
+                .then(() => undefined);
+        } catch (error) { return Promise.reject(error); }
+    }
+    class ReadableStreamDefaultController {
+        constructor() { throw new TypeError("Illegal constructor"); }
+        get desiredSize() { return desired(this); }
+        close() {
+            const state = controllerState(this);
+            const stream = streamState(state.stream);
+            if (stream.status !== "readable" || state.closeRequested)
+                throw new TypeError("Stream is not open");
+            state.closeRequested = true;
+            if (state.queue.length === 0) finishClose(state.stream);
+        }
+        enqueue(chunk) {
+            const state = controllerState(this);
+            const stream = streamState(state.stream);
+            if (stream.status !== "readable" || state.closeRequested)
+                throw new TypeError("Stream is not open");
+            const reader = stream.reader && readerState(stream.reader);
+            if (reader && reader.requests.length) {
+                reader.requests.shift().resolve({ value: chunk, done: false });
+            } else {
+                let size;
+                try { size = state.size ? Number(state.size(chunk)) : 1; }
+                catch (error) { errorStream(state.stream, error); throw error; }
+                if (!Number.isFinite(size) || size < 0) {
+                    const error = new RangeError("Invalid chunk size");
+                    errorStream(state.stream, error);
+                    throw error;
+                }
+                if (state.queue.length >= limit) {
+                    const error = new RangeError("ReadableStream queue capacity exceeded");
+                    errorStream(state.stream, error);
+                    throw error;
+                }
+                state.queue.push({ chunk, size });
+                state.total += size;
+            }
+            callPull(this);
+        }
+        error(reason) { errorStream(controllerState(this).stream, reason); }
+    }
+    class ReadableStreamDefaultReader {
+        constructor(stream) {
+            if (arguments.length === 0) throw new TypeError("Stream is required");
+            const state = streamState(stream);
+            if (state.reader) throw new TypeError("Stream is locked");
+            const closed = deferred();
+            readers.set(this, { stream, requests: [], closed });
+            state.reader = this;
+            if (state.status === "closed") closed.resolve(undefined);
+            else if (state.status === "errored") {
+                closed.reject(state.error);
+                closed.promise.catch(() => {});
+            }
+        }
+        get closed() { return readerState(this).closed.promise; }
+        cancel(reason) {
+            const state = readerState(this);
+            if (!state.stream) return Promise.reject(new TypeError("Reader was released"));
+            return cancel(state.stream, reason);
+        }
+        read() {
+            const state = readerState(this);
+            if (!state.stream) return Promise.reject(new TypeError("Reader was released"));
+            const stream = streamState(state.stream);
+            stream.disturbed = true;
+            if (stream.status === "closed")
+                return Promise.resolve({ value: undefined, done: true });
+            if (stream.status === "errored") return Promise.reject(stream.error);
+            const controller = controllerState(stream.controller);
+            if (controller.queue.length) {
+                const entry = controller.queue.shift();
+                controller.total = Math.max(0, controller.total - entry.size);
+                if (controller.closeRequested && controller.queue.length === 0)
+                    finishClose(state.stream);
+                else callPull(stream.controller);
+                return Promise.resolve({ value: entry.chunk, done: false });
+            }
+            if (state.requests.length >= limit)
+                return Promise.reject(new RangeError("ReadableStream read capacity exceeded"));
+            const request = deferred();
+            state.requests.push(request);
+            callPull(stream.controller);
+            return request.promise;
+        }
+        releaseLock() {
+            const state = readerState(this);
+            if (!state.stream) return;
+            const stream = streamState(state.stream);
+            const error = new TypeError("Reader was released");
+            for (const request of state.requests.splice(0)) request.reject(error);
+            stream.reader = null;
+            state.stream = null;
+            state.closed.reject(error);
+            state.closed.promise.catch(() => {});
+            if (stream.status !== "readable") {
+                state.closed = deferred();
+                state.closed.reject(error);
+                state.closed.promise.catch(() => {});
+            }
+        }
+    }
+    class ReadableStream {
+        constructor(underlyingSource = {}, strategy = {}) {
+            if (underlyingSource === null) throw new TypeError("Underlying source is null");
+            const source = object(underlyingSource);
+            const settings = object(strategy);
+            const sourceType = source.type;
+            if (sourceType !== undefined) {
+                const type = String(sourceType);
+                if (type !== "bytes") throw new TypeError("Invalid ReadableStream source type");
+                throw new RangeError("Byte ReadableStreams are unsupported");
+            }
+            const size = settings.size;
+            if (size !== undefined && typeof size !== "function")
+                throw new TypeError("Strategy size must be callable");
+            const highWaterMark = settings.highWaterMark === undefined
+                ? 1 : Number(settings.highWaterMark);
+            if (Number.isNaN(highWaterMark) || highWaterMark < 0)
+                throw new RangeError("Invalid highWaterMark");
+            const pull = source.pull, cancelAlgorithm = source.cancel;
+            const start = source.start;
+            if (start !== undefined && typeof start !== "function")
+                throw new TypeError("Underlying start must be callable");
+            if (pull !== undefined && typeof pull !== "function")
+                throw new TypeError("Underlying pull must be callable");
+            if (cancelAlgorithm !== undefined && typeof cancelAlgorithm !== "function")
+                throw new TypeError("Underlying cancel must be callable");
+            const controller = Object.create(ReadableStreamDefaultController.prototype);
+            const control = { stream: this, source, queue: [], total: 0,
+                highWaterMark, size, pull, cancel: cancelAlgorithm,
+                owner: ownerTag(),
+                started: false, pulling: false, pullAgain: false, closeRequested: false };
+            controllers.set(controller, control);
+            streams.set(this, { status: "readable", error: undefined, reader: null,
+                controller, disturbed: false });
+            let result;
+            try {
+                if (start !== undefined) result = start.call(source, controller);
+            } catch (error) { errorStream(this, error); throw error; }
+            Promise.resolve(result).then(() => {
+                control.started = true;
+                callPull(controller);
+            }, error => errorStream(this, error));
+        }
+        get locked() { return streamState(this).reader !== null; }
+        cancel(reason) {
+            if (streamState(this).reader) return Promise.reject(new TypeError("Stream is locked"));
+            return cancel(this, reason);
+        }
+        getReader(options = {}) {
+            if (options !== null && typeof options !== "object" &&
+                typeof options !== "function")
+                throw new TypeError("Reader options must be a dictionary");
+            const mode = options == null ? undefined : Object(options).mode;
+            if (mode !== undefined) {
+                String(mode);
+                throw new TypeError("Only default readers are supported");
+            }
+            return new ReadableStreamDefaultReader(this);
+        }
+    }
+    for (const C of [ReadableStream, ReadableStreamDefaultController,
+                     ReadableStreamDefaultReader]) {
+        for (const name of Object.getOwnPropertyNames(C.prototype)) {
+            if (name === "constructor") continue;
+            const descriptor = Object.getOwnPropertyDescriptor(C.prototype, name);
+            Object.defineProperty(C.prototype, name, { ...descriptor, enumerable: true });
+        }
+        Object.defineProperty(C.prototype, Symbol.toStringTag,
+            { value: C.name, configurable: true });
+        Object.defineProperty(globalThis, C.name,
+            { value: C, configurable: true, writable: true });
+    }
+})
