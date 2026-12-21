@@ -354,8 +354,14 @@
                 throw new RangeError("Invalid highWaterMark");
             const pull = source.pull, cancelAlgorithm = source.cancel;
             const start = source.start;
-            if (bytes && source.autoAllocateChunkSize !== undefined)
-                throw new RangeError("Byte auto allocation requires BYOB support");
+            if (bytes) {
+                const autoAllocateChunkSize = source.autoAllocateChunkSize;
+                if (autoAllocateChunkSize !== undefined) {
+                    if (Number(autoAllocateChunkSize) === 0)
+                        throw new TypeError("autoAllocateChunkSize must not be zero");
+                    throw new RangeError("Byte auto allocation requires BYOB support");
+                }
+            }
             if (start !== undefined && typeof start !== "function")
                 throw new TypeError("Underlying start must be callable");
             if (pull !== undefined && typeof pull !== "function")
