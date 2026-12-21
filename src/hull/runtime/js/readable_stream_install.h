@@ -8,6 +8,9 @@
 #ifdef HL_ENABLE_STREAM_PIPE_TO
 #include "stream_pipe_to_boot.h"
 #endif
+#ifdef HL_ENABLE_TRANSFORM_STREAM
+#include "transform_stream_boot.h"
+#endif
 
 static JSValue hl_js_stream_owner_tag(JSContext *ctx, JSValueConst self,
                                       int argc, JSValueConst *args)
@@ -177,5 +180,15 @@ static int hl_js_install_writable_stream(JSContext *ctx, JSValue *ops)
     return hl_js_install_stream_boot(ctx, writable_stream_boot,
                                      sizeof writable_stream_boot,
                                      "<WritableStream>", ops, JS_UNDEFINED);
+}
+#endif
+
+#ifdef HL_ENABLE_TRANSFORM_STREAM
+static int hl_js_install_transform_stream(JSContext *ctx)
+{
+    return hl_js_install_stream_boot(ctx, transform_stream_boot,
+                                     sizeof transform_stream_boot,
+                                     "<TransformStream>", NULL,
+                                     JS_UNDEFINED);
 }
 #endif
