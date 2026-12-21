@@ -21453,6 +21453,23 @@ UTEST(js_readable_owner, foreign_live_run_cannot_use_retained_reader)
     hl_js_run_jobs(&js);
     EXPECT_EQ(eval_int("Number(value==='x' && pulls===1)"), 1);
 }
+
+UTEST(js_readable_owner, foreign_run_cleans_abandoned_source_without_callback)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.cancels=0;globalThis.stream=new ReadableStream({"
+        " cancel(){cancels++}},{highWaterMark:0});1"), 1);
+    hl_js_run_jobs(&js);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    hl_js_run_tag_abandon(&js, owner);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.cleaned=false;stream.cancel('cleanup').then(()=>{cleaned=true});1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(cleaned && cancels===0 && !stream.locked)"), 1);
+}
 #endif
 
 UTEST_MAIN();
