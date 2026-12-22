@@ -1329,6 +1329,32 @@ ifeq ($(HL_ENABLE_STRUCTURED_CLONE),1)
   endif
   CFLAGS += -DHL_ENABLE_STRUCTURED_CLONE
 endif
+HL_ENABLE_WEB_PERFORMANCE ?= 0
+WEB_PERFORMANCE_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_WEB_PERFORMANCE)))
+ifeq ($(WEB_PERFORMANCE_ENABLED),1)
+  CFLAGS += -DHL_ENABLE_WEB_PERFORMANCE
+endif
+HL_ENABLE_WEB_BASE64 ?= 0
+WEB_BASE64_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_WEB_BASE64)))
+ifeq ($(WEB_BASE64_ENABLED),1)
+  ifneq ($(DOM_EXCEPTION_ENABLED),1)
+    $(error web_base64 requires DOMException)
+  endif
+  CFLAGS += -DHL_ENABLE_WEB_BASE64
+endif
+HL_ENABLE_WEB_CRYPTO ?= 0
+WEB_CRYPTO_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_WEB_CRYPTO)))
+ifeq ($(WEB_CRYPTO_ENABLED),1)
+  ifneq ($(DOM_EXCEPTION_ENABLED),1)
+    $(error web_crypto requires DOMException)
+  endif
+  CFLAGS += -DHL_ENABLE_WEB_CRYPTO
+endif
+HL_ENABLE_WEB_TIMERS ?= 0
+WEB_TIMERS_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_WEB_TIMERS)))
+ifeq ($(WEB_TIMERS_ENABLED),1)
+  CFLAGS += -DHL_ENABLE_WEB_TIMERS
+endif
 HL_ENABLE_ABORT_SIGNAL ?= 0
 ABORT_SIGNAL_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_ABORT_SIGNAL)))
 ifeq ($(HL_ENABLE_ABORT_SIGNAL),1)
@@ -2067,6 +2093,18 @@ $(STDLIB_JS_CLI_TEST_REGISTRY_O): $(STDLIB_JS_CLI_TEST_REGISTRY_C) | $(BUILDDIR)
 # feature archive, so a built app carries none of it. `hull types` reads it
 # through tool.types_files() (tool_orchestration.c, weak empty default).
 TYPES_FILES := $(shell find types -name '*.d.ts' 2>/dev/null | LC_ALL=C sort)
+ifneq ($(WEB_PERFORMANCE_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/web-performance.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(WEB_BASE64_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/web-base64.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(WEB_CRYPTO_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/web-crypto.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(WEB_TIMERS_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/web-timers.d.ts,$(TYPES_FILES))
+endif
 ifneq ($(TEXT_ENCODER_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/text-encoder.d.ts,$(TYPES_FILES))
 endif
@@ -2643,7 +2681,7 @@ BUILD_FINGERPRINT := \
   EVENT_TARGET=$(HL_ENABLE_EVENT_TARGET)|\
   STRUCTURED_CLONE=$(HL_ENABLE_STRUCTURED_CLONE)|\
   DOM_EXCEPTION=$(HL_ENABLE_DOM_EXCEPTION)|\
-  ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
+  WEB_PERFORMANCE=$(HL_ENABLE_WEB_PERFORMANCE)|WEB_BASE64=$(HL_ENABLE_WEB_BASE64)|WEB_CRYPTO=$(HL_ENABLE_WEB_CRYPTO)|WEB_TIMERS=$(HL_ENABLE_WEB_TIMERS)|ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
   READABLE_STREAM=$(HL_ENABLE_READABLE_STREAM)|\
   READABLE_BYTE_STREAM=$(HL_ENABLE_READABLE_BYTE_STREAM)|\
   READABLE_TEE=$(HL_ENABLE_READABLE_TEE)|\
@@ -3529,6 +3567,26 @@ ifeq ($(HL_ENABLE_WEB_HANDLER),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/web_handler_boot.h
 $(BUILDDIR)/web_handler_boot.h: $(SRCDIR)/hull/runtime/js/web_handler.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char web_handler_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(WEB_PERFORMANCE_ENABLED),1)
+$(BUILDDIR)/js_mod_time.o: $(BUILDDIR)/web_performance_boot.h
+$(BUILDDIR)/web_performance_boot.h: $(SRCDIR)/hull/runtime/js/web_performance.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char web_performance_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(WEB_BASE64_ENABLED),1)
+$(BUILDDIR)/js_mod_encoding.o: $(BUILDDIR)/web_base64_boot.h
+$(BUILDDIR)/web_base64_boot.h: $(SRCDIR)/hull/runtime/js/web_base64.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char web_base64_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(WEB_CRYPTO_ENABLED),1)
+$(BUILDDIR)/js_mod_crypto.o: $(BUILDDIR)/web_crypto_boot.h
+$(BUILDDIR)/web_crypto_boot.h: $(SRCDIR)/hull/runtime/js/web_crypto.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char web_crypto_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(WEB_TIMERS_ENABLED),1)
+$(BUILDDIR)/js_async.o: $(BUILDDIR)/web_timers_boot.h
+$(BUILDDIR)/web_timers_boot.h: $(SRCDIR)/hull/runtime/js/web_timers.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char web_timers_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 ifeq ($(FETCH_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/fetch_boot.h
