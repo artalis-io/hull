@@ -19,6 +19,7 @@
 #include <keel/http_request.h>
 #include <keel/http_response.h>
 
+#include "hull/shared/res_headers.h"  /* hl_res_header_remove */
 #include "log.h"
 
 #include <fcntl.h>
@@ -181,6 +182,9 @@ static int static_head(KlHttpResponse *res, const char *mime)
         log_warn("[hull] static: the response cannot take its safety headers "
                  "(at most %d header fields); answered 500",
                  (int)KL_HTTP_RESPONSE_MAX_HEADERS);
+        /* The file's Content-Type is an application line, which Keel keeps
+         * over the error's own text/plain: drop it first. */
+        hl_res_header_remove(res, "Content-Type");
         (void)kl_http_response_error(res, 500, "Internal Server Error");
         return -1;
     }
