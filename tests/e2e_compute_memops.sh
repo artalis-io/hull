@@ -34,7 +34,14 @@ fail() { FAIL=$((FAIL + 1)); printf "  \033[31mFAIL\033[0m: %s\n" "$1"; }
 skip() { printf "  \033[33mSKIP\033[0m: %s\n" "$1"; }
 finish() { echo ""; echo "compute-memops: ${PASS} passed, ${FAIL} failed"; [ "$FAIL" -eq 0 ]; exit $?; }
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"; PID=""
+# The server under test is stopped on every exit path (a failure, an
+# interrupt), not only after its checks.
+stop_server() {
+    if [ -n "$PID" ]; then kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null || true; PID=""; fi
+}
+trap 'stop_server; rm -rf "$TMP"' EXIT
+trap 'exit 1' INT TERM
 APP="$TMP/app"; mkdir -p "$APP"
 
 # Scaffold via the real `hull compute new` (installs the canonical header), then
@@ -109,11 +116,11 @@ EOF
 
 # ── 3. Interpreter run ──
 PORT=$((19600 + $$ % 300))
-( cd "$APP" && "$HULL" app.lua -p "$PORT" --no-sandbox -l debug >"$TMP/interp.log" 2>&1 ) &
+( cd "$APP" && exec "$HULL" app.lua -p "$PORT" --no-sandbox -l debug >"$TMP/interp.log" 2>&1 ) &
 PID=$!; sleep 2
 if ! kill -0 $PID 2>/dev/null; then fail "interpreter: server failed to start"; cat "$TMP/interp.log"; else
     resp="$(curl -s --max-time 6 "http://127.0.0.1:$PORT/check")"
-    kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
+    stop_server
     case "$resp" in
         *'"ok":7'*'"total":7'* | *'"total":7'*'"ok":7'*)
             pass "interpreter: all cases correct (memmove both dirs/identical/zero, misaligned memcpy/memset, compiler-generated)";;
@@ -137,12 +144,12 @@ elif [ ! -x "$BIN" ]; then
 else
     printf '%s' "$aot_build" | grep -q "AOT compute/memops.wasm" && pass "hull build AOT-compiled memops" || fail "no AOT for memops"
     PORT=$((19900 + $$ % 300))
-    ( cd "$APP" && "$BIN" -p "$PORT" -l debug >"$TMP/aot.log" 2>&1 ) &
+    ( cd "$APP" && exec "$BIN" -p "$PORT" -l debug >"$TMP/aot.log" 2>&1 ) &
     PID=$!; sleep 2
     if ! kill -0 $PID 2>/dev/null; then fail "AOT: binary failed to start"; cat "$TMP/aot.log"; else
         # Load is lazy on the first compute.call, so hit the route first.
         resp="$(curl -s --max-time 6 "http://127.0.0.1:$PORT/check")"
-        kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
+        stop_server
         if grep -qE "cached module 'memops' \(abi=[0-9]+, aot=1" "$TMP/aot.log"; then
             pass "memops loaded as AOT (aot=1), not interpreter fallback"
         else
