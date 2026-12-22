@@ -38,6 +38,11 @@ typedef JSValue (*HlJsPushResultFn)(JSContext *ctx, void *driver);
 
 typedef struct HlJsAsyncCont HlJsAsyncCont;
 
+#ifdef HL_ENABLE_WEB_TIMERS
+static void web_timer_park(HlJS *js);
+static void web_timer_resume(HlJS *js, int32_t id);
+#endif
+
 struct HlJsAsyncCont {
     HlAsyncCont       base;         /* vtable - must be first member */
     HlJsRunLink       link;         /* second: the HlJsContHead layout */
@@ -59,6 +64,9 @@ struct HlJsAsyncCont {
     HlReqLife        *life;         /* the handler's request life (ref held) */
     int               attached;     /* counted in life->attached */
     int               cli_main;     /* made by app.main's own code */
+#ifdef HL_ENABLE_WEB_TIMERS
+    int32_t           web_wake_id;
+#endif
     int               run_kind;     /* HlRunKind of the run that made it */
 };
 
@@ -632,6 +640,9 @@ int hl_js_entry_park(HlJS *js, JSValue ret, int *state)
 #ifdef HL_ENABLE_HTTP_SERVER   /* body reads exist only with the server */
     if (js->last_async_cont)
         (void)hl_js_drop_unwaited_read(js, js->active_life, NULL, 0);
+#endif
+#ifdef HL_ENABLE_WEB_TIMERS
+    web_timer_park(js);
 #endif
     if (!js->last_async_cont) {
         /* Waiting on a promise Hull does not drive: the entry ends now, but
@@ -1211,7 +1222,16 @@ static void js_async_resume_body(HlAsyncCont *self, void *driver)
 
     /* Drain microtasks - this continues the handler past the await */
     if (!aborted) {
+#ifdef HL_ENABLE_WEB_TIMERS
+        if (conn && jc->web_wake_id)
+            web_timer_resume(js, jc->web_wake_id);
+#endif
         hl_js_run_jobs(js);
+#ifdef HL_ENABLE_WEB_TIMERS
+        if (was_holder && conn && jc->life && jc->life->attached == 1 &&
+            JS_PromiseState(ctx, jc->link.handler_promise) == JS_PROMISE_PENDING)
+            web_timer_park(js);
+#endif
         /* The drain failed this run (hl_js_run_txn_hold_end): its later
          * jobs were dropped. It ends here as one that waited holding a
          * transaction - forced to failure below, not answered as its code
@@ -1700,6 +1720,9 @@ HlAsyncCont *hl_js_async_cont_create(HlJS *js,
     jc->base.destroy             = hl_js_async_destroy;
     jc->base.set_handler_promise = hl_js_async_cont_set_handler_promise_impl;
     jc->base.due    = &js->base.due;
+#ifdef HL_ENABLE_WEB_TIMERS
+    jc->web_wake_id = 0;
+#endif
     jc->js          = js;
     jc->resolve     = resolve;
     jc->reject      = reject;
@@ -2002,7 +2025,7 @@ typedef struct HlJsTask {
     int              abort_timeout;
 #ifdef HL_ENABLE_WEB_TIMERS
     int32_t web_id, period;
-    uint64_t web_owner;
+    uint64_t web_owner, web_due;
     HlAsyncTeardown track;
 #endif
 } HlJsTask;
@@ -2099,6 +2122,7 @@ static void js_task_fire_impl(void *user)
         fn = JS_DupValue(ctx, fn);
         t->timer_id = 0;
         if (t->period && !js->base.shutting_down) {
+            t->web_due = hl_async_backend()->monotonic_ms() + (uint64_t)t->period;
             t->timer_id = hl_async_backend()->timer_add(js->base.async_ctx,
                 (uint64_t)t->period, js_task_fire, t);
             if (!t->timer_id) log_error("[hull:timer] interval rearm refused");
