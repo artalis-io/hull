@@ -82,7 +82,8 @@ static void install_test_js_globals(HlJS *jsp)
         "for (const n of _names) {\n"
         "  try {\n"
         "    const mod = await import('hull:' + n);\n"
-        "    globalThis[n] = mod[n] || mod.default || mod;\n"
+        /* Leave the Web Crypto global intact in opt-in builds. */
+        "    globalThis[n === 'crypto' ? 'nativeCrypto' : n] = mod[n] || mod.default || mod;\n"
         "  } catch (_) { /* not available - skip */ }\n"
         "}\n"
         /* The db module now exposes only connect/default; the test snippets
@@ -11654,7 +11655,7 @@ UTEST(js_audit9, crypto_work_is_charged_to_the_budget)
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     EXPECT_EQ(eval_int(
-        "(() => { try { return crypto.verifyPassword('x', 'pbkdf2:10000000:'"
+        "(() => { try { return nativeCrypto.verifyPassword('x', 'pbkdf2:10000000:'"
         " + '0'.repeat(32) + ':' + '0'.repeat(64)) ? 1 : 2; }"
         " catch (e) { return 3; } })()"), -9999);
     clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -11667,7 +11668,7 @@ UTEST(js_audit9, crypto_work_is_charged_to_the_budget)
     hl_js_reset_request(&js);
     EXPECT_EQ(eval_int(
         "(() => { const s = 'x'.repeat(1 << 20); let n = 0;"
-        " try { for (let i = 0; i < 1000; i++) { crypto.sha256(s); n++; } }"
+        " try { for (let i = 0; i < 1000; i++) { nativeCrypto.sha256(s); n++; } }"
         " catch (e) {} return n; })()"), -9999);
     EXPECT_EQ(js.budget_tripped, 1);
 
@@ -11677,7 +11678,7 @@ UTEST(js_audit9, crypto_work_is_charged_to_the_budget)
     js.max_instructions = HL_DEFAULT_INSTRUCTIONS;
     hl_js_reset_request(&js);
     EXPECT_EQ(eval_int(
-        "crypto.verifyPassword('pw', crypto.hashPassword('pw')) ? 1 : 0"), 1);
+        "nativeCrypto.verifyPassword('pw', nativeCrypto.hashPassword('pw')) ? 1 : 0"), 1);
     cleanup_js();
 }
 
@@ -13000,16 +13001,16 @@ UTEST(js_audit10, gc_observers_and_stray_stdlib_modules_are_absent)
 UTEST(js_audit10, public_key_operations_are_charged)
 {
     static const char *const srcs[] = {
-        "for (;;) { globalThis.__a10_n++; crypto.ed25519Keypair(); }",
-        "const k = crypto.ed25519Keypair();"
-        " for (;;) { globalThis.__a10_n++; crypto.ed25519Sign('m', k.secretKey); }",
-        "const k = crypto.ed25519Keypair(); const s = crypto.ed25519Sign('m', k.secretKey);"
-        " for (;;) { globalThis.__a10_n++; crypto.ed25519Verify('m', s, k.publicKey); }",
-        "const a = crypto.x25519Keypair(), b = crypto.x25519Keypair();"
-        " for (;;) { globalThis.__a10_n++; crypto.x25519(a.secretKey, b.publicKey); }",
-        "const a = crypto.boxKeypair(), b = crypto.boxKeypair();"
+        "for (;;) { globalThis.__a10_n++; nativeCrypto.ed25519Keypair(); }",
+        "const k = nativeCrypto.ed25519Keypair();"
+        " for (;;) { globalThis.__a10_n++; nativeCrypto.ed25519Sign('m', k.secretKey); }",
+        "const k = nativeCrypto.ed25519Keypair(); const s = nativeCrypto.ed25519Sign('m', k.secretKey);"
+        " for (;;) { globalThis.__a10_n++; nativeCrypto.ed25519Verify('m', s, k.publicKey); }",
+        "const a = nativeCrypto.x25519Keypair(), b = nativeCrypto.x25519Keypair();"
+        " for (;;) { globalThis.__a10_n++; nativeCrypto.x25519(a.secretKey, b.publicKey); }",
+        "const a = nativeCrypto.boxKeypair(), b = nativeCrypto.boxKeypair();"
         " const n = new Uint8Array(24);"
-        " for (;;) { globalThis.__a10_n++; crypto.box('m', n, b.publicKey, a.secretKey); }",
+        " for (;;) { globalThis.__a10_n++; nativeCrypto.box('m', n, b.publicKey, a.secretKey); }",
     };
     for (size_t i = 0; i < sizeof srcs / sizeof srcs[0]; i++) {
         init_js();
@@ -13039,25 +13040,25 @@ UTEST(js_audit34, ed25519_refuses_a_message_past_the_heap_limit)
 {
     init_js();
     ASSERT_TRUE(js_initialized);
-    EXPECT_EQ(eval_int("(() => { globalThis.K = crypto.ed25519Keypair();"
+    EXPECT_EQ(eval_int("(() => { globalThis.K = nativeCrypto.ed25519Keypair();"
                        " globalThis.BIG = new Uint8Array(2 * 1024 * 1024);"
-                       " globalThis.S = crypto.ed25519Sign(BIG, K.secretKey);"
+                       " globalThis.S = nativeCrypto.ed25519Sign(BIG, K.secretKey);"
                        " globalThis.AK = new Uint8Array(32);"
-                       " return crypto.ed25519Verify(BIG, S, K.publicKey) ? 1 : 0; })()"), 1);
+                       " return nativeCrypto.ed25519Verify(BIG, S, K.publicKey) ? 1 : 0; })()"), 1);
     size_t saved = js.max_heap_bytes;
     js.max_heap_bytes = 1024 * 1024;   /* the field only: BIG already exists */
-    char *r = eval_str("(() => { try { crypto.ed25519Verify(BIG, S, K.publicKey); }"
+    char *r = eval_str("(() => { try { nativeCrypto.ed25519Verify(BIG, S, K.publicKey); }"
                        " catch (e) { return String(e.message); } return 'no throw'; })()");
     EXPECT_TRUE(r && strstr(r, "heap limit") != NULL);
     if (r && !strstr(r, "heap limit")) printf("  got: %s\n", r);
     free(r);
-    r = eval_str("(() => { try { crypto.ed25519Sign(BIG, K.secretKey); }"
+    r = eval_str("(() => { try { nativeCrypto.ed25519Sign(BIG, K.secretKey); }"
                  " catch (e) { return String(e.message); } return 'no throw'; })()");
     EXPECT_TRUE(r && strstr(r, "heap limit") != NULL);
     free(r);
     /* auth streams the message: no copy, so no refusal. */
-    EXPECT_EQ(eval_int("(() => { const t = crypto.auth(BIG, AK);"
-                       " return crypto.authVerify(t, BIG, AK) ? 1 : 0; })()"), 1);
+    EXPECT_EQ(eval_int("(() => { const t = nativeCrypto.auth(BIG, AK);"
+                       " return nativeCrypto.authVerify(t, BIG, AK) ? 1 : 0; })()"), 1);
     js.max_heap_bytes = saved;
     cleanup_js();
 }
@@ -13163,7 +13164,7 @@ UTEST(js_audit11, rsa_verify_is_charged_by_the_key)
     EXPECT_EQ(eval_int(
         "(() => { const pem = 'A'.repeat(300), sig = 's'.repeat(1024);"
         " for (let i = 0; i < 100; i++)"
-        "   if (crypto.verify('RS256', pem, 'm', sig)) return 2;"
+        "   if (nativeCrypto.verify('RS256', pem, 'm', sig)) return 2;"
         " return 1; })()"), 1);
     EXPECT_EQ(js.budget_tripped, 0);
     /* An oversized signature is false and costs nothing beyond its data.
@@ -13176,13 +13177,13 @@ UTEST(js_audit11, rsa_verify_is_charged_by_the_key)
     EXPECT_EQ(eval_int(
         "(() => { const pem = 'A'.repeat(20000), sig = 's'.repeat(4096);"
         " for (let i = 0; i < 100; i++)"
-        "   if (crypto.verify('PS256', pem, 'm', sig)) return 2;"
+        "   if (nativeCrypto.verify('PS256', pem, 'm', sig)) return 2;"
         " return 1; })()"), 1);
     EXPECT_EQ(js.budget_tripped, 0);
     /* A long key with a signature its length is still charged in full. */
     hl_js_reset_request(&js);
     EXPECT_EQ(eval_int(
-        "crypto.verify('RS256', 'A'.repeat(2000), 'm', 's'.repeat(1024)) ? 1 : 0"),
+        "nativeCrypto.verify('RS256', 'A'.repeat(2000), 'm', 's'.repeat(1024)) ? 1 : 0"),
         -9999);
     EXPECT_EQ(js.budget_tripped, 1);
 }
@@ -15961,14 +15962,14 @@ UTEST(js_audit27, password_prehash_is_charged)
                        " + ':' + '0'.repeat(64), 1)"), 1);
     js.max_instructions = 3000000;
     hl_js_reset_request(&js);
-    EXPECT_EQ(eval_int("crypto.verifyPassword(PW, ST) ? 1 : 2"), -9999);
+    EXPECT_EQ(eval_int("nativeCrypto.verifyPassword(PW, ST) ? 1 : 2"), -9999);
     EXPECT_EQ(js.budget_tripped, 1);
     /* A short password over the same count fits a budget sized for the
      * derivation's measured time (the binding dispatcher charges the
      * ~100 ms of PBKDF2 at its wall time, past the 1.6M explicit units). */
     js.max_instructions = 30000000;
     hl_js_reset_request(&js);
-    EXPECT_EQ(eval_int("crypto.verifyPassword('pw', ST) ? 1 : 2"), 2);
+    EXPECT_EQ(eval_int("nativeCrypto.verifyPassword('pw', ST) ? 1 : 2"), 2);
     EXPECT_EQ(js.budget_tripped, 0);
     js.max_instructions = 0;
     hl_js_reset_request(&js);
@@ -18789,21 +18790,21 @@ UTEST(js_audit41, small_crypto_calls_have_a_floor)
     init_js_with_caps();
     ASSERT_TRUE(js_initialized);
     static const char *const loops[] = {
-        "for (let i = 0; i < 100000; i++) crypto.sha256('');",
-        "for (let i = 0; i < 100000; i++) crypto.sha1('');",
-        "for (let i = 0; i < 100000; i++) crypto.sha512('');",
-        "for (let i = 0; i < 100000; i++) crypto.random(1);",
-        "for (let i = 0; i < 100000; i++) crypto.randomToken(1);",
-        "for (let i = 0; i < 100000; i++) crypto.hmacSha256('', 'k');",
-        "for (let i = 0; i < 100000; i++) crypto.createSha256();",
-        "for (let i = 0; i < 100000; i++) try { crypto.createSha256().digest(); } catch (e) {}",
+        "for (let i = 0; i < 100000; i++) nativeCrypto.sha256('');",
+        "for (let i = 0; i < 100000; i++) nativeCrypto.sha1('');",
+        "for (let i = 0; i < 100000; i++) nativeCrypto.sha512('');",
+        "for (let i = 0; i < 100000; i++) nativeCrypto.random(1);",
+        "for (let i = 0; i < 100000; i++) nativeCrypto.randomToken(1);",
+        "for (let i = 0; i < 100000; i++) nativeCrypto.hmacSha256('', 'k');",
+        "for (let i = 0; i < 100000; i++) nativeCrypto.createSha256();",
+        "for (let i = 0; i < 100000; i++) try { nativeCrypto.createSha256().digest(); } catch (e) {}",
     };
     for (size_t i = 0; i < sizeof loops / sizeof loops[0]; i++)
         EXPECT_EQ_MSG(a10_run_tripped(loops[i], 1000000), 1, loops[i]);
     EXPECT_EQ(a10_run_tripped(
-        "for (let i = 0; i < 1000; i++) { crypto.sha256('x'); crypto.randomToken(16);"
-        "  crypto.hmacSha256('m', 'k');"
-        "  const h = crypto.createSha256(); h.update('x'); h.digest(); }", A10_FITS_LIMIT), 0);
+        "for (let i = 0; i < 1000; i++) { nativeCrypto.sha256('x'); nativeCrypto.randomToken(16);"
+        "  nativeCrypto.hmacSha256('m', 'k');"
+        "  const h = nativeCrypto.createSha256(); h.update('x'); h.digest(); }", A10_FITS_LIMIT), 0);
     cleanup_js_caps();
 }
 

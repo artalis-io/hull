@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Local acceptance probe for the guest notebook, including a real HTTP origin."""
 from concurrent.futures import ThreadPoolExecutor
-from http.client import HTTPConnection
+from http.client import HTTPConnection, IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
@@ -32,7 +32,8 @@ class Upstream(BaseHTTPRequestHandler):
             return
         self.wfile.write(b"x" * 32768)
         time.sleep(.1)
-        self.wfile.write(b"x" * (224 * 1024))
+        if self.server.mode != "truncate":
+            self.wfile.write(b"x" * (224 * 1024))
 
 
 def probe(command):
@@ -80,6 +81,10 @@ def probe(command):
             def read(_):
                 assert json.loads(call("/notes/1")[0])["title"] == "demo"
             read(0)
+            original = cookie
+            cookie = call("/session", b"", status=201)[1]["Set-Cookie"].split(";")[0]
+            call("/notes/1", status=404)
+            cookie = original
             prefix = b'--demo\r\nContent-Disposition: form-data; name="part"; filename="a"\r\n\r\n'
             kind = "multipart/form-data; boundary=demo"
             def upload(n, status):
@@ -101,6 +106,13 @@ def probe(command):
             assert res.read()==b"x"*(256*1024-1)
             metrics["stream_ms"] = round((time.monotonic()-start)*1000,2)
             conn.close()
+            up.mode = "truncate"
+            try:
+                call("/export")
+            except IncompleteRead as err:
+                assert err.partial == b"x" * 32768
+            else:
+                raise AssertionError("upstream truncation was reported as a clean end")
             up.mode = "drop"
             call("/export",status=502)
             up.mode = "stall"
@@ -111,9 +123,24 @@ def probe(command):
             up.mode = "normal"
             read(0)
             metrics["recovered_rss_kib"] = rss()
+            # Deliver SIGTERM while a stream is still open. Finish the origin
+            # response inside the native grace period and check the whole body.
+            conn = HTTPConnection("127.0.0.1", port, timeout=6)
+            conn.request("GET", "/export", headers={"Cookie":cookie})
+            res = conn.getresponse()
+            assert res.status == 200 and res.read(1) == b"x"
+            start = time.monotonic()
+            proc.terminate()
+            try:
+                assert res.read() == b"x" * (256*1024-1)
+            finally:
+                conn.close()
+            assert proc.wait(timeout=10) == 0
+            metrics["drain_ms"] = round((time.monotonic()-start)*1000,2)
             print(json.dumps(metrics),flush=True)
         finally:
-            proc.terminate()
+            if proc.poll() is None:
+                proc.terminate()
             rc = proc.wait(timeout=10)
             up.shutdown()
         assert rc == 0, rc
