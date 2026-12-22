@@ -210,6 +210,7 @@ static void sig_teardown_stop(HlAsyncTeardown *self, HlAsyncBackendCtx *loop)
 
 static void js_req_commit(HlReqLife *life, void *ud)
 {
+    if (!life) return;
     HlJS *js = (HlJS *)ud;
     HlJsReqSig *s = sig_of(life);
 #ifdef HL_ENABLE_WEB_TIMERS
