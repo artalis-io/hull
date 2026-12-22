@@ -3,24 +3,33 @@
 # (KL_HTTP_RESPONSE_MAX_HEADERS, 64) on a real connection, both runtimes.
 #
 #   stream     a handler with 63 headers asks res.stream for 2 more: refused
-#              (raised / thrown) BEFORE the connection is held, so the
-#              handler can still answer with a body.
+#              (raised / thrown) BEFORE the connection is held. A refused
+#              call changes nothing (D1a), so the handler opens the stream
+#              again with no option headers and streams on it, and the 63
+#              headers go out on the stream. In Lua a check made after the
+#              hold would refuse that second open (caught by mutation). In JS
+#              a second open adopts a holder already armed (hl_js_hold_open),
+#              so the order is not visible from app code there; there the
+#              case checks the refusal and that the response stays usable.
 #   redirect   a handler with 64 headers calls res.redirect: refused, and the
 #              status is left as it was (Lua set 302 before the refused
 #              Location; JS added Location first).
 #   droplen    a Content-Length header is still dropped with a WARN, never
-#              raised (Keel's other refusals are not the bound).
+#              raised (Keel's other refusals are not the bound); the WARN is in
+#              the server log.
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 set -u
 HULL="${HULL:-build/hull}"
 case "$HULL" in /*) ;; *) HULL="$(pwd)/$HULL" ;; esac
+. "$(cd "$(dirname "$0")" && pwd)/lib/hull_port.sh"
 W=$(mktemp -d)
 trap 'kill "${SP:-}" 2>/dev/null; rm -rf "$W"' EXIT INT TERM
 cd "$W" || exit 1
 PASSN=0; FAILN=0
 pass() { PASSN=$((PASSN + 1)); echo "  PASS: $1"; }
-fail() { FAILN=$((FAILN + 1)); echo "  FAIL: $1"; echo "    got: $2"; }
+fail() { FAILN=$((FAILN + 1)); echo "  FAIL: $1"; echo "    got: $2"
+         echo "    server log (last 10 lines):"; tail -10 "srv_$RT.log" 2>/dev/null | sed 's/^/      /'; }
 
 cat > app.lua <<'L'
 app.manifest({ modules = { "hull/http-server@1" } })
@@ -28,7 +37,10 @@ local function fill(res, n) for i = 1, n do res:header("X-H" .. i, "v") end end
 app.get("/stream", function(req, res)
     fill(res, 63)
     local ok, err = pcall(function() res:stream({ headers = { ["X-A"] = "1", ["X-B"] = "2" } }) end)
-    res:bytes(ok and "streamed" or ("refused:" .. tostring(err)))
+    if ok then res:bytes("streamed-past-the-bound") return end
+    local s = res:stream({})
+    s:write("refused:" .. tostring(err))
+    s:close()
 end)
 app.get("/redirect", function(req, res)
     fill(res, 64)
@@ -44,12 +56,15 @@ cat > app.js <<'J'
 import { app } from "hull:app";
 app.manifest({ modules: ["hull/http-server@1"] });
 const fill = (res, n) => { for (let i = 1; i <= n; i++) res.header("X-H" + i, "v"); };
-app.get("/stream", (req, res) => {
+app.get("/stream", async (req, res) => {
     fill(res, 63);
-    let out;
-    try { res.stream({ headers: { "X-A": "1", "X-B": "2" } }); out = "streamed"; }
-    catch (e) { out = "refused:" + e.message; }
-    res.bytes(out);
+    let msg;
+    try { res.stream({ headers: { "X-A": "1", "X-B": "2" } }); }
+    catch (e) { msg = e.message; }
+    if (msg === undefined) { res.bytes("streamed-past-the-bound"); return; }
+    const s = res.stream({});
+    await s.write("refused:" + msg);
+    s.close();
 });
 app.get("/redirect", (req, res) => {
     fill(res, 64);
@@ -64,34 +79,48 @@ app.get("/droplen", (req, res) => {
 });
 J
 
-PORT=$(( 23000 + $$ % 15000 ))
-start() {
-    "$HULL" "$1" -p "$PORT" > srv.log 2>&1 &
+start_on() {   # start_on PORT - hull_port_retry's start function ($ENTRY, $RT)
+    "$HULL" "$ENTRY" -p "$1" > "srv_$RT.log" 2>&1 &
     SP=$!
-    i=0
-    while [ $i -lt 50 ]; do
-        curl -s -o /dev/null "http://127.0.0.1:$PORT/none" 2>/dev/null && return 0
-        i=$((i + 1)); sleep 0.1
+    for _ in $(seq 1 40); do
+        grep -q "listening on http://127.0.0.1:$1 " "srv_$RT.log" 2>/dev/null && return 0
+        grep -q 'bind failed' "srv_$RT.log" 2>/dev/null && { wait "$SP" 2>/dev/null; return 2; }
+        kill -0 "$SP" 2>/dev/null || return 1
+        sleep 0.25
     done
+    return 1
 }
-stop() { kill "$SP" 2>/dev/null; wait "$SP" 2>/dev/null; SP=; PORT=$((PORT + 1)); }
+stop() { kill "$SP" 2>/dev/null; wait "$SP" 2>/dev/null; SP=; }
 
-for entry in app.lua app.js; do
-    start "$entry"
-    OUT=$(curl -s -m 10 "http://127.0.0.1:$PORT/stream" -w ' %{http_code}')
+for ENTRY in app.lua app.js; do
+    RT=${ENTRY#app.}
+    if ! hull_port_retry 5 start_on; then
+        fail "$ENTRY: the server did not start" "$(tail -5 "srv_$RT.log" 2>/dev/null)"
+        stop; continue
+    fi
+    PORT=$HULL_PORT
+    OUT=$(curl -s -m 10 -D shdrs "http://127.0.0.1:$PORT/stream" -w ' %{http_code}')
     case "$OUT" in
-        refused:*"cannot take 2 more headers"*" 200") pass "$entry: res.stream past the bound is refused before the hold, the handler answers" ;;
-        *) fail "$entry: res.stream past the bound" "$OUT" ;;
+        refused:*"cannot take 2 more headers"*" 200")
+            if grep -qi '^x-h63: v' shdrs && grep -qi '^transfer-encoding: chunked' shdrs && ! grep -qi '^x-a:' shdrs; then
+                pass "$ENTRY: res.stream past the bound is refused before the hold; a second open streams with the 63 headers"
+            else
+                fail "$ENTRY: the stream after the refusal" "$(tr -d '\r' < shdrs | tr '\n' '|')"
+            fi ;;
+        *) fail "$ENTRY: res.stream past the bound" "$OUT" ;;
     esac
     OUT=$(curl -s -m 10 -D hdrs "http://127.0.0.1:$PORT/redirect" -w ' %{http_code}')
     if [ "$OUT" = "refused 200" ] && ! grep -qi '^location:' hdrs; then
-        pass "$entry: a refused res.redirect leaves the status and adds no Location"
+        pass "$ENTRY: a refused res.redirect leaves the status and adds no Location"
     else
-        fail "$entry: refused res.redirect" "$OUT $(grep -i '^location:' hdrs)"
+        fail "$ENTRY: refused res.redirect" "$OUT $(grep -i '^location:' hdrs)"
     fi
     OUT=$(curl -s -m 10 "http://127.0.0.1:$PORT/droplen" -w ' %{http_code}')
-    [ "$OUT" = "dropped 200" ] && pass "$entry: Content-Length is dropped with a WARN, not raised" \
-        || fail "$entry: Content-Length" "$OUT"
+    if [ "$OUT" = "dropped 200" ] && grep -q 'a header was dropped - Keel refused it' "srv_$RT.log"; then
+        pass "$ENTRY: Content-Length is dropped with a WARN, not raised"
+    else
+        fail "$ENTRY: Content-Length" "$OUT"
+    fi
     stop
 done
 
