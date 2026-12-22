@@ -5,6 +5,12 @@
 #ifdef HL_ENABLE_WRITABLE_STREAM
 #include "writable_stream_boot.h"
 #endif
+#ifdef HL_ENABLE_STREAM_PIPE_TO
+#include "stream_pipe_to_boot.h"
+#endif
+#ifdef HL_ENABLE_TRANSFORM_STREAM
+#include "transform_stream_boot.h"
+#endif
 
 static JSValue hl_js_stream_owner_tag(JSContext *ctx, JSValueConst self,
                                       int argc, JSValueConst *args)
@@ -112,7 +118,8 @@ static JSValue hl_js_stream_observe_cleanup(JSContext *ctx, JSValueConst self,
 }
 
 static int hl_js_install_stream_boot(JSContext *ctx, const unsigned char *boot,
-                                    size_t size, const char *filename)
+                                    size_t size, const char *filename,
+                                    JSValue *out, JSValueConst extra)
 {
     JSValue init = JS_Eval(ctx, (const char *)boot, size - 1,
                              filename, JS_EVAL_TYPE_GLOBAL);
@@ -123,33 +130,71 @@ static int hl_js_install_stream_boot(JSContext *ctx, const unsigned char *boot,
                                      "streamOwnerFailed", 1);
     JSValue cleanup = JS_NewCFunction(ctx, hl_js_stream_observe_cleanup,
                                       "streamObserveCleanup", 2);
-    JSValue args[3] = { tag, failed, cleanup };
+    JSValueConst args[4] = { tag, failed, cleanup, extra };
     JSValue result = JS_IsException(tag) || JS_IsException(failed) ||
                      JS_IsException(cleanup)
-                       ? JS_EXCEPTION : JS_Call(ctx, init, JS_UNDEFINED, 3, args);
+                       ? JS_EXCEPTION : JS_Call(ctx, init, JS_UNDEFINED,
+                                                 JS_IsUndefined(extra) ? 3 : 4,
+                                                 args);
     JS_FreeValue(ctx, tag);
     JS_FreeValue(ctx, failed);
     JS_FreeValue(ctx, cleanup);
     JS_FreeValue(ctx, init);
     int threw = JS_IsException(result);
-    JS_FreeValue(ctx, result);
+    if (out && !threw) *out = result;
+    else JS_FreeValue(ctx, result);
     return threw ? -1 : 0;
 }
 
 #ifdef HL_ENABLE_READABLE_STREAM
-static int hl_js_install_readable_stream(JSContext *ctx)
+static int hl_js_install_readable_stream(JSContext *ctx, JSValue *ops)
 {
     return hl_js_install_stream_boot(ctx, readable_stream_boot,
                                      sizeof readable_stream_boot,
-                                     "<ReadableStream>");
+                                     "<ReadableStream>", ops, JS_UNDEFINED);
+}
+#endif
+
+#ifdef HL_ENABLE_STREAM_PIPE_TO
+static int hl_js_install_stream_pipe_to(JSContext *ctx, JSValueConst readable_ops,
+                                        JSValueConst writable_ops)
+{
+    JSValue ops = JS_NewArray(ctx);
+    if (JS_IsException(ops)) return -1;
+    if (JS_SetPropertyUint32(ctx, ops, 0, JS_DupValue(ctx, readable_ops)) < 0 ||
+        JS_SetPropertyUint32(ctx, ops, 1, JS_DupValue(ctx, writable_ops)) < 0) {
+        JS_FreeValue(ctx, ops);
+        return -1;
+    }
+#ifdef HL_ENABLE_STREAM_PIPE_THROUGH
+    if (JS_SetPropertyUint32(ctx, ops, 2, JS_TRUE) < 0) {
+        JS_FreeValue(ctx, ops);
+        return -1;
+    }
+#endif
+    int rc = hl_js_install_stream_boot(ctx, stream_pipe_to_boot,
+                                       sizeof stream_pipe_to_boot,
+                                       "<ReadableStream.pipeTo>", NULL, ops);
+    JS_FreeValue(ctx, ops);
+    return rc;
 }
 #endif
 
 #ifdef HL_ENABLE_WRITABLE_STREAM
-static int hl_js_install_writable_stream(JSContext *ctx)
+static int hl_js_install_writable_stream(JSContext *ctx, JSValue *ops)
 {
     return hl_js_install_stream_boot(ctx, writable_stream_boot,
                                      sizeof writable_stream_boot,
-                                     "<WritableStream>");
+                                     "<WritableStream>", ops, JS_UNDEFINED);
+}
+#endif
+
+#ifdef HL_ENABLE_TRANSFORM_STREAM
+static int hl_js_install_transform_stream(JSContext *ctx)
+{
+    return hl_js_install_stream_boot(ctx, transform_stream_boot,
+                                     sizeof transform_stream_boot,
+                                     "<TransformStream>", NULL,
+                                     JS_UNDEFINED);
 }
 #endif
