@@ -24,7 +24,8 @@ HULL="${HULL:-build/hull}"
 case "$HULL" in /*) ;; *) HULL="$(pwd)/$HULL" ;; esac
 . "$(cd "$(dirname "$0")" && pwd)/lib/hull_port.sh"
 W=$(mktemp -d)
-trap 'kill "${SP:-}" 2>/dev/null; rm -rf "$W"' EXIT INT TERM
+trap 'kill "${SP:-}" 2>/dev/null; rm -rf "$W"' EXIT
+trap 'exit 1' INT TERM
 cd "$W" || exit 1
 PASSN=0; FAILN=0
 pass() { PASSN=$((PASSN + 1)); echo "  PASS: $1"; }
@@ -102,7 +103,12 @@ for ENTRY in app.lua app.js; do
     OUT=$(curl -s -m 10 -D shdrs "http://127.0.0.1:$PORT/stream" -w ' %{http_code}')
     case "$OUT" in
         refused:*"cannot take 2 more headers"*" 200")
-            if grep -qi '^x-h63: v' shdrs && grep -qi '^transfer-encoding: chunked' shdrs && ! grep -qi '^x-a:' shdrs; then
+            # exactly the 63 handler headers, and neither option header: a
+            # refusal that added one option header before raising (Lua pairs
+            # order varies per run) leaves X-A or X-B on the stream
+            NH=$(grep -ci '^x-h[0-9]*: v' shdrs)
+            if [ "$NH" -eq 63 ] && grep -qi '^x-h63: v' shdrs && grep -qi '^transfer-encoding: chunked' shdrs \
+               && ! grep -qi '^x-a:' shdrs && ! grep -qi '^x-b:' shdrs; then
                 pass "$ENTRY: res.stream past the bound is refused before the hold; a second open streams with the 63 headers"
             else
                 fail "$ENTRY: the stream after the refusal" "$(tr -d '\r' < shdrs | tr '\n' '|')"
@@ -115,8 +121,10 @@ for ENTRY in app.lua app.js; do
     else
         fail "$ENTRY: refused res.redirect" "$OUT $(grep -i '^location:' hdrs)"
     fi
+    LOGN=$(wc -l < "srv_$RT.log")   # the WARN must come from this request
     OUT=$(curl -s -m 10 "http://127.0.0.1:$PORT/droplen" -w ' %{http_code}')
-    if [ "$OUT" = "dropped 200" ] && grep -q 'a header was dropped - Keel refused it' "srv_$RT.log"; then
+    sleep 0.2
+    if [ "$OUT" = "dropped 200" ] && tail -n "+$((LOGN + 1))" "srv_$RT.log" | grep -q 'a header was dropped - Keel refused it'; then
         pass "$ENTRY: Content-Length is dropped with a WARN, not raised"
     else
         fail "$ENTRY: Content-Length" "$OUT"
