@@ -245,11 +245,11 @@ declare namespace Hull {
 
     /** The first-party module names a manifest may declare (`hull modules available`). */
     type ModuleName =
-        | "hull/app" | "hull/archive/tar" | "hull/attachment" | "hull/blob"
+        | "hull/app" | "hull/abort" | "hull/archive/tar" | "hull/attachment" | "hull/blob"
         | "hull/build-plugin" | "hull/cache"
         | "hull/compute" | "hull/config" | "hull/crypto" | "hull/crypto/envelope"
         | "hull/crypto/hkdf" | "hull/crypto/otp" | "hull/crypto/sealbox" | "hull/csv"
-        | "hull/db" | "hull/email" | "hull/encoding" | "hull/env" | "hull/exec" | "hull/fs" | "hull/gpu"
+        | "hull/db" | "hull/dom_exception" | "hull/email" | "hull/encoding" | "hull/env" | "hull/event" | "hull/exec" | "hull/fs" | "hull/gpu"
         | "hull/http-client" | "hull/http-server" | "hull/i18n" | "hull/image"
         | "hull/inspect" | "hull/jobs" | "hull/json" | "hull/jwt" | "hull/kv" | "hull/log"
         | "hull/logx" | "hull/mime" | "hull/net/unix-socket" | "hull/path" | "hull/qrcode" | "hull/retry"

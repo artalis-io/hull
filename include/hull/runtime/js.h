@@ -143,6 +143,7 @@ typedef struct HlJS {
      * max_heap_bytes (read_buf_append, audit 19: the cap was per part, so
      * concurrent uploads held max_heap_bytes each). */
     size_t          mp_read_bytes;
+    size_t          watched_req_notifications; /* active or scheduled observers */
 
     /* Module search paths */
     const char     *app_dir;         /* application root directory */
@@ -310,6 +311,7 @@ typedef struct HlJS {
      * HlJsTask list, async.c): each holds its function until its loop turn,
      * and hl_js_free releases the ones that never got one. */
     void           *tasks;
+    size_t          abort_timeout_count; /* pending standalone timeout tasks */
     /* Detached sleep timers still holding promise references (async.c). */
     struct HlJsSleepTimer *sleep_timers;
 

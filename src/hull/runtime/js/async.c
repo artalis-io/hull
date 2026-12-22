@@ -28,6 +28,7 @@
 #include "log.h"
 
 #include <stddef.h>   /* offsetof */
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>   /* memset */
 
@@ -1992,6 +1993,7 @@ typedef struct HlJsTask {
     HlJS            *js;
     JSValue          fn;
     uint64_t         timer_id;
+    int              abort_timeout;
 } HlJsTask;
 
 static void js_task_unlink(HlJsTask *t)
@@ -2034,12 +2036,44 @@ static void js_task_fire(void *user)
     js_task_fire_impl(user);
 }
 
+#ifdef HL_ENABLE_ABORT_SIGNAL
+int hl_js_task_schedule_abort_timeout(HlJS *js, JSValueConst fn,
+                                      uint64_t delay_ms)
+{
+    if (!js || !js->base.async_ctx || js->base.shutting_down ||
+        js->abort_timeout_count >= HL_ABORT_TIMEOUT_MAX_PENDING) return -1;
+    HlJsTask *t = hl_alloc_malloc(js->base.alloc, sizeof *t);
+    if (!t) return -1;
+    t->js = js;
+    t->fn = JS_DupValue(js->ctx, fn);
+    t->abort_timeout = 1;
+    t->prev = NULL;
+    t->next = (HlJsTask *)js->tasks;
+    if (t->next) t->next->prev = t;
+    js->tasks = t;
+    t->timer_id = hl_async_backend()->timer_add(js->base.async_ctx, delay_ms,
+                                                js_task_fire, t);
+    if (t->timer_id == 0) {
+        js_task_unlink(t);
+        JS_FreeValue(js->ctx, t->fn);
+        hl_alloc_free(js->base.alloc, t, sizeof *t);
+        return -1;
+    }
+    ++js->abort_timeout_count;
+    return 0;
+}
+#endif
+
 static void js_task_fire_impl(void *user)
 {
     HlJsTask *t = (HlJsTask *)user;
     HlJS *js = t->js;
     JSContext *ctx = js->ctx;
     JSValue fn = t->fn;
+    if (t->abort_timeout) {
+        assert(js->abort_timeout_count > 0);
+        --js->abort_timeout_count;
+    }
     js_task_unlink(t);
     hl_alloc_free(js->base.alloc, t, sizeof *t);
 
@@ -2151,6 +2185,7 @@ static JSValue js_task_spawn(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowInternalError(ctx, "_task.spawn(): out of memory");
     t->js   = js;
     t->fn   = JS_DupValue(ctx, argv[0]);
+    t->abort_timeout = 0;
     t->prev = NULL;
     t->next = (HlJsTask *)js->tasks;
     if (t->next) t->next->prev = t;
@@ -2173,6 +2208,10 @@ void hl_js_tasks_free(HlJS *js)
     while (js->tasks) {
         HlJsTask *t = (HlJsTask *)js->tasks;
         js_task_unlink(t);
+        if (t->abort_timeout) {
+            assert(js->abort_timeout_count > 0);
+            --js->abort_timeout_count;
+        }
         if (js->base.async_ctx)
             be->timer_cancel(js->base.async_ctx, t->timer_id);
         if (js->ctx)
