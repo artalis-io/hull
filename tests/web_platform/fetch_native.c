@@ -27,6 +27,7 @@ struct KlHttpClient {
 
 static const HlAsyncBackend *backend;
 static HlAsyncBackendCtx *loop;
+static int before_headers;
 static int starts, live, cancels, pauses, resumes;
 
 static void deliver(void *arg)
@@ -95,6 +96,7 @@ int kl_http_client_resume(KlHttpClient *c)
 
 void kl_http_client_cancel(KlHttpClient *c)
 {
+    if (!c->sent) before_headers++;
     cancels++;
     if (c->timer) backend->timer_cancel(loop, c->timer);
     c->timer = 0;
@@ -188,7 +190,7 @@ int main(int argc, char **argv)
                   js.base.http_inflight != 3 || cancels != 2 * limit + 1 ||
                   js.wasm_buf_bytes != 3u * 1024 * 1024 || !js.base.async_live;
     } else {
-        failed |= starts != 7 || live || js.base.http_inflight || cancels != 4 ||
+        failed |= before_headers != 1 || starts != 7 || live || js.base.http_inflight || cancels != 4 ||
                   !pauses || pauses != resumes;
     }
     hl_js_vtable.stop_async(&js.base);
