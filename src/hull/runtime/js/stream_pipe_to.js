@@ -17,6 +17,7 @@
     const abort = WritableStreamDefaultWriter.prototype.abort;
     const releaseWriter = WritableStreamDefaultWriter.prototype.releaseLock;
     const writerReady = Object.getOwnPropertyDescriptor(WritableStreamDefaultWriter.prototype, "ready").get;
+    const writerDesiredSize = Object.getOwnPropertyDescriptor(WritableStreamDefaultWriter.prototype, "desiredSize").get;
     const writerClosed = Object.getOwnPropertyDescriptor(WritableStreamDefaultWriter.prototype, "closed").get;
     const addAbort = EventTarget.prototype.addEventListener;
     const removeAbort = EventTarget.prototype.removeEventListener;
@@ -140,10 +141,13 @@
         }
         function pump() {
             if (shutting || finished || abandoned()) return;
-            let ready;
-            try { ready = writerReady.call(writer); }
+            let ready, desiredSize;
+            try {
+                desiredSize = writerDesiredSize.call(writer);
+                if (desiredSize <= 0) ready = writerReady.call(writer);
+            }
             catch (error) { destinationError(error); return; }
-            watch(ready).then(() => {
+            const readNext = () => {
                 if (shutting || finished || abandoned()) return;
                 let next;
                 try { reading = true; next = read.call(reader); }
@@ -172,7 +176,9 @@
                         sourceClose();
                     else pump();
                 }, error => { reading = false; sourceError(error); });
-            }, destinationError);
+            };
+            if (ready) watch(ready).then(readNext, destinationError);
+            else readNext();
         }
 
         // A closed reader can still have a final read result waiting to be
@@ -241,14 +247,15 @@
             readableLocked.call(output);
             const input = pair.writable;
             writableLocked.call(input);
-            if (readableLocked.call(source) || writableLocked.call(input))
-                throw new TypeError("Cannot pipe a locked stream");
             const opts = options == null ? {} : Object(options);
             const preventAbort = Boolean(opts.preventAbort);
             const preventCancel = Boolean(opts.preventCancel);
             const preventClose = Boolean(opts.preventClose);
             const signal = opts.signal;
             if (signal !== undefined) signalAborted.call(signal);
+            // Option getters can acquire a lock during dictionary conversion.
+            if (readableLocked.call(source) || writableLocked.call(input))
+                throw new TypeError("Cannot pipe a locked stream");
             const completion = pipeTo.call(source, input,
                 { preventAbort, preventCancel, preventClose, signal });
             // pipeThrough returns the readable side. The internal pipe promise
