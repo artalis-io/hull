@@ -230,7 +230,10 @@
         // Keep controller and native handle operations in the fetching run.
         aborted.catch(reason => {
             try { if (controller) controller.error(reason); }
-            finally { close(); }
+            finally {
+                if (!native) pending.cancelPending?.();
+                close();
+            }
         });
         r.signal.addEventListener("abort", stop, {once:true});
         try {
