@@ -313,6 +313,9 @@ typedef struct HlJS {
      * HlJsTask list, async.c): each holds its function until its loop turn,
      * and hl_js_free releases the ones that never got one. */
     void           *tasks;
+#ifdef HL_ENABLE_WEB_HANDLER
+    size_t          web_gc_baseline;
+#endif
 #ifdef HL_ENABLE_WEB_TIMERS
     size_t          web_timer_count;
     uint64_t        web_callback_tag, web_timer_owner; /* cancellation only */
