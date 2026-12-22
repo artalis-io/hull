@@ -222,6 +222,15 @@ release-artifact layout).
   through a mismatched function type anywhere in Hull or its vendored code traps. 41 test link rules
   omitted `$(LDFLAGS)`, which carries CFI's `-fuse-ld=lld`, so under CFI + LTO they linked with GNU
   ld and failed; they now link like the product does.
+- **Compute and span e2e suites stop their servers on every exit path.** Ten scripts started the
+  server under test as `( cd DIR && server ... ) &` and later killed `$!`. On macOS, `/bin/sh` (bash
+  3.2) does not replace that subshell with the server, so the kill reached only the subshell and the
+  server kept running, re-parented to init. A leaked server holds make's jobserver pipe:
+  `make e2e-stream-meta` passed 10/0 and then hung for hours. The subshell now `exec`s the
+  server, so `$!` is the server itself. The eight scripts without a cleanup trap now stop the
+  server on exit, failure and SIGINT / SIGTERM as well (`e2e_stream_meta`, `e2e_spans_*`,
+  `e2e_compute_{memops,memory64,aot_bounds,aot_shared_heap}`; `e2e_compiler_free` and `e2e_linker`
+  already had one).
 
 - **AddressSanitizer reaches the vendored code, nightly.** `make DEBUG=1 ASAN_VENDOR=1` instruments
   QuickJS, Lua, SQLite, mbedTLS, WAMR and the smaller vendored libraries too (DEBUG instrumented

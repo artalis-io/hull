@@ -26,7 +26,14 @@ for w in "$ROOT/build/wamrc" "$ROOT/build/wamrc-build/wamrc" "$(command -v wamrc
     [ -n "$w" ] && [ -x "$w" ] && { WAMRC="$w"; break; }
 done
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"; PID=""
+# The server under test is stopped on every exit path (a failure, an
+# interrupt), not only after its checks.
+stop_server() {
+    if [ -n "$PID" ]; then kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null || true; PID=""; fi
+}
+trap 'stop_server; rm -rf "$TMP"' EXIT
+trap 'exit 1' INT TERM
 mkdir -p "$TMP/app/compute"
 cp "$ROOT/tests/fixtures/compute/spancount.wasm" "$TMP/app/compute/spancount.wasm"
 cp "$ROOT/tests/fixtures/compute/segread.wasm"   "$TMP/app/compute/segread.wasm"
@@ -77,12 +84,12 @@ printf '%s' "$build_out" | grep -q "AOT compute/segread.wasm"   && pass "hull bu
 PORT=$((19880 + $$ % 300))
 # Run from the app dir so fs.mmap finds the runtime data file (data.bin); the
 # segment bytes are embedded in app.lua, but the span's window is a runtime file.
-( cd "$TMP/app" && "$BIN" -p "$PORT" -l debug >"$TMP/srv.log" 2>&1 ) &
+( cd "$TMP/app" && exec "$BIN" -p "$PORT" -l debug >"$TMP/srv.log" 2>&1 ) &
 PID=$!; sleep 2
 if ! kill -0 $PID 2>/dev/null; then fail "app binary failed to start"; cat "$TMP/srv.log"; else
     span=$(curl -s --max-time 6 "http://127.0.0.1:$PORT/span")
     seg=$(curl -s --max-time 6 "http://127.0.0.1:$PORT/seg")
-    kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
+    stop_server
     # Proof the AOT was actually loaded (not an interpreter fallback).
     if grep -qE "cached module 'spancount' \(abi=[0-9]+, aot=1" "$TMP/srv.log" \
        && grep -qE "cached module 'segread' \(abi=[0-9]+, aot=1" "$TMP/srv.log"; then
