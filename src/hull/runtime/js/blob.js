@@ -240,10 +240,20 @@
     });
     Object.defineProperty(Blob.prototype, "size", { ...Object.getOwnPropertyDescriptor(Blob.prototype, "size"), enumerable: true });
     Object.defineProperty(Blob.prototype, "type", { ...Object.getOwnPropertyDescriptor(Blob.prototype, "type"), enumerable: true });
-    // The install hook removes this before any application code. The optional
-    // File boot code uses it only during VM initialization.
+    // Clone from the private record. Only immutable backing segments are
+    // shared. Never consult a subclass constructor or shadowed metadata.
+    function cloneBlob(input, FileCtor) {
+        const r = records.get(input);
+        if (!r) return undefined;
+        const copy = Object.hasOwn(r, "name")
+            ? new FileCtor([], r.name, {lastModified: r.lastModified})
+            : new Blob();
+        records.set(copy, {...r});
+        return copy;
+    }
+    // Removed after File, FormData and structuredClone boot.
     Object.defineProperty(globalThis, "__hullBlobInternal", {
-        value: Object.freeze({ usv, state, dictionary, prepareBits, buildConverted, mime }), configurable: true
+        value: Object.freeze({ usv, state, dictionary, prepareBits, buildConverted, mime, cloneBlob }), configurable: true
     });
     Object.defineProperty(globalThis, "Blob", { value: Blob, writable: true, configurable: true });
 })();

@@ -42,7 +42,12 @@ static int hl_js_install_blob(JSContext *ctx)
 #ifdef HL_ENABLE_FORM_DATA
     if (hl_js_install_form_data(ctx) != 0) return -1;
 #endif
-    global = JS_GetGlobalObject(ctx);
+    return 0;
+}
+
+static int hl_js_remove_blob_internal(JSContext *ctx)
+{
+    JSValue global = JS_GetGlobalObject(ctx);
     if (JS_IsException(global)) return -1;
     JSAtom internal = JS_NewAtom(ctx, "__hullBlobInternal");
     if (internal == JS_ATOM_NULL) { JS_FreeValue(ctx, global); return -1; }

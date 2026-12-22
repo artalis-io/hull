@@ -12,6 +12,11 @@ fixed-length ArrayBuffers, typed arrays and DataView. Graph references and
 cycles survive cloning. Only own enumerable string keys of ordinary objects
 and arrays are copied. The result uses ordinary data properties.
 
+When enabled, Blob and File clone into new base-class instances with the
+original bytes, MIME type and File metadata. The clone reads private records
+and shares immutable segments. Repeated references preserve identity.
+Blob and File cannot appear in the transfer list.
+
 Only fixed-length ArrayBuffers may transfer. The implementation allocates
 destination storage under the VM memory limit, visits the graph, checks
 every listed buffer again after getters have run, copies the final bytes
@@ -26,7 +31,9 @@ heap and argument-count limits apply. Error stacks and aggregate error lists
 are outside this profile. There is no cross-realm or worker serialization.
 
 The local testharness cases are in `tests/web_platform/structured_clone.js`.
-The stream WPT exercises buffer detachment and replacement views. Standalone
-upstream structured-clone qualification remains open.
+With Blob and File enabled, also run `tests/web_platform/clone_blob.js`.
+It compares binary contents, metadata, repeated references and subclass
+behavior. The pinned upstream battery is `html/webappapis/structured-clone/structured-clone.any.js`.
+Its Blob comparisons require the composed Response implementation.
 
 [HTML structured data algorithms](https://html.spec.whatwg.org/multipage/structured-data.html)

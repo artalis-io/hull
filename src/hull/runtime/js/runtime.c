@@ -1405,12 +1405,6 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
 #ifdef HL_ENABLE_EVENT_TARGET
     JS_FreeValue(js->ctx, trusted_event_factory);
 #endif
-#ifdef HL_ENABLE_STRUCTURED_CLONE
-    if (hl_js_install_structured_clone(js->ctx) != 0) {
-        hl_js_free(js);
-        return -1;
-    }
-#endif
 #if defined(HL_ENABLE_STREAM_PIPE_TO) || defined(HL_ENABLE_FETCH)
     JSValue pipe_readable_ops = JS_UNDEFINED;
 #endif
@@ -1506,6 +1500,19 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
 #endif
 #ifdef HL_ENABLE_BLOB
     if (hl_js_install_blob(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_STRUCTURED_CLONE
+    if (hl_js_install_structured_clone(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_BLOB
+    /* File and structuredClone have captured their private Blob helpers. */
+    if (hl_js_remove_blob_internal(js->ctx) != 0) {
         hl_js_free(js);
         return -1;
     }

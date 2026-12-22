@@ -33,9 +33,13 @@ class Echo(BaseHTTPRequestHandler):
         elif self.path != "/stall":
             return self.send_error(404)
         # Withhold the advertised byte until the client closes or times out.
-        self.respond(1)
-        self.connection.settimeout(5)
-        self.connection.recv(1)
+        try:
+            self.respond(1)
+            self.connection.settimeout(5)
+            self.connection.recv(1)
+        except (BrokenPipeError, ConnectionResetError):
+            # An aborted request can reset the socket before headers arrive.
+            return
 
 
 def application(port):
@@ -43,11 +47,11 @@ def application(port):
     source = source.replace("http://example.test", f"http://127.0.0.1:{port}")
     return '''import {app} from "hull:app";
 app.manifest({modules:["hull/http-client@1"], hosts:["127.0.0.1"]});
-app.main(async () => {
+app.main(async ctx => {
     await (
 ''' + source + '''
     );
-    console.log("FETCH_LOOPBACK_PASS");
+    ctx.stdout.write("FETCH_LOOPBACK_PASS\\n");
 });
 '''
 
@@ -62,7 +66,7 @@ def main():
             result = subprocess.run([hull, "app.js"], cwd=directory, timeout=20,
                                     stdout=subprocess.PIPE, text=True, check=True)
             print(result.stdout, end="")
-            if "FETCH_LOOPBACK_PASS" not in result.stdout:
+            if "FETCH_LOOPBACK_PASS" not in result.stdout.splitlines():
                 raise SystemExit("Hull exited before Fetch checks completed")
         finally:
             server.shutdown()

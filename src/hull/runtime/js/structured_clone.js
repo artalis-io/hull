@@ -3,6 +3,8 @@
     "use strict";
     const getter = (prototype, key) =>
         Object.getOwnPropertyDescriptor(prototype, key).get;
+    const cloneBlob = globalThis.__hullBlobInternal?.cloneBlob;
+    const FileCtor = globalThis.File;
     const bufferClass = classOf(new ArrayBuffer(0));
     const detached = getter(ArrayBuffer.prototype, "detached");
     const resizable = getter(ArrayBuffer.prototype, "resizable");
@@ -64,6 +66,13 @@
                 if (typeof input === "function" || typeof input === "symbol") refuse();
                 if (input === null || typeof input !== "object") return input;
                 if (seen.has(input)) return seen.get(input);
+                if (cloneBlob) {
+                    const copy = cloneBlob(input, FileCtor);
+                    if (copy !== undefined) {
+                        seen.set(input, copy);
+                        return copy;
+                    }
+                }
                 const kind = classOf(input);
                 let out;
                 if (kind === bufferClass) {

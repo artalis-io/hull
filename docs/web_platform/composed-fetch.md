@@ -56,9 +56,8 @@ headers are immutable through the Web interface. Response metadata is
 partial. Multipart decoding, Body.formData(), network streaming uploads,
 Unicode domain conversion and transferable streams remain open.
 
-The local suite checks object semantics and the denied-module path. Successful
-network delivery still needs a real Hull CLI test against a controlled host.
-A mock transport test is separate from network qualification. Do not treat
+The local suite checks object semantics and the denied-module path. The
+loopback test below checks real network delivery through the Hull CLI. Do not treat
 these experimental APIs as a release-qualified browser environment.
 
 ## Fetch integration checks
