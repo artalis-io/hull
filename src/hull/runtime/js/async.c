@@ -130,13 +130,13 @@ void hl_js_run_wire(HlJsRunLink *last, JSContext *ctx, JSValue promise,
             c->handler_promise = JS_DupValue(ctx, promise);
         /* Allocate only at the first consumer. Every counted record now
          * has an owning link and leaves through hl_js_run_drop. */
-        if (!c->once && !once) {
-            once = calloc(1, sizeof *once);
-            if (once) HL_LC_ADD(runs, 1);
-        }
-        if (!c->once && once) {
+        if (!c->once) {
+            if (!once) {
+                once = calloc(1, sizeof *once);
+                if (once) HL_LC_ADD(runs, 1);
+            }
             c->once = once;
-            once->refs++;
+            if (once) once->refs++;
         }
         if (!c->once) {
             /* No run record (out of memory): nothing shares a claim, so
