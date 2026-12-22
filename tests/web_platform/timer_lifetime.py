@@ -32,6 +32,24 @@ app.get("/park",web(async req=>{
 }));
 app.get("/finish",web(()=>{ setInterval(()=>late++,20); return new Response("ok"); }));
 app.get("/fail",web(()=>{ setTimeout(()=>late++,20); throw Error("intentional"); }));
+app.get("/repeat",web(async ()=>{
+    let count=0;
+    await new Promise(resolve=>{
+        const current=setInterval(()=>{
+            if (++count===3) {
+                clearTimeout(current);
+                setTimeout(resolve,5);
+            }
+        },5);
+    });
+    await new Promise(resolve=>setTimeout(resolve,5));
+    return new Response(String(count));
+}));
+app.get("/abandon",web(async ()=>{
+    await new Promise(resolve=>setTimeout(resolve,250));
+    late++;
+    return new Response("late");
+}));
 app.get("/only",web(async ()=>{
     await new Promise(resolve=>setTimeout(resolve,10));
     return new Response("resumed");
@@ -85,6 +103,15 @@ def exercise(binary, flags):
             print("TIMER_SCOPE_PASS",flags,end,flush=True)
             data=get("/only")
             assert data==b"resumed",data
+            assert get("/repeat")==b"3"
+            with socket.create_connection(addr) as abandoned:
+                abandoned.sendall(b"GET /abandon HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                until(lambda s:s["webTimers"]==1)
+            until(lambda s:not s["webTimers"] and not s["notifications"])
+            time.sleep(.3)
+            final=json.loads(get("/stats"))
+            assert final["late"]==0 and final["runs"]==0,final
+            print("TIMER_DRIVER_PASS",flags,final,flush=True)
         finally:
             proc.terminate()
             assert proc.wait(8)==0
