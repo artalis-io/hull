@@ -207,6 +207,12 @@ release-artifact layout).
   hand. `.github/workflows/tla.yml` runs it on every change to `docs/design/tla/`, its script or the
   workflow (92 checks, about two minutes). A model-sync gate like Keel's (the code a spec models,
   checksummed against a reviewed base) is a follow-up for the gateway work that owns that code.
+- **The `stdin_secret` tests set their own signal state.** `read_secret` leaves alone a signal its
+  caller ignores, by design, and the tests' reader inherited whatever the test binary was started
+  with: under `nohup` (SIGHUP ignored) two cases failed, with SIGINT / SIGTERM / SIGHUP ignored by
+  the launcher four did, and a blocked mask failed them too. The reader now sets every signal the
+  cases send to its default action and unblocks it before it reads, so the suite passes however
+  it is launched.
 - **`make bench-wasm` builds again and measures the workload.** It included the long-split
   `hull/limits.h`. Beyond that it measured the wrong thing: a 32 MB guest heap (pool limit 4 MB) made
   every call instantiate (a ~0.75 ms floor on every row), the timed calls' return codes were
