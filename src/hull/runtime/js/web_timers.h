@@ -14,6 +14,24 @@ static void web_timer_stop(HlAsyncTeardown *track, HlAsyncBackendCtx *loop)
     hl_alloc_free(js->base.alloc, t, sizeof *t);
 }
 
+void hl_js_web_timers_end(HlJS *js, uint64_t tag)
+{
+    if (!tag || !js->web_timer_count) return;
+    for (HlJsTask *t = js->tasks, *next; t; t = next) {
+        next = t->next;
+        if (t->web_id && t->web_owner == tag)
+            web_timer_stop(&t->track, js->base.async_ctx);
+    }
+}
+
+static uint64_t web_timer_scope(HlJS *js)
+{
+    uint64_t tag = JS_GetJobTag(js->rt);
+    if (tag == js->web_callback_tag && js->web_timer_owner)
+        return js->web_timer_owner;
+    return tag;
+}
+
 static JSValue web_schedule(JSContext *ctx, JSValueConst self,
                             int argc, JSValueConst *args)
 {
@@ -27,6 +45,10 @@ static JSValue web_schedule(JSContext *ctx, JSValueConst self,
     int32_t delay;
     if (JS_ToInt32(ctx, &delay, args[1]) || hl_js_async_gate(ctx, js, "timer"))
         return JS_EXCEPTION;
+    uint64_t owner = web_timer_scope(js);
+    if (!owner || hl_js_run_tag_failed(js, owner) ||
+        (hl_js_run_foreign(js) && owner != js->web_timer_owner))
+        return JS_ThrowTypeError(ctx, "Timer outside its scheduling run");
     if (js->web_timer_count >= HL_WEB_TIMER_MAX_PENDING ||
         js->web_timer_serial == INT32_MAX)
         return JS_ThrowRangeError(ctx, "Timer capacity exhausted");
@@ -34,6 +56,7 @@ static JSValue web_schedule(JSContext *ctx, JSValueConst self,
     if (!t) return JS_ThrowOutOfMemory(ctx);
     t->js = js;
     t->fn = JS_DupValue(ctx, args[0]);
+    t->web_owner = owner;
     t->web_id = ++js->web_timer_serial;
     if (delay < 0) delay = 0;
     if (JS_ToBool(ctx, args[2])) {
@@ -65,7 +88,7 @@ static JSValue web_clear(JSContext *ctx, JSValueConst self,
     if (JS_ToInt32(ctx, &id, args[0])) return JS_EXCEPTION;
     if (id > 0) {
         for (HlJsTask *t = js->tasks; t; t = t->next) {
-            if (t->web_id != id) continue;
+            if (t->web_id != id || t->web_owner != web_timer_scope(js)) continue;
             web_timer_stop(&t->track, js->base.async_ctx);
             break;
         }

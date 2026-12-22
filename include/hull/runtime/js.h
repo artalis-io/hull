@@ -315,6 +315,7 @@ typedef struct HlJS {
     void           *tasks;
 #ifdef HL_ENABLE_WEB_TIMERS
     size_t          web_timer_count;
+    uint64_t        web_callback_tag, web_timer_owner; /* cancellation only */
     int32_t         web_timer_serial;
     int             web_timers_allowed;
 #endif

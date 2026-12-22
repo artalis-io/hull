@@ -352,6 +352,7 @@ int hl_js_install_web_crypto(JSContext *ctx);
 #endif
 void hl_js_tasks_free(HlJS *js);
 #ifdef HL_ENABLE_WEB_TIMERS
+void hl_js_web_timers_end(HlJS *js, uint64_t tag);
 int hl_js_install_web_timers(JSContext *ctx);
 #endif
 #ifdef HL_ENABLE_ABORT_SIGNAL

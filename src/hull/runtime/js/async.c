@@ -717,6 +717,9 @@ static void hl_js_dead_tag_sweep(HlJS *js)
 static void hl_js_run_tag_fail(HlJS *js, uint64_t tag)
 {
     if (!js || tag == 0) return;
+#ifdef HL_ENABLE_WEB_TIMERS
+    hl_js_web_timers_end(js, tag);
+#endif
     size_t i = hl_js_dead_tag_pos(js, tag);
     if (i < js->txn_dead_len && js->txn_dead_tags[i] == tag) return;
     if (js->txn_dead_len >= js->txn_dead_sweep_at) {
@@ -1999,6 +2002,7 @@ typedef struct HlJsTask {
     int              abort_timeout;
 #ifdef HL_ENABLE_WEB_TIMERS
     int32_t web_id, period;
+    uint64_t web_owner;
     HlAsyncTeardown track;
 #endif
 } HlJsTask;
@@ -2086,6 +2090,9 @@ static void js_task_fire_impl(void *user)
         --js->abort_timeout_count;
     }
 #ifdef HL_ENABLE_WEB_TIMERS
+    uint64_t owner = t->web_owner;
+    uint64_t saved_owner = js->web_timer_owner;
+    uint64_t saved_callback_tag = js->web_callback_tag;
     if (t->web_id) {
         /* Retain the callback across self-cancellation and never touch the
          * record after entering JS. The fired timer handle is already gone. */
@@ -2145,6 +2152,11 @@ static void js_task_fire_impl(void *user)
     js->last_async_cont        = NULL;
     js->async_pending          = 0;
     hl_js_budget_arm(js);
+#ifdef HL_ENABLE_WEB_TIMERS
+    /* Never install the parent job tag or native request on a timer. */
+    js->web_callback_tag = js->entry_tag;
+    js->web_timer_owner = owner;
+#endif
     hl_db_registry_guard_stale_txns(js->base.db_registry);   /* audit 6 M1 */
 
     JSValue ret = JS_Call(ctx, fn, JS_UNDEFINED, 0, NULL);
@@ -2187,6 +2199,10 @@ static void js_task_fire_impl(void *user)
     js->budget_timed_out       = save_timed_out;
     js->budget_txn_failed      = save_txn_failed;
     hl_run_watch_restore(&js->run_watch, save_deadline);
+#ifdef HL_ENABLE_WEB_TIMERS
+    js->web_timer_owner = saved_owner;
+    js->web_callback_tag = saved_callback_tag;
+#endif
     js->entry_tag = save_entry_tag;
     JS_SetJobTag(js->rt, save_job_tag);
 #ifdef HL_ENABLE_DB
