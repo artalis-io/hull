@@ -1329,6 +1329,11 @@ ifeq ($(HL_ENABLE_STRUCTURED_CLONE),1)
   endif
   CFLAGS += -DHL_ENABLE_STRUCTURED_CLONE
 endif
+HL_ENABLE_WEB_PERFORMANCE ?= 0
+WEB_PERFORMANCE_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_WEB_PERFORMANCE)))
+ifeq ($(WEB_PERFORMANCE_ENABLED),1)
+  CFLAGS += -DHL_ENABLE_WEB_PERFORMANCE
+endif
 HL_ENABLE_WEB_TIMERS ?= 0
 WEB_TIMERS_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_WEB_TIMERS)))
 ifeq ($(WEB_TIMERS_ENABLED),1)
@@ -2072,6 +2077,9 @@ $(STDLIB_JS_CLI_TEST_REGISTRY_O): $(STDLIB_JS_CLI_TEST_REGISTRY_C) | $(BUILDDIR)
 # feature archive, so a built app carries none of it. `hull types` reads it
 # through tool.types_files() (tool_orchestration.c, weak empty default).
 TYPES_FILES := $(shell find types -name '*.d.ts' 2>/dev/null | LC_ALL=C sort)
+ifneq ($(WEB_PERFORMANCE_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/web-performance.d.ts,$(TYPES_FILES))
+endif
 ifneq ($(WEB_TIMERS_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/web-timers.d.ts,$(TYPES_FILES))
 endif
@@ -2651,7 +2659,7 @@ BUILD_FINGERPRINT := \
   EVENT_TARGET=$(HL_ENABLE_EVENT_TARGET)|\
   STRUCTURED_CLONE=$(HL_ENABLE_STRUCTURED_CLONE)|\
   DOM_EXCEPTION=$(HL_ENABLE_DOM_EXCEPTION)|\
-  WEB_TIMERS=$(HL_ENABLE_WEB_TIMERS)|ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
+  WEB_PERFORMANCE=$(HL_ENABLE_WEB_PERFORMANCE)|WEB_TIMERS=$(HL_ENABLE_WEB_TIMERS)|ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
   READABLE_STREAM=$(HL_ENABLE_READABLE_STREAM)|\
   READABLE_BYTE_STREAM=$(HL_ENABLE_READABLE_BYTE_STREAM)|\
   READABLE_TEE=$(HL_ENABLE_READABLE_TEE)|\
@@ -3537,6 +3545,11 @@ ifeq ($(HL_ENABLE_WEB_HANDLER),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/web_handler_boot.h
 $(BUILDDIR)/web_handler_boot.h: $(SRCDIR)/hull/runtime/js/web_handler.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char web_handler_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(WEB_PERFORMANCE_ENABLED),1)
+$(BUILDDIR)/js_mod_time.o: $(BUILDDIR)/web_performance_boot.h
+$(BUILDDIR)/web_performance_boot.h: $(SRCDIR)/hull/runtime/js/web_performance.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char web_performance_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 ifeq ($(WEB_TIMERS_ENABLED),1)
 $(BUILDDIR)/js_async.o: $(BUILDDIR)/web_timers_boot.h

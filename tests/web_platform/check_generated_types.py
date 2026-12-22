@@ -13,6 +13,7 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("--handler", action="store_true")
     parser.add_argument("--timers", action="store_true")
+    parser.add_argument("--performance", action="store_true")
     parser.add_argument("--disabled", action="store_true")
     parser.add_argument("--tsc", default="tests/types/node_modules/.bin/tsc")
     args = parser.parse_args()
@@ -23,6 +24,8 @@ def main():
         expected.discard("web-handler.d.ts")
     if not args.timers:
         expected.discard("web-timers.d.ts")
+    if not args.performance:
+        expected.discard("web-performance.d.ts")
     if len(entries) != len(expected) or {k for k, _ in entries} != expected:
         raise SystemExit("Unexpected Web API declaration inventory")
     print(f"{args.build}: {len(entries)} Web API declarations")
