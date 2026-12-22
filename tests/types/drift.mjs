@@ -81,7 +81,7 @@ out.push("// Hull.ModuleName: the registry's modules, no more and no fewer.");
 out.push(`type Registry = ${names};`);
 // These standard Web profiles add Lua semantic modules only when enabled.
 // Keep every other declared name equal to the live registry in all builds.
-out.push('type ConditionalWebModule = "hull/abort" | "hull/dom_exception";');
+out.push('type ConditionalWebModule = "hull/abort" | "hull/dom_exception" | "hull/encoding/file" | "hull/encoding/form_data";');
 out.push("export const cn: [Exclude<ConditionalWebModule, Hull.ModuleName>] extends [never] ? true : Exclude<ConditionalWebModule, Hull.ModuleName> = true; // a conditional Web module lacks a declaration");
 out.push("export const mn: [Exclude<Registry, Hull.ModuleName>] extends [never] ? true : Exclude<Registry, Hull.ModuleName> = true; // a registry module Hull.ModuleName lacks");
 out.push("export const en: [Exclude<Hull.ModuleName, Registry | ConditionalWebModule>] extends [never] ? true : Exclude<Hull.ModuleName, Registry | ConditionalWebModule> = true; // a Hull.ModuleName the registry lacks");

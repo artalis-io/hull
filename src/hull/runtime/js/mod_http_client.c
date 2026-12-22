@@ -1567,13 +1567,17 @@ static JSValue js_http_stream(JSContext *ctx, JSValueConst this_val,
     if (hl_js_async_gate(ctx, js, what) != 0 || hl_js_db_refuse_wait(ctx, what))
         goto fail;
     size_t cap = buf_bytes > 0 ? (size_t)buf_bytes : HL_HTTP_STREAM_BUF_DEFAULT;
-    /* At the in-flight cap, streams the app dropped without close() hold
-     * slots until they are collected: collect once (charged) first. */
-    if (js->base.http_inflight >= HL_HTTP_MAX_INFLIGHT && hl_js_gc_for_retry(ctx))
-        goto fail;
+    /* Unreachable streams can hold both slots and off-heap buffer bytes.
+     * Refusal takes no hold, so retry once after a budgeted collection. */
     int admit = hl_http_fetch_admit(js->base.http_inflight, &hold,
                                     &js->wasm_buf_bytes, js->max_heap_bytes,
                                     jbody.len + cap);
+    if (admit != HL_HTTP_ADMIT_OK) {
+        if (hl_js_gc_for_retry(ctx)) goto fail;
+        admit = hl_http_fetch_admit(js->base.http_inflight, &hold,
+                                    &js->wasm_buf_bytes, js->max_heap_bytes,
+                                    jbody.len + cap);
+    }
     if (admit != HL_HTTP_ADMIT_OK) {
         if (admit == HL_HTTP_ADMIT_INFLIGHT)
             JS_ThrowRangeError(ctx, "%s: too many requests in flight (at most "
