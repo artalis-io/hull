@@ -118,23 +118,24 @@ static void res_header_room(lua_State *L, KlHttpResponse *res,
                    what, (int)HL_RES_HEADER_BYTES_MAX);
 }
 
-/* kl_http_response_header, a refusal handled as hl_res_header_value_has_crlf
- * says: a CR or LF in the value is dropped with a WARN (not named in the log:
- * the value may be the part carrying it), anything else - Keel's
- * KL_HTTP_RESPONSE_MAX_HEADERS bound, a response already sent - raises. */
+/* kl_http_response_header. Keel's KL_HTTP_RESPONSE_MAX_HEADERS bound
+ * raises: a header that is silently missing (a CSP, a Content-Type) fails
+ * open. Every other refusal (a CR or LF in the value, a framing field,
+ * Content-Encoding over a compressed body, a response already sent) is
+ * dropped with a WARN, as before Keel 4.0 (not named in the log: the value
+ * may be the part carrying a CR or LF). */
 static void res_header_add(lua_State *L, KlHttpResponse *res,
                            const char *what, const char *name,
                            const char *value)
 {
     if (kl_http_response_header(res, name, value) == 0) return;
-    if (hl_res_header_value_has_crlf(value)) {
-        log_warn("[hull] %s: a header was dropped - its value contains CR or LF",
+    if (hl_res_header_value_has_crlf(value) || !hl_res_header_at_field_limit(res)) {
+        log_warn("[hull] %s: a header was dropped - " HL_RES_HEADER_DROPPED_WHY,
                  what);
         return;
     }
     (void)luaL_error(L, "%s: the response cannot take this header (it holds "
-                        "the most header fields a response may carry, %d, or it "
-                        "was already sent)", what, (int)KL_HTTP_RESPONSE_MAX_HEADERS);
+                        "the most header fields a response may carry, %d)", what, (int)KL_HTTP_RESPONSE_MAX_HEADERS);
 }
 
 /* Add a header Hull itself sets (Content-Type, the default CSP, Location),
@@ -202,8 +203,8 @@ static int lua_res_header(lua_State *L)
      * (audit 10): one header, the app's. */
     if (hl_res_is_content_type(name, name_len))
         hl_res_drop_default_content_type(res);
-    /* A CR or LF is dropped with a WARN (the header-injection guard; the name
-     * is a token, so it is the value), any other refusal raises. An app
+    /* Keel's field bound raises, any other refusal (a CR or LF in the value:
+     * the header-injection guard) is dropped with a WARN. An app
      * Content-Type spelled like Hull's default goes out as "content-type"
      * (audit 11). */
     res_header_add(L, res, "res:header",
@@ -452,8 +453,9 @@ static int lua_res_redirect(lua_State *L)
         code = (int)luaL_checkinteger(L, 3);
     (void)check_response_ud(L, 1);   /* again, after app code (net_life.h) */
 
-    kl_http_response_status(res, code);
+    /* Location first: a refusal raises with the response unchanged. */
     res_set_header(L, res, "res:redirect", "Location", url);
+    kl_http_response_status(res, code);
     kl_http_response_body_borrow(res, "", 0);
     return 0;
 }

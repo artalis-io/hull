@@ -19,6 +19,8 @@
 #include <keel/http_request.h>
 #include <keel/http_response.h>
 
+#include "log.h"
+
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -156,12 +158,33 @@ static int format_etag_embedded(char *buf, size_t cap,
 /* Headers every static response carries: no sniffing a text/plain or
  * image into HTML, and an SVG (which runs script when opened directly)
  * sandboxed. */
-static void static_safety_headers(KlHttpResponse *res, const char *mime)
+static int static_safety_headers(KlHttpResponse *res, const char *mime)
 {
-    kl_http_response_header(res, "X-Content-Type-Options", "nosniff");
-    if (mime && strncmp(mime, "image/svg+xml", 13) == 0)
+    if (kl_http_response_header(res, "X-Content-Type-Options", "nosniff") != 0)
+        return -1;
+    if (mime && strncmp(mime, "image/svg+xml", 13) == 0 &&
         kl_http_response_header(res, "Content-Security-Policy",
-                                "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+                                "default-src 'none'; style-src 'unsafe-inline'; sandbox") != 0)
+        return -1;
+    return 0;
+}
+
+/* A static answer's head: 200, its Content-Type and the safety headers. A
+ * header Keel refuses (KL_HTTP_RESPONSE_MAX_HEADERS: an earlier middleware
+ * filled the response) answers 500 instead: an SVG without its sandbox, or
+ * a file the browser may sniff, is not served. -1 then; the 500 is set. */
+static int static_head(KlHttpResponse *res, const char *mime)
+{
+    kl_http_response_status(res, 200);
+    if (kl_http_response_header(res, "Content-Type", mime) != 0 ||
+        static_safety_headers(res, mime) != 0) {
+        log_warn("[hull] static: the response cannot take its safety headers "
+                 "(at most %d header fields); answered 500",
+                 (int)KL_HTTP_RESPONSE_MAX_HEADERS);
+        (void)kl_http_response_error(res, 500, "Internal Server Error");
+        return -1;
+    }
+    return 0;
 }
 
 static int format_etag_file(char *buf, size_t cap, time_t mtime, off_t size)
@@ -232,9 +255,7 @@ int hl_static_middleware(KlHttpRequest *req, KlHttpResponse *res, void *user_dat
             return 1;
         }
 
-        kl_http_response_status(res, 200);
-        kl_http_response_header(res, "Content-Type", mime);
-        static_safety_headers(res, mime);
+        if (static_head(res, mime) != 0) return 1;
         kl_http_response_header(res, "Cache-Control", "public, max-age=86400");
         if (elen > 0)
             kl_http_response_header(res, "ETag", etag);
@@ -259,9 +280,7 @@ int hl_static_middleware(KlHttpRequest *req, KlHttpResponse *res, void *user_dat
                 return 1;
             }
 
-            kl_http_response_status(res, 200);
-            kl_http_response_header(res, "Content-Type", mime);
-            static_safety_headers(res, mime);
+            if (static_head(res, mime) != 0) return 1;
             /* Stdlib assets are version-pinned by the hull binary's
              * identity; aggressive caching is safe. */
             kl_http_response_header(res, "Cache-Control", "public, max-age=86400");
@@ -290,9 +309,7 @@ int hl_static_middleware(KlHttpRequest *req, KlHttpResponse *res, void *user_dat
             kl_http_response_body_borrow(res, NULL, 0);
             return 1;
         }
-        kl_http_response_status(res, 200);
-        kl_http_response_header(res, "Content-Type", mime);
-        static_safety_headers(res, mime);
+        if (static_head(res, mime) != 0) return 1;
         kl_http_response_header(res, "Cache-Control", "no-cache");
         if (elen > 0)
             kl_http_response_header(res, "ETag", etag);
@@ -380,9 +397,7 @@ int hl_static_middleware(KlHttpRequest *req, KlHttpResponse *res, void *user_dat
             return 1;
         }
 
-        kl_http_response_status(res, 200);
-        kl_http_response_header(res, "Content-Type", mime);
-        static_safety_headers(res, mime);
+        if (static_head(res, mime) != 0) { free(buf); return 1; }
         kl_http_response_header(res, "Cache-Control", "no-cache");
         if (elen > 0)
             kl_http_response_header(res, "ETag", etag);

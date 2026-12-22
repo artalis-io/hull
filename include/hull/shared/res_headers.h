@@ -367,6 +367,11 @@ static inline int hl_res_header_fits(const KlHttpResponse *res,
  * KL_HTTP_RESPONSE_MAX_HEADERS application fields. Only the first is the
  * app's text, dropped with a WARN as before; the others are raised: a header
  * that is silently missing (a CSP, a Content-Type) fails open. */
+#define HL_RES_HEADER_DROPPED_WHY \
+    "Keel refused it (a CR or LF in its value, Content-Length or " \
+    "Transfer-Encoding, Content-Encoding over a compressed body, or a " \
+    "response already sent)"
+
 static inline int hl_res_header_value_has_crlf(const char *value)
 {
     return value && strpbrk(value, "\r\n") != NULL;
@@ -384,6 +389,22 @@ static inline size_t hl_res_header_lines(const KlHttpResponse *res)
     for (size_t i = 0; i < res->hdr_len; i++)
         if (res->hdr_buf[i] == '\n') n++;
     return n;
+}
+
+/* Is @p res at Keel's application-field bound? Keel's own count: every line
+ * less the ones a body setter derived (one per bit of hdr_derived: Content-
+ * Type, Content-Encoding, Vary, Cache-Control) - a framing line exists only
+ * once a stream began, when every header is refused anyway. Tells the
+ * bound apart from Keel's other refusals (Content-Length,
+ * Transfer-Encoding, Content-Encoding over a compressed body, a response
+ * already sent), which Hull drops with a WARN as before Keel 4.0. */
+static inline int hl_res_header_at_field_limit(const KlHttpResponse *res)
+{
+    size_t lines = hl_res_header_lines(res);
+    int d = res ? (res->hdr_derived & 0xF) : 0;
+    size_t derived = (size_t)((d & 1) + ((d >> 1) & 1) + ((d >> 2) & 1) + ((d >> 3) & 1));
+    return lines >= derived &&
+           lines - derived >= (size_t)KL_HTTP_RESPONSE_MAX_HEADERS;
 }
 
 static inline int hl_res_header_count_fits(const KlHttpResponse *res, size_t n)

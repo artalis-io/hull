@@ -11763,6 +11763,7 @@ UTEST(js_keel4, response_header_field_limit)
     KlHttpRequest req = {0};
     EXPECT_EQ(a5_middleware(
         "(req, res) => { res.header('X-Bad', 'a\\r\\nX-Inj: 1');"
+        " res.header('Content-Length', '5');"
         " for (let i = 1; i <= 64; i++) res.header('X-H' + i, 'v');"
         " try { res.header('X-Over', 'v'); globalThis.__k4_e = 'none'; }"
         " catch (e) { globalThis.__k4_e = e.message; }"
@@ -11778,6 +11779,9 @@ UTEST(js_keel4, response_header_field_limit)
     /* The CR/LF one was dropped (no throw, no line), the 64 went on. */
     EXPECT_EQ(a9_header_count(&res, "X-Inj"), 0);
     EXPECT_EQ(a9_header_count(&res, "X-Bad"), 0);
+    /* Keel's other refusals are still dropped with a WARN, not thrown: the
+     * handler ran on to the end. */
+    EXPECT_EQ(a9_header_count(&res, "Content-Length"), 0);
     EXPECT_EQ(hl_res_header_lines(&res), (size_t)KL_HTTP_RESPONSE_MAX_HEADERS);
     EXPECT_EQ(a9_header_count(&res, "X-Over"), 0);
     free_req_ctx(&req);

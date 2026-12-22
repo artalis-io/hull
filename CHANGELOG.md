@@ -32,15 +32,19 @@ release-artifact layout).
     logged as delivered, and no close_notify is sent on that session; an mbedTLS write error ends
     the session.
   - Keel's access-log hook, which Hull uses as the end of a request (the per-client request slot,
-    the connection's keep-alive deadline, a middleware's `req.ctx`), now runs exactly once for every
-    response whose head was committed, failed ones included, and reports the outcome. Hull releases
-    the same things whatever the outcome; a failed response's slot no longer waits for the sweep.
+    the connection's keep-alive deadline, a middleware's `req.ctx`), now also runs for an HTTP/1.x
+    response whose head was committed but whose transmission failed, and reports the outcome. Hull
+    releases the same things whatever the outcome, so such a response's slot no longer waits for
+    the sweep. Responses never committed, HTTP/2 streams and upgrades are still not reported.
   - A response holds at most 64 header fields (Keel's `KL_HTTP_RESPONSE_MAX_HEADERS`). The 65th
     `res.header` / `res:header` raises (Lua) / throws a RangeError (JS), as does a header Hull adds
     itself (`res.json` / `html` / `text`'s Content-Type, the default CSP, `res.redirect`'s Location)
-    that no longer fits, and `res.stream` refuses option headers that would pass the bound before it
-    holds the connection. Before, every refusal was logged as "contains CR or LF" and the header
-    dropped; a header with a CR or LF in its value is still dropped with that WARN.
+    that no longer fits; `res.stream` refuses option headers past the bound before it holds the
+    connection, and a static file whose safety headers (`nosniff`, an SVG's sandbox CSP) no longer
+    fit is answered 500 instead of being served without them. Keel's other refusals (a CR or LF in
+    the value, `Content-Length` / `Transfer-Encoding`, `Content-Encoding` over a compressed body, a
+    response already sent) are still dropped with a WARN, which now names them all (it said "CR or
+    LF" for every refusal).
   - An idle keep-alive connection whose Keel read timeout expires is closed without a `408`; a
     request that has started arriving still gets one.
   - The in-process test fixtures initialise their `KlHttpResponse`; Keel treats a zeroed one as

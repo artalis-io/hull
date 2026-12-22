@@ -12416,6 +12416,7 @@ UTEST(lua_keel4, response_header_field_limit)
         "  return 1 end)\n"
         "app.use('*', '/*', function(req, res)\n"
         "  CRLF_OK = pcall(function() res:header('X-Bad', 'a\\r\\nX-Inj: 1') end)\n"
+        "  CL_OK = pcall(function() res:header('Content-Length', '5') end)\n"
         "  return 1 end)\n"), LUA_OK);
     for (int stage = 1; stage <= 2; stage++) {
         KlAllocator alloc = kl_allocator_default();
@@ -12444,6 +12445,9 @@ UTEST(lua_keel4, response_header_field_limit)
     EXPECT_NE(strstr(lua_tostring(L, -1) ? lua_tostring(L, -1) : "",
                      "res:html: the response cannot take"), NULL);
     lua_getglobal(L, "CRLF_OK");
+    EXPECT_TRUE(lua_toboolean(L, -1));
+    /* Keel's other refusals are still dropped with a WARN, not raised. */
+    lua_getglobal(L, "CL_OK");
     EXPECT_TRUE(lua_toboolean(L, -1));
     lua_settop(L, 0);
     cleanup_lua();

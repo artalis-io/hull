@@ -166,24 +166,24 @@ static int res_header_room(JSContext *ctx, KlHttpResponse *res,
     return 0;
 }
 
-/* kl_http_response_header, a refusal handled as hl_res_header_value_has_crlf
- * says: a CR or LF in the value is dropped with a WARN (not named in the log:
- * the value may be the part carrying it), anything else - Keel's
- * KL_HTTP_RESPONSE_MAX_HEADERS bound, a response already sent - throws.
- * 0, or -1 with an exception pending. */
+/* kl_http_response_header. Keel's KL_HTTP_RESPONSE_MAX_HEADERS bound
+ * throws: a header that is silently missing (a CSP, a Content-Type) fails
+ * open. Every other refusal (a CR or LF in the value, a framing field,
+ * Content-Encoding over a compressed body, a response already sent) is
+ * dropped with a WARN, as before Keel 4.0. 0, or -1 with an exception
+ * pending. */
 static int res_header_add(JSContext *ctx, KlHttpResponse *res,
                           const char *what, const char *name,
                           const char *value)
 {
     if (kl_http_response_header(res, name, value) == 0) return 0;
-    if (hl_res_header_value_has_crlf(value)) {
-        log_warn("[hull] %s: a header was dropped - its value contains CR or LF",
+    if (hl_res_header_value_has_crlf(value) || !hl_res_header_at_field_limit(res)) {
+        log_warn("[hull] %s: a header was dropped - " HL_RES_HEADER_DROPPED_WHY,
                  what);
         return 0;
     }
     JS_ThrowRangeError(ctx, "%s: the response cannot take this header (it holds "
-                       "the most header fields a response may carry, %d, or it "
-                       "was already sent)", what, (int)KL_HTTP_RESPONSE_MAX_HEADERS);
+                       "the most header fields a response may carry, %d)", what, (int)KL_HTTP_RESPONSE_MAX_HEADERS);
     return -1;
 }
 
@@ -274,8 +274,8 @@ static int res_add_app_header(JSContext *ctx, KlHttpResponse *res,
     if (hl_res_is_content_type(name, name_len))
         hl_res_drop_default_content_type(res);
 
-    /* A CR or LF is dropped with a WARN (the header-injection guard; the name
-     * is a token, so it is the value), any other refusal throws. An app
+    /* Keel's field bound throws, any other refusal (a CR or LF in the value:
+     * the header-injection guard) is dropped with a WARN. An app
      * Content-Type spelled like Hull's default goes out as "content-type"
      * (audit 11). */
     return res_header_add(ctx, res, what,
