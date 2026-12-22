@@ -123,24 +123,22 @@ static void hl_js_run_once_release(HlJsRunOnce *o)
 void hl_js_run_wire(HlJsRunLink *last, JSContext *ctx, JSValue promise,
                     HlJsRunOnce *once)
 {
-    if (!once) {
-        once = (HlJsRunOnce *)malloc(sizeof *once);
-        if (once) {
-            HL_LC_ADD(runs, 1);
-            once->refs = 0; once->done = 0; once->tripped = 0; once->timed_out = 0;
-            once->txn_held = 0; once->hold = NULL;
-        }
-    }
     for (HlJsRunLink *c = last; c; ) {
         HlJsRunLink *prev = c->unwired_prev;
         c->unwired_prev = NULL;
         if (JS_IsUndefined(c->handler_promise))
             c->handler_promise = JS_DupValue(ctx, promise);
+        /* Allocate only at the first consumer. Every counted record now
+         * has an owning link and leaves through hl_js_run_drop. */
+        if (!c->once && !once) {
+            once = calloc(1, sizeof *once);
+            if (once) HL_LC_ADD(runs, 1);
+        }
         if (!c->once && once) {
             c->once = once;
             once->refs++;
         }
-        if (!once) {
+        if (!c->once) {
             /* No run record (out of memory): nothing shares a claim, so
              * every wired continuation would complete the run - a ws conn
              * torn down twice, a timer rescheduled twice (audit 22). Only
@@ -153,7 +151,6 @@ void hl_js_run_wire(HlJsRunLink *last, JSContext *ctx, JSValue promise,
         }
         c = prev;
     }
-    if (once && once->refs == 0) free(once);
 }
 
 /* A cont with no run record (allocation failed) completes as before. */
