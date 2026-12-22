@@ -3,6 +3,7 @@
 """Exercise Keel sockets and TLS with temporary test-only trust roots."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import os
 import ssl
 import subprocess
 import sys
@@ -11,7 +12,20 @@ import threading
 
 
 class Peer(BaseHTTPRequestHandler):
+    def do_POST(self):
+        # Do not consume the upload until the deadline has elapsed.
+        self.server.upload.set()
+        self.server.release.wait(3)
+        self.connection.settimeout(2)
+        try:
+            while self.connection.recv(65536):
+                pass
+        except ConnectionResetError:
+            pass
+        self.server.upload_closed.set()
+
     def do_GET(self):
+        self.server.received.set()
         if self.path == "/wait":
             self.connection.settimeout(3)
             try:
@@ -32,7 +46,7 @@ class Peer(BaseHTTPRequestHandler):
         self.wfile.write(b"ok")
 
 
-def certificate(name, host):
+def certificate(name, host, ip):
     Path(name + ".cnf").write_text(f"""[req]
 distinguished_name=dn
 prompt=no
@@ -41,7 +55,7 @@ x509_extensions=ext
 CN={host}
 [ext]
 basicConstraints=critical,CA:TRUE
-subjectAltName=DNS:{host},IP:127.0.0.1
+subjectAltName=DNS:{host},IP:{ip}
 """)
     subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-x509",
                     "-days", "1", "-sha256", "-config", name + ".cnf",
@@ -49,17 +63,22 @@ subjectAltName=DNS:{host},IP:127.0.0.1
                    check=True, stderr=subprocess.PIPE)
 
 
-def run(hull, tls, trusted, host):
+def run(hull, tls, trusted, name):
+    host = "127.0.0.1"
     with ThreadingHTTPServer(("127.0.0.1", 0), Peer) as server:
         server.closed = threading.Event()
+        server.upload = threading.Event()
+        server.upload_closed = threading.Event()
+        server.release = threading.Event()
+        server.received = threading.Event()
         if tls:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            ctx.load_cert_chain("peer.crt", "peer.key")
+            ctx.load_cert_chain(name + ".crt", name + ".key")
             server.socket = ctx.wrap_socket(server.socket, server_side=True)
         origin = f"{'https' if tls else 'http'}://{host}:{server.server_port}"
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        success = trusted and (not tls or host == "127.0.0.1")
+        success = trusted and name == "peer"
         Path("app.js").write_text('''import {app} from "hull:app";
 app.manifest({modules:["hull/http-client@1"], hosts:["127.0.0.1","localhost"]});
 app.main(async ctx => {
@@ -76,6 +95,11 @@ app.main(async ctx => {
         if (redirect.status !== 302) throw new Error("redirect");
         await redirect.body.cancel();
         if (base.startsWith("http:")) {
+            const upload = AbortSignal.timeout(300);
+            const bytes = new Uint8Array(4 * 1024 * 1024);
+            if (await rejects(() => fetch(base + "/upload", {
+                signal:upload, method:"POST", body:bytes
+            })) !== upload.reason) throw new Error("upload abort");
             const signal = AbortSignal.timeout(150);
             if (await rejects(() => fetch(base + "/wait", {signal})) !== signal.reason)
                 throw new Error("abort reason");
@@ -86,11 +110,16 @@ app.main(async ctx => {
 });
 '''.replace("ORIGIN", origin).replace("SUCCESS", str(success).lower()))
         try:
-            ca = "peer.crt" if trusted else "other.crt"
+            ca = name + ".crt" if trusted else "other.crt"
             result = subprocess.run([hull, "--ca-bundle", ca, "app.js"], timeout=12,
                                     check=True, stdout=subprocess.PIPE, text=True)
             if "PASS" not in result.stdout.splitlines():
                 raise RuntimeError("application did not complete")
+            server.release.set()
+            if server.received.is_set() != success:
+                raise RuntimeError("unexpected HTTP delivery")
+            if not tls and (not server.upload.is_set() or not server.upload_closed.wait(3)):
+                raise RuntimeError("upload was not started or remained open")
             if not tls and not server.closed.wait(1):
                 raise RuntimeError("pre-header client remained open")
             print(origin, ca, "accepted" if success else "rejected", flush=True)
@@ -100,13 +129,12 @@ app.main(async ctx => {
 
 
 if __name__ == "__main__":
-    import os
     hull = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as directory:
         os.chdir(directory)
-        certificate("peer", "peer.test")
-        certificate("other", "other.test")
-        run(hull, False, True, "127.0.0.1")
-        run(hull, True, True, "127.0.0.1")
-        run(hull, True, False, "127.0.0.1")
-        run(hull, True, True, "localhost")
+        certificate("peer", "peer.test", "127.0.0.1")
+        certificate("other", "other.test", "127.0.0.2")
+        run(hull, False, True, "peer")
+        run(hull, True, True, "peer")
+        run(hull, True, False, "peer")
+        run(hull, True, True, "other")
