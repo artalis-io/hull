@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+#ifdef HL_ENABLE_READABLE_STREAM
 #include "readable_stream_boot.h"
+#endif
+#ifdef HL_ENABLE_WRITABLE_STREAM
+#include "writable_stream_boot.h"
+#endif
 
 static JSValue hl_js_stream_owner_tag(JSContext *ctx, JSValueConst self,
                                       int argc, JSValueConst *args)
@@ -106,11 +111,11 @@ static JSValue hl_js_stream_observe_cleanup(JSContext *ctx, JSValueConst self,
     return JS_UNDEFINED;
 }
 
-static int hl_js_install_readable_stream(JSContext *ctx)
+static int hl_js_install_stream_boot(JSContext *ctx, const unsigned char *boot,
+                                    size_t size, const char *filename)
 {
-    JSValue init = JS_Eval(ctx, (const char *)readable_stream_boot,
-                             sizeof readable_stream_boot - 1,
-                             "<ReadableStream>", JS_EVAL_TYPE_GLOBAL);
+    JSValue init = JS_Eval(ctx, (const char *)boot, size - 1,
+                             filename, JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(init)) return -1;
     JSValue tag = JS_NewCFunction(ctx, hl_js_stream_owner_tag,
                                   "streamOwnerTag", 0);
@@ -130,3 +135,21 @@ static int hl_js_install_readable_stream(JSContext *ctx)
     JS_FreeValue(ctx, result);
     return threw ? -1 : 0;
 }
+
+#ifdef HL_ENABLE_READABLE_STREAM
+static int hl_js_install_readable_stream(JSContext *ctx)
+{
+    return hl_js_install_stream_boot(ctx, readable_stream_boot,
+                                     sizeof readable_stream_boot,
+                                     "<ReadableStream>");
+}
+#endif
+
+#ifdef HL_ENABLE_WRITABLE_STREAM
+static int hl_js_install_writable_stream(JSContext *ctx)
+{
+    return hl_js_install_stream_boot(ctx, writable_stream_boot,
+                                     sizeof writable_stream_boot,
+                                     "<WritableStream>");
+}
+#endif
