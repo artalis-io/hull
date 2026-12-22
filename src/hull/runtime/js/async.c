@@ -2320,6 +2320,14 @@ static JSValue js_hull_test_lifecycle_stats(JSContext *ctx, JSValueConst this_va
         { "runs", s->runs }, { "jsConts", s->js_conts }, { "mpConts", s->mp_conts },
         { "holds", s->holds }, { "asyncCtxs", s->async_ctxs }, { "staleActive", s->stale_active },
         { "resBases", js ? (long)js->res_bases.count : -1 },
+        { "httpInflight", js ? js->base.http_inflight : -1 },
+        { "allocated", js && js->base.alloc ? (long)hl_alloc_used(js->base.alloc) : -1 },
+        { "peakAllocated", js && js->base.alloc ? (long)hl_alloc_peak(js->base.alloc) : -1 },
+        { "notifications", js ? (long)js->watched_req_notifications : -1 },
+        { "signalTimers", js ? (long)js->abort_timeout_count : -1 },
+#ifdef HL_ENABLE_WEB_TIMERS
+        { "webTimers", js ? (long)js->web_timer_count : -1 },
+#endif
         { "mpReadBytes", js ? (long)js->mp_read_bytes : -1 },
     };
     for (size_t i = 0; i < sizeof f / sizeof f[0]; i++)
