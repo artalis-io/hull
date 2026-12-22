@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+interface URLSearchParams extends Iterable<[string,string]> { readonly size: number; append(name:string,value:string):void; delete(name:string,value?:string):void; get(name:string):string|null; getAll(name:string):string[]; has(name:string,value?:string):boolean; set(name:string,value:string):void; sort():void; toString():string; entries():IterableIterator<[string,string]>; keys():IterableIterator<string>; values():IterableIterator<string>; forEach(callback:(value:string,key:string,parent:URLSearchParams)=>void,thisArg?:unknown):void; }
+declare var URLSearchParams: { readonly prototype: URLSearchParams; new(init?:string|Iterable<[string,string]>|Record<string,string>):URLSearchParams; };
