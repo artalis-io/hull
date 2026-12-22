@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Adapt an ordinary Hull route. Only the native handler owns the transport.
-((internals) => {
+((internals, checkpoint) => {
     "use strict";
     const {guard, requests, responses, available} = internals;
     const framing = new Set(["connection", "transfer-encoding", "keep-alive",
@@ -12,6 +12,7 @@
             throw new TypeError("Expected a fixed HTTP(S) origin and a handler");
         const trusted = base.origin;
         return async function route(req, res) {
+            checkpoint();
             if (!req.path.startsWith("/") || /[#?\\]/.test(req.path) || req.rawQuery.includes("#"))
                 throw new TypeError("Invalid request target");
             const url = trusted + req.path + (req.rawQuery ? "?" + req.rawQuery : "");

@@ -27,6 +27,10 @@
 
 #include "log.h"
 
+#ifdef __linux__
+#include <fcntl.h>
+#include <errno.h>
+#endif
 #include <stddef.h>   /* offsetof */
 #include <assert.h>
 #include <stdlib.h>
@@ -37,6 +41,11 @@
 typedef JSValue (*HlJsPushResultFn)(JSContext *ctx, void *driver);
 
 typedef struct HlJsAsyncCont HlJsAsyncCont;
+
+#ifdef HL_ENABLE_WEB_TIMERS
+static void web_timer_park(HlJS *js);
+static void web_timer_resume(HlJS *js, int32_t id);
+#endif
 
 struct HlJsAsyncCont {
     HlAsyncCont       base;         /* vtable - must be first member */
@@ -59,6 +68,9 @@ struct HlJsAsyncCont {
     HlReqLife        *life;         /* the handler's request life (ref held) */
     int               attached;     /* counted in life->attached */
     int               cli_main;     /* made by app.main's own code */
+#ifdef HL_ENABLE_WEB_TIMERS
+    int32_t           web_wake_id;
+#endif
     int               run_kind;     /* HlRunKind of the run that made it */
 };
 
@@ -123,24 +135,22 @@ static void hl_js_run_once_release(HlJsRunOnce *o)
 void hl_js_run_wire(HlJsRunLink *last, JSContext *ctx, JSValue promise,
                     HlJsRunOnce *once)
 {
-    if (!once) {
-        once = (HlJsRunOnce *)malloc(sizeof *once);
-        if (once) {
-            HL_LC_ADD(runs, 1);
-            once->refs = 0; once->done = 0; once->tripped = 0; once->timed_out = 0;
-            once->txn_held = 0; once->hold = NULL;
-        }
-    }
     for (HlJsRunLink *c = last; c; ) {
         HlJsRunLink *prev = c->unwired_prev;
         c->unwired_prev = NULL;
         if (JS_IsUndefined(c->handler_promise))
             c->handler_promise = JS_DupValue(ctx, promise);
-        if (!c->once && once) {
+        /* Allocate only at the first consumer. Every counted record now
+         * has an owning link and leaves through hl_js_run_drop. */
+        if (!c->once) {
+            if (!once) {
+                once = calloc(1, sizeof *once);
+                if (once) HL_LC_ADD(runs, 1);
+            }
             c->once = once;
-            once->refs++;
+            if (once) once->refs++;
         }
-        if (!once) {
+        if (!c->once) {
             /* No run record (out of memory): nothing shares a claim, so
              * every wired continuation would complete the run - a ws conn
              * torn down twice, a timer rescheduled twice (audit 22). Only
@@ -153,7 +163,6 @@ void hl_js_run_wire(HlJsRunLink *last, JSContext *ctx, JSValue promise,
         }
         c = prev;
     }
-    if (once && once->refs == 0) free(once);
 }
 
 /* A cont with no run record (allocation failed) completes as before. */
@@ -636,6 +645,9 @@ int hl_js_entry_park(HlJS *js, JSValue ret, int *state)
     if (js->last_async_cont)
         (void)hl_js_drop_unwaited_read(js, js->active_life, NULL, 0);
 #endif
+#ifdef HL_ENABLE_WEB_TIMERS
+    web_timer_park(js);
+#endif
     if (!js->last_async_cont) {
         /* Waiting on a promise Hull does not drive: the entry ends now, but
          * the handler may yet resume - from whichever later entry settles
@@ -720,6 +732,9 @@ static void hl_js_dead_tag_sweep(HlJS *js)
 static void hl_js_run_tag_fail(HlJS *js, uint64_t tag)
 {
     if (!js || tag == 0) return;
+#ifdef HL_ENABLE_WEB_TIMERS
+    hl_js_web_timers_end(js, tag);
+#endif
     size_t i = hl_js_dead_tag_pos(js, tag);
     if (i < js->txn_dead_len && js->txn_dead_tags[i] == tag) return;
     if (js->txn_dead_len >= js->txn_dead_sweep_at) {
@@ -1211,7 +1226,16 @@ static void js_async_resume_body(HlAsyncCont *self, void *driver)
 
     /* Drain microtasks - this continues the handler past the await */
     if (!aborted) {
+#ifdef HL_ENABLE_WEB_TIMERS
+        if (conn && jc->web_wake_id)
+            web_timer_resume(js, jc->web_wake_id);
+#endif
         hl_js_run_jobs(js);
+#ifdef HL_ENABLE_WEB_TIMERS
+        if (was_holder && conn && jc->life && jc->life->attached == 1 &&
+            JS_PromiseState(ctx, jc->link.handler_promise) == JS_PROMISE_PENDING)
+            web_timer_park(js);
+#endif
         /* The drain failed this run (hl_js_run_txn_hold_end): its later
          * jobs were dropped. It ends here as one that waited holding a
          * transaction - forced to failure below, not answered as its code
@@ -1700,6 +1724,9 @@ HlAsyncCont *hl_js_async_cont_create(HlJS *js,
     jc->base.destroy             = hl_js_async_destroy;
     jc->base.set_handler_promise = hl_js_async_cont_set_handler_promise_impl;
     jc->base.due    = &js->base.due;
+#ifdef HL_ENABLE_WEB_TIMERS
+    jc->web_wake_id = 0;
+#endif
     jc->js          = js;
     jc->resolve     = resolve;
     jc->reject      = reject;
@@ -2002,6 +2029,7 @@ typedef struct HlJsTask {
     int              abort_timeout;
 #ifdef HL_ENABLE_WEB_TIMERS
     int32_t web_id, period;
+    uint64_t web_owner, web_due;
     HlAsyncTeardown track;
 #endif
 } HlJsTask;
@@ -2089,12 +2117,16 @@ static void js_task_fire_impl(void *user)
         --js->abort_timeout_count;
     }
 #ifdef HL_ENABLE_WEB_TIMERS
+    uint64_t owner = t->web_owner;
+    uint64_t saved_owner = js->web_timer_owner;
+    uint64_t saved_callback_tag = js->web_callback_tag;
     if (t->web_id) {
         /* Retain the callback across self-cancellation and never touch the
          * record after entering JS. The fired timer handle is already gone. */
         fn = JS_DupValue(ctx, fn);
         t->timer_id = 0;
         if (t->period && !js->base.shutting_down) {
+            t->web_due = hl_async_backend()->monotonic_ms() + (uint64_t)t->period;
             t->timer_id = hl_async_backend()->timer_add(js->base.async_ctx,
                 (uint64_t)t->period, js_task_fire, t);
             if (!t->timer_id) log_error("[hull:timer] interval rearm refused");
@@ -2148,6 +2180,11 @@ static void js_task_fire_impl(void *user)
     js->last_async_cont        = NULL;
     js->async_pending          = 0;
     hl_js_budget_arm(js);
+#ifdef HL_ENABLE_WEB_TIMERS
+    /* Never install the parent job tag or native request on a timer. */
+    js->web_callback_tag = js->entry_tag;
+    js->web_timer_owner = owner;
+#endif
     hl_db_registry_guard_stale_txns(js->base.db_registry);   /* audit 6 M1 */
 
     JSValue ret = JS_Call(ctx, fn, JS_UNDEFINED, 0, NULL);
@@ -2190,6 +2227,10 @@ static void js_task_fire_impl(void *user)
     js->budget_timed_out       = save_timed_out;
     js->budget_txn_failed      = save_txn_failed;
     hl_run_watch_restore(&js->run_watch, save_deadline);
+#ifdef HL_ENABLE_WEB_TIMERS
+    js->web_timer_owner = saved_owner;
+    js->web_callback_tag = saved_callback_tag;
+#endif
     js->entry_tag = save_entry_tag;
     JS_SetJobTag(js->rt, save_job_tag);
 #ifdef HL_ENABLE_DB
@@ -2302,11 +2343,30 @@ static JSValue js_hull_test_lifecycle_stats(JSContext *ctx, JSValueConst this_va
     JSValue o = JS_NewObject(ctx);
     if (JS_IsException(o)) return o;
     const HlLifecycleStats *s = &hl_lifecycle;
+    long descriptors = -1;
+#ifdef __linux__
+    /* Bounded test sample. Count exactly when RLIMIT_NOFILE <= 1024. */
+    descriptors = 0;
+    for (int fd = 0; fd < 1024; ++fd) {
+        if (fcntl(fd, F_GETFD) != -1) ++descriptors;
+        else if (errno != EBADF) { descriptors = -1; break; }
+    }
+#endif
     struct { const char *k; long v; } f[] = {
         { "lives", s->lives }, { "livesMade", s->lives_made }, { "livesEnded", s->lives_ended },
         { "runs", s->runs }, { "jsConts", s->js_conts }, { "mpConts", s->mp_conts },
         { "holds", s->holds }, { "asyncCtxs", s->async_ctxs }, { "staleActive", s->stale_active },
         { "resBases", js ? (long)js->res_bases.count : -1 },
+        { "fdsBelow1024", descriptors },
+        { "jsAllocated", js ? (long)JS_GetMallocSize(js->rt) : -1 },
+        { "httpInflight", js ? js->base.http_inflight : -1 },
+        { "allocated", js && js->base.alloc ? (long)hl_alloc_used(js->base.alloc) : -1 },
+        { "peakAllocated", js && js->base.alloc ? (long)hl_alloc_peak(js->base.alloc) : -1 },
+        { "notifications", js ? (long)js->watched_req_notifications : -1 },
+        { "signalTimers", js ? (long)js->abort_timeout_count : -1 },
+#ifdef HL_ENABLE_WEB_TIMERS
+        { "webTimers", js ? (long)js->web_timer_count : -1 },
+#endif
         { "mpReadBytes", js ? (long)js->mp_read_bytes : -1 },
     };
     for (size_t i = 0; i < sizeof f / sizeof f[0]; i++)
