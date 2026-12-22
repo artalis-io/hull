@@ -191,7 +191,6 @@ static void web_timer_resume(HlJS *js, int32_t id)
     KlHttpRequest *req = js->active_req;
     HlReqLife *life = js->active_life;
     uint64_t tag = JS_GetJobTag(js->rt);
-    uint64_t owner = js->web_timer_owner, callback = js->web_callback_tag;
     js->active_conn = NULL;
     js->active_req = NULL;
     js->active_life = NULL;
@@ -203,8 +202,6 @@ static void web_timer_resume(HlJS *js, int32_t id)
     if (JS_IsException(result)) hl_js_dump_error(js);
     JS_FreeValue(ctx, result);
     JS_SetJobTag(js->rt, tag);
-    js->web_timer_owner = owner;
-    js->web_callback_tag = callback;
     js->active_life = life;
     js->active_req = req;
     js->active_conn = conn;

@@ -50,6 +50,15 @@ app.get("/abandon",web(async ()=>{
     late++;
     return new Response("late");
 }));
+app.get("/nested",web(async ()=>{
+    const result=await new Promise(resolve=>setTimeout(()=>{
+        queueMicrotask(()=>{
+            try { setTimeout(()=>resolve("ok"),5); }
+            catch(e) { resolve(String(e)); }
+        });
+    },5));
+    return new Response(result);
+}));
 app.get("/only",web(async ()=>{
     await new Promise(resolve=>setTimeout(resolve,10));
     return new Response("resumed");
@@ -88,6 +97,8 @@ def exercise(binary, flags):
             raise AssertionError(state)
         try:
             base=until(lambda s: s["webTimers"]==0)
+            nested=get("/nested")
+            assert nested==b"ok",nested
             get("/finish")
             get("/fail",500)
             with socket.create_connection(addr) as parked:

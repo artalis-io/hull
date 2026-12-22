@@ -1227,11 +1227,18 @@ static void js_async_resume_body(HlAsyncCont *self, void *driver)
     /* Drain microtasks - this continues the handler past the await */
     if (!aborted) {
 #ifdef HL_ENABLE_WEB_TIMERS
+        /* A timer's microtasks inherit its distinct callback tag. Keep the
+         * timer scope through this drain without assigning the request
+         * tag to those jobs or changing native authority checks. */
+        uint64_t saved_timer_owner = js->web_timer_owner;
+        uint64_t saved_timer_tag = js->web_callback_tag;
         if (conn && jc->web_wake_id)
             web_timer_resume(js, jc->web_wake_id);
 #endif
         hl_js_run_jobs(js);
 #ifdef HL_ENABLE_WEB_TIMERS
+        js->web_timer_owner = saved_timer_owner;
+        js->web_callback_tag = saved_timer_tag;
         if (was_holder && conn && jc->life && jc->life->attached == 1 &&
             JS_PromiseState(ctx, jc->link.handler_promise) == JS_PROMISE_PENDING)
             web_timer_park(js);
