@@ -347,6 +347,9 @@ int hl_js_install_web_performance(JSContext *ctx);
 #ifdef HL_ENABLE_WEB_BASE64
 int hl_js_install_web_base64(JSContext *ctx);
 #endif
+#ifdef HL_ENABLE_WEB_CRYPTO
+int hl_js_install_web_crypto(JSContext *ctx);
+#endif
 void hl_js_tasks_free(HlJS *js);
 #ifdef HL_ENABLE_WEB_TIMERS
 int hl_js_install_web_timers(JSContext *ctx);

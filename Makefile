@@ -1342,6 +1342,14 @@ ifeq ($(WEB_BASE64_ENABLED),1)
   endif
   CFLAGS += -DHL_ENABLE_WEB_BASE64
 endif
+HL_ENABLE_WEB_CRYPTO ?= 0
+WEB_CRYPTO_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_WEB_CRYPTO)))
+ifeq ($(WEB_CRYPTO_ENABLED),1)
+  ifneq ($(DOM_EXCEPTION_ENABLED),1)
+    $(error web_crypto requires DOMException)
+  endif
+  CFLAGS += -DHL_ENABLE_WEB_CRYPTO
+endif
 HL_ENABLE_WEB_TIMERS ?= 0
 WEB_TIMERS_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_WEB_TIMERS)))
 ifeq ($(WEB_TIMERS_ENABLED),1)
@@ -2091,6 +2099,9 @@ endif
 ifneq ($(WEB_BASE64_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/web-base64.d.ts,$(TYPES_FILES))
 endif
+ifneq ($(WEB_CRYPTO_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/web-crypto.d.ts,$(TYPES_FILES))
+endif
 ifneq ($(WEB_TIMERS_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/web-timers.d.ts,$(TYPES_FILES))
 endif
@@ -2670,7 +2681,7 @@ BUILD_FINGERPRINT := \
   EVENT_TARGET=$(HL_ENABLE_EVENT_TARGET)|\
   STRUCTURED_CLONE=$(HL_ENABLE_STRUCTURED_CLONE)|\
   DOM_EXCEPTION=$(HL_ENABLE_DOM_EXCEPTION)|\
-  WEB_PERFORMANCE=$(HL_ENABLE_WEB_PERFORMANCE)|WEB_BASE64=$(HL_ENABLE_WEB_BASE64)|WEB_TIMERS=$(HL_ENABLE_WEB_TIMERS)|ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
+  WEB_PERFORMANCE=$(HL_ENABLE_WEB_PERFORMANCE)|WEB_BASE64=$(HL_ENABLE_WEB_BASE64)|WEB_CRYPTO=$(HL_ENABLE_WEB_CRYPTO)|WEB_TIMERS=$(HL_ENABLE_WEB_TIMERS)|ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
   READABLE_STREAM=$(HL_ENABLE_READABLE_STREAM)|\
   READABLE_BYTE_STREAM=$(HL_ENABLE_READABLE_BYTE_STREAM)|\
   READABLE_TEE=$(HL_ENABLE_READABLE_TEE)|\
@@ -3566,6 +3577,11 @@ ifeq ($(WEB_BASE64_ENABLED),1)
 $(BUILDDIR)/js_mod_encoding.o: $(BUILDDIR)/web_base64_boot.h
 $(BUILDDIR)/web_base64_boot.h: $(SRCDIR)/hull/runtime/js/web_base64.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char web_base64_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(WEB_CRYPTO_ENABLED),1)
+$(BUILDDIR)/js_mod_crypto.o: $(BUILDDIR)/web_crypto_boot.h
+$(BUILDDIR)/web_crypto_boot.h: $(SRCDIR)/hull/runtime/js/web_crypto.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char web_crypto_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 ifeq ($(WEB_TIMERS_ENABLED),1)
 $(BUILDDIR)/js_async.o: $(BUILDDIR)/web_timers_boot.h

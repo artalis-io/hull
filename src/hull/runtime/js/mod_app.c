@@ -1049,6 +1049,14 @@ static JSValue js_app_manifest_store(JSContext *ctx, HlJS *js,
         return JS_EXCEPTION;
     }
 #endif
+#ifdef HL_ENABLE_WEB_CRYPTO
+    js->web_crypto_allowed = js_manifest_declares_module(ctx, copy, "hull/crypto@1");
+    if (js->web_crypto_allowed < 0) {
+        js->web_crypto_allowed = 0;
+        JS_FreeValue(ctx, copy);
+        return JS_EXCEPTION;
+    }
+#endif
     /* Module-conditional method installation. Each declared module
      * may decorate the `app` intrinsic with additional methods. */
     static const struct {

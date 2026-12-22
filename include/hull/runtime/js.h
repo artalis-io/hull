@@ -324,6 +324,9 @@ typedef struct HlJS {
 #ifdef HL_ENABLE_WEB_BASE64
     int             web_base64_allowed;
 #endif
+#ifdef HL_ENABLE_WEB_CRYPTO
+    int             web_crypto_allowed;
+#endif
     size_t          abort_timeout_count; /* pending standalone timeout tasks */
     /* Detached sleep timers still holding promise references (async.c). */
     struct HlJsSleepTimer *sleep_timers;
