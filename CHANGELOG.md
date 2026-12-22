@@ -222,6 +222,11 @@ release-artifact layout).
   through a mismatched function type anywhere in Hull or its vendored code traps. 41 test link rules
   omitted `$(LDFLAGS)`, which carries CFI's `-fuse-ld=lld`, so under CFI + LTO they linked with GNU
   ld and failed; they now link like the product does.
+- **`make e2e-vm-thread-all` passes under `make -jN`.** It ran its 11 suites through a sub-make that
+  inherited the caller's `-j`, so the suites ran in parallel. Several listen on fixed ports that overlap
+  (`e2e_examples` counts up from 19870; `e2e_http_timeout` uses 19894), and one suite's requests reached
+  another's server: `make -j12 e2e-vm-thread-all` failed with "Not Found" and "server did not
+  start". The sub-make now runs with `-j1`.
 
 - **AddressSanitizer reaches the vendored code, nightly.** `make DEBUG=1 ASAN_VENDOR=1` instruments
   QuickJS, Lua, SQLite, mbedTLS, WAMR and the smaller vendored libraries too (DEBUG instrumented
