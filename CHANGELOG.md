@@ -248,6 +248,16 @@ release-artifact layout).
   `--require-kernel-sandbox` and `HULL_REQUIRE_SANDBOX=1` to refuse. `e2e_compute_aot_bounds`
   requires `mdwe: on` alongside the AOT module running.
 
+- **Direct edits of Keel's response header lines are confined and documented (INV-19).** Keel has
+  no public way to remove a response header or reset the header block. So `res.json` / `html` /
+  `text`, the default Content-Type and the error answer edit `hdr_buf` / `hdr_len` directly. That
+  is now marked as a temporary workaround in `include/hull/shared/res_headers.h`, which also states
+  the call order it relies on: a derived line is removed only by an operation that then sets a body
+  (which clears Keel's stale `hdr_derived` bits), with no app code in between. The one bounded break
+  is a failed body set that app code catches. A new invariant rule (`make check-invariants`) keeps
+  any write of those lines, and any read of `hdr_derived`, inside that file. Keel plans a public
+  header removal / replacement API for 4.0.1, which will replace the workaround.
+
 ### Added
 - **The security receipt and the `hardened` profile (M3).** After phase 2 every runner logs one
   `[security]` line naming each protection as on, off or unknown, read back from the kernel rather
