@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Experimental standalone default ReadableStream. Native HTTP streaming is separate.
-((ownerTag, ownerFailed, observeCleanup) => {
+((ownerTag, ownerFailed, observeCleanup, teeEnabled) => {
     "use strict";
     let getStreamState, getControllerState, getReaderState;
     const controllerToken = {};
@@ -26,6 +26,8 @@
         if (!state) throw new TypeError("Invalid ReadableStreamDefaultReader receiver");
         return state;
     };
+    const sameOwner = control => control.owner === 0n || control.owner === ownerTag();
+    const ownerError = () => new OwnerError("ReadableStream source belongs to another request");
     const object = value => value == null ? {} : Object(value);
     function clearAlgorithms(controller) {
         controller.source = null;
@@ -82,6 +84,10 @@
             errorStream(state.stream, new Error("ReadableStream source owner expired"));
             return;
         }
+        if (stream.status === "readable" && !sameOwner(state)) {
+            errorStream(state.stream, ownerError());
+            return;
+        }
         if (!state.started || state.closeRequested || stream.status !== "readable") return;
         const reader = stream.reader && readerState(stream.reader);
         if ((!reader || reader.requests.length === 0) && desired(controller) <= 0) return;
@@ -99,6 +105,9 @@
     }
     function cancel(stream, reason) {
         const state = streamState(stream);
+        const source = controllerState(state.controller);
+        if (!sameOwner(source) && !ownerFailed(source.owner))
+            return Promise.reject(ownerError());
         state.disturbed = true;
         if (state.status === "closed") return Promise.resolve(undefined);
         if (state.status === "errored") return Promise.reject(state.error);
@@ -177,6 +186,7 @@
         constructor(stream) {
             if (arguments.length === 0) throw new TypeError("Stream is required");
             const state = streamState(stream);
+            if (!sameOwner(controllerState(state.controller))) throw ownerError();
             if (state.reader) throw new TypeError("Stream is locked");
             const closed = deferred();
             this.#state = { stream, requests: [], closed };
@@ -197,6 +207,8 @@
             const state = readerState(this);
             if (!state.stream) return Promise.reject(new TypeError("Reader was released"));
             const stream = streamState(state.stream);
+            if (!sameOwner(controllerState(stream.controller)))
+                return Promise.reject(ownerError());
             stream.disturbed = true;
             if (stream.status === "closed")
                 return Promise.resolve({ value: undefined, done: true });
@@ -296,6 +308,121 @@
             }
             return new ReadableStreamDefaultReader(this);
         }
+    }
+    if (teeEnabled) {
+        function tee() {
+            const source = this;
+            const sourceState = streamState(source);
+            if (sourceState.reader) throw new TypeError("Stream is locked");
+            const reader = new ReadableStreamDefaultReader(source);
+            sourceState.disturbed = true;
+            const owner = ownerTag();
+            const canceled = [false, false];
+            const reasons = [undefined, undefined];
+            const cancelCompletion = deferred();
+            let controllers = [null, null], reading = false, pending = null;
+            let finished = false, released = false;
+            let sourceClosed = false, sourceErrored = false, sourceError;
+            function release() {
+                if (released) return;
+                released = true;
+                reader.releaseLock();
+            }
+            function closeBranches() {
+                if (finished) return;
+                finished = true;
+                for (let i = 0; i < 2; i++)
+                    if (!canceled[i]) controllers[i].close();
+                cancelCompletion.resolve(undefined);
+                release();
+            }
+            function failBranches(reason, cancelSource = false) {
+                if (finished) return;
+                finished = true;
+                for (let i = 0; i < 2; i++)
+                    if (!canceled[i]) controllers[i].error(reason);
+                cancelCompletion.resolve(undefined);
+                if (cancelSource && !ownerFailed(owner)) {
+                    const completion = reader.cancel(reason);
+                    observeCleanup(completion, () => {}, () => {});
+                }
+                release();
+            }
+            function pull() {
+                if (finished || (canceled[0] && canceled[1]))
+                    return Promise.resolve(undefined);
+                if (ownerFailed(owner)) {
+                    failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+                    return Promise.resolve(undefined);
+                }
+                if (reading) return pending;
+                reading = true;
+                const result = reader.read();
+                observeCleanup(result, () => {
+                    if (ownerFailed(owner))
+                        failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+                }, () => {
+                    if (ownerFailed(owner))
+                        failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+                });
+                pending = result.then(({value, done}) => {
+                    reading = false;
+                    if (finished) return;
+                    if (ownerFailed(owner)) {
+                        failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+                        return;
+                    }
+                    if (done) { closeBranches(); return; }
+                    try {
+                        for (let i = 0; i < 2; i++)
+                            if (!canceled[i]) controllers[i].enqueue(value);
+                    } catch (error) { failBranches(error, true); }
+                    if (sourceErrored) failBranches(sourceError);
+                    else if (sourceClosed) closeBranches();
+                }, error => { reading = false; failBranches(error); });
+                return pending;
+            }
+            function cancelBranch(index, reason) {
+                canceled[index] = true;
+                reasons[index] = reason;
+                if (canceled[0] && canceled[1] && !finished) {
+                    finished = true;
+                    if (ownerFailed(owner)) {
+                        cancelCompletion.resolve(undefined);
+                        release();
+                    } else {
+                        const completion = reader.cancel(reasons);
+                        observeCleanup(completion,
+                            () => { cancelCompletion.resolve(undefined); release(); },
+                            error => { cancelCompletion.reject(error); release(); });
+                    }
+                }
+                return cancelCompletion.promise;
+            }
+            const branches = [0, 1].map(index => new ReadableStream({
+                start(controller) { controllers[index] = controller; },
+                pull,
+                cancel(reason) { return cancelBranch(index, reason); }
+            }));
+            const closed = reader.closed;
+            closed.then(() => {
+                if (reading) sourceClosed = true;
+                else closeBranches();
+            }, error => {
+                if (reading) { sourceErrored = true; sourceError = error; }
+                else failBranches(error);
+            });
+            observeCleanup(closed, () => {
+                if (ownerFailed(owner))
+                    failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+            }, () => {
+                if (ownerFailed(owner))
+                    failBranches(new OwnerError("ReadableStream tee owner abandoned"));
+            });
+            return branches;
+        }
+        Object.defineProperty(ReadableStream.prototype, "tee",
+            {value: tee, writable: true, configurable: true, enumerable: true});
     }
     for (const C of [ReadableStream, ReadableStreamDefaultController,
                      ReadableStreamDefaultReader]) {

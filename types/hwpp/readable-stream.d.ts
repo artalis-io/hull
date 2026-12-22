@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Experimental default ReadableStream profile. Byte streams and pipe operations are unavailable. */
+/** Experimental default ReadableStream profile. Optional operations are declared separately. */
 interface ReadableStreamReadResult<T> {
     value: T | undefined;
     done: boolean;

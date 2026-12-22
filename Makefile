@@ -1288,6 +1288,14 @@ READABLE_STREAM_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_
 ifeq ($(HL_ENABLE_READABLE_STREAM),1)
   CFLAGS += -DHL_ENABLE_READABLE_STREAM
 endif
+HL_ENABLE_READABLE_TEE ?= 0
+READABLE_TEE_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_READABLE_TEE)))
+ifeq ($(HL_ENABLE_READABLE_TEE),1)
+  ifneq ($(HL_ENABLE_READABLE_STREAM),1)
+    $(error ReadableStream.tee requires ReadableStream)
+  endif
+  CFLAGS += -DHL_ENABLE_READABLE_TEE
+endif
 HL_ENABLE_WRITABLE_STREAM ?= 0
 WRITABLE_STREAM_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_WRITABLE_STREAM)))
 ifeq ($(HL_ENABLE_WRITABLE_STREAM),1)
@@ -1959,6 +1967,9 @@ endif
 ifneq ($(READABLE_STREAM_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/readable-stream.d.ts,$(TYPES_FILES))
 endif
+ifneq ($(READABLE_TEE_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/readable-tee.d.ts,$(TYPES_FILES))
+endif
 ifneq ($(WRITABLE_STREAM_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/writable-stream.d.ts,$(TYPES_FILES))
 endif
@@ -2461,6 +2472,7 @@ BUILD_FINGERPRINT := \
   DOM_EXCEPTION=$(HL_ENABLE_DOM_EXCEPTION)|\
   ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
   READABLE_STREAM=$(HL_ENABLE_READABLE_STREAM)|\
+  READABLE_TEE=$(HL_ENABLE_READABLE_TEE)|\
   WRITABLE_STREAM=$(HL_ENABLE_WRITABLE_STREAM)|\
   QUEUING_STRATEGIES=$(HL_ENABLE_QUEUING_STRATEGIES)|\
   STREAM_PIPE_TO=$(HL_ENABLE_STREAM_PIPE_TO)|\
