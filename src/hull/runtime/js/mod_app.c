@@ -1041,6 +1041,14 @@ static JSValue js_app_manifest_store(JSContext *ctx, HlJS *js,
         return JS_EXCEPTION;
     }
 #endif
+#ifdef HL_ENABLE_WEB_BASE64
+    js->web_base64_allowed = js_manifest_declares_module(ctx, copy, "hull/encoding@1");
+    if (js->web_base64_allowed < 0) {
+        js->web_base64_allowed = 0;
+        JS_FreeValue(ctx, copy);
+        return JS_EXCEPTION;
+    }
+#endif
     /* Module-conditional method installation. Each declared module
      * may decorate the `app` intrinsic with additional methods. */
     static const struct {
