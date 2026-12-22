@@ -27,6 +27,10 @@
 
 #include "log.h"
 
+#ifdef __linux__
+#include <fcntl.h>
+#include <errno.h>
+#endif
 #include <stddef.h>   /* offsetof */
 #include <assert.h>
 #include <stdlib.h>
@@ -2339,11 +2343,22 @@ static JSValue js_hull_test_lifecycle_stats(JSContext *ctx, JSValueConst this_va
     JSValue o = JS_NewObject(ctx);
     if (JS_IsException(o)) return o;
     const HlLifecycleStats *s = &hl_lifecycle;
+    long descriptors = -1;
+#ifdef __linux__
+    /* Bounded test sample. Count exactly when RLIMIT_NOFILE <= 1024. */
+    descriptors = 0;
+    for (int fd = 0; fd < 1024; ++fd) {
+        if (fcntl(fd, F_GETFD) != -1) ++descriptors;
+        else if (errno != EBADF) { descriptors = -1; break; }
+    }
+#endif
     struct { const char *k; long v; } f[] = {
         { "lives", s->lives }, { "livesMade", s->lives_made }, { "livesEnded", s->lives_ended },
         { "runs", s->runs }, { "jsConts", s->js_conts }, { "mpConts", s->mp_conts },
         { "holds", s->holds }, { "asyncCtxs", s->async_ctxs }, { "staleActive", s->stale_active },
         { "resBases", js ? (long)js->res_bases.count : -1 },
+        { "fdsBelow1024", descriptors },
+        { "jsAllocated", js ? (long)JS_GetMallocSize(js->rt) : -1 },
         { "httpInflight", js ? js->base.http_inflight : -1 },
         { "allocated", js && js->base.alloc ? (long)hl_alloc_used(js->base.alloc) : -1 },
         { "peakAllocated", js && js->base.alloc ? (long)hl_alloc_peak(js->base.alloc) : -1 },
