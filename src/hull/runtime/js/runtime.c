@@ -1518,6 +1518,12 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
     }
 #endif
 
+#ifdef HL_ENABLE_WEB_TIMERS
+    if (hl_js_install_web_timers(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
     /* Freeze the standard intrinsics and lock the standard globals - after
      * every Hull module/global is registered and before ANY app code runs
      * (audit 18). The JS stdlib has no private environment the way the Lua

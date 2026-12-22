@@ -772,6 +772,10 @@ static int js_install_app_transform(JSContext *ctx)
 
 static void js_install_app_timers(JSContext *ctx)
 {
+#ifdef HL_ENABLE_WEB_TIMERS
+    HlJS *js = JS_GetContextOpaque(ctx);
+    js->web_timers_allowed = 1;
+#endif
     JSValue store = hl_js_internals(ctx);
     JSValue app = JS_GetPropertyStr(ctx, store, "__hull_app_ref");
     if (JS_IsObject(app)) {

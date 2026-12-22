@@ -33,8 +33,9 @@
 #define HL_REQ_NOTIFY_MAX_WATCHED 1024u
 #endif
 
-/* Experimental standalone AbortSignal.timeout timers, independent of the
- * request notification capacity and still charged to the runtime heap. */
+/* Separately bounded Web task and AbortSignal.timeout pools. Both are
+ * charged to the runtime heap, independent of request notifications. */
+#define HL_WEB_TIMER_MAX_PENDING 1024u
 #define HL_ABORT_TIMEOUT_MAX_PENDING 1024u
 
 /* ── Instruction limits ────────────────────────────────────────────── */
