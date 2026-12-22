@@ -2,15 +2,11 @@
 // Experimental standalone abort semantics. Request abandonment remains native.
 ((scheduleTimeout, trustedEvent) => {
     "use strict";
-    const records = new WeakMap();
-    const controllers = new WeakMap();
+    // Roots and dependents can point back to each other. Keep the cycle
+    // on the instances so QuickJS can reclaim it as one graph.
+    let record;
     const token = {};
     const abortError = () => new DOMException("", "AbortError");
-    const record = value => {
-        const state = records.get(value);
-        if (!state) throw new TypeError("Invalid AbortSignal receiver");
-        return state;
-    };
     function signalAbort(signal, reason) {
         const state = record(signal);
         if (state.aborted) return;
@@ -38,11 +34,13 @@
             dependent.dispatchEvent(trustedEvent("abort"));
     }
     class AbortSignal extends EventTarget {
+        #state;
+        static { record = value => value.#state; }
         constructor(secret) {
             if (secret !== token) throw new TypeError("Illegal constructor");
             super();
-            records.set(this, { aborted: false, reason: undefined,
-                roots: [], dependents: new Set(), onabort: null });
+            this.#state = { aborted: false, reason: undefined,
+                roots: [], dependents: new Set(), onabort: null };
         }
         get aborted() { return record(this).aborted; }
         get reason() { return record(this).reason; }
@@ -102,12 +100,8 @@
         }
     }
     class AbortController {
-        constructor() { controllers.set(this, new AbortSignal(token)); }
-        get signal() {
-            const signal = controllers.get(this);
-            if (!signal) throw new TypeError("Invalid AbortController receiver");
-            return signal;
-        }
+        #signal = new AbortSignal(token);
+        get signal() { return this.#signal; }
         abort(reason) {
             const signal = this.signal;
             if (record(signal).aborted) return;
