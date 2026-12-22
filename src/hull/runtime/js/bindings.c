@@ -212,6 +212,13 @@ JSValue hl_js_make_request(JSContext *ctx, KlHttpRequest *req, struct HlReqLife 
     JSValue query_obj = req_val(ctx, JS_NewObjectProto(ctx, JS_NULL));
     const char *q = req->query;
     size_t q_len = req->query_len;
+#ifdef HL_ENABLE_WEB_HANDLER
+    /* A decoded map loses repeated fields, order and percent escapes. */
+    JSValue raw = JS_NewStringLen(ctx, q ? q : "", q ? q_len : 0);
+    if (JS_IsException(raw) ||
+        JS_DefinePropertyValueStr(ctx, obj, "rawQuery", raw, 0) < 0)
+        bad = 1;
+#endif
     if (q && q_len > 0) {
         /* Parse query string: key=val&key2=val2 */
         char qbuf[HL_QUERY_BUF_SIZE];
