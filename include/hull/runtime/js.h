@@ -250,10 +250,12 @@ typedef struct HlJS {
      * (hl_js_run_jobs) - whenever it is queued: a reaction the run left on a
      * promise Hull does not drive can be queued long after the run was
      * answered. A tag is forgotten only once no code can run under it any
-     * more - no pending job and no reaction on a pending promise carries it
-     * (the sweep in hl_js_run_tag_fail, JS_ForEachLiveJobTag) - so no live
+     * more - no pending job, promise reaction or retained event listener
+     * carries it (the sweep in hl_js_run_tag_fail) - so no live
      * failed run is ever evicted (audit 33: a 32-slot ring overwrote, and a
      * run's slot was freed when its request was answered). */
+    /* Non-owning list of listener tags, unlinked by QuickJS finalizers. */
+    struct HlJsEventOwner *event_owners;
     uint64_t       *txn_dead_tags;
     size_t          txn_dead_len;
     size_t          txn_dead_cap;
