@@ -35,7 +35,14 @@ if [ -z "$WAMRC" ]; then
     echo ""; echo "compute-aot-bounds: 0 passed, 0 failed (skipped, no wamrc)"; exit 0
 fi
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"; PID=""
+# The server under test is stopped on every exit path (a failure, an
+# interrupt), not only after its checks.
+stop_server() {
+    if [ -n "$PID" ]; then kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null || true; PID=""; fi
+}
+trap 'stop_server; rm -rf "$TMP"' EXIT
+trap 'exit 1' INT TERM
 mkdir -p "$TMP/app/compute"
 cp "$ROOT/tests/fixtures/compute/oob.wasm" "$TMP/app/compute/oob.wasm"
 
@@ -70,7 +77,7 @@ else
 fi
 
 PORT=$((20180 + $$ % 300))
-( cd "$TMP/app" && "$BIN" -p "$PORT" -l debug >"$TMP/srv.log" 2>&1 ) &
+( cd "$TMP/app" && exec "$BIN" -p "$PORT" -l debug >"$TMP/srv.log" 2>&1 ) &
 PID=$!; sleep 2
 if ! kill -0 $PID 2>/dev/null; then
     fail "app binary failed to start"; cat "$TMP/srv.log"
@@ -80,7 +87,7 @@ else
     wr=$(curl -s --max-time 6 "http://127.0.0.1:$PORT/write")
     ok2=$(curl -s --max-time 6 "http://127.0.0.1:$PORT/ok")
     alive=0; kill -0 $PID 2>/dev/null && alive=1
-    kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
+    stop_server
 
     # The AOT path under memory-deny-write-execute (M1 release gate): on a
     # native Linux 6.3+ the sandbox sets MDWE in phase 2, after the AOT

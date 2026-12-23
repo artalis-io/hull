@@ -227,6 +227,15 @@ release-artifact layout).
   (`e2e_examples` counts up from 19870; `e2e_http_timeout` uses 19894), and one suite's requests reached
   another's server: `make -j12 e2e-vm-thread-all` failed with "Not Found" and "server did not
   start". The sub-make now runs with `-j1`.
+- **Compute and span e2e suites stop their servers on every exit path.** Ten scripts started the
+  server under test as `( cd DIR && server ... ) &` and later killed `$!`. On macOS, `/bin/sh` (bash
+  3.2) does not replace that subshell with the server, so the kill reached only the subshell and the
+  server kept running, re-parented to init. A leaked server holds make's jobserver pipe:
+  `make e2e-stream-meta` passed 10/0 and then hung for hours. The subshell now `exec`s the
+  server, so `$!` is the server itself. The eight scripts without a cleanup trap now stop the
+  server on exit, failure and SIGINT / SIGTERM as well (`e2e_stream_meta`, `e2e_spans_*`,
+  `e2e_compute_{memops,memory64,aot_bounds,aot_shared_heap}`; `e2e_compiler_free` and `e2e_linker`
+  already had one).
 
 - **AddressSanitizer reaches the vendored code, nightly.** `make DEBUG=1 ASAN_VENDOR=1` instruments
   QuickJS, Lua, SQLite, mbedTLS, WAMR and the smaller vendored libraries too (DEBUG instrumented
@@ -252,6 +261,16 @@ release-artifact layout).
   `--no-sandbox` control succeeds. On Windows (no kernel sandbox) the first-run check now requires
   `--require-kernel-sandbox` and `HULL_REQUIRE_SANDBOX=1` to refuse. `e2e_compute_aot_bounds`
   requires `mdwe: on` alongside the AOT module running.
+
+- **Direct edits of Keel's response header lines are confined and documented (INV-19).** Keel has
+  no public way to remove a response header or reset the header block. So `res.json` / `html` /
+  `text`, the default Content-Type and the error answer edit `hdr_buf` / `hdr_len` directly. That
+  is now marked as a temporary workaround in `include/hull/shared/res_headers.h`, which also states
+  the call order it relies on: a derived line is removed only by an operation that then sets a body
+  (which clears Keel's stale `hdr_derived` bits), with no app code in between. The one bounded break
+  is a failed body set that app code catches. A new invariant rule (`make check-invariants`) keeps
+  any write of those lines, and any read of `hdr_derived`, inside that file. Keel plans a public
+  header removal / replacement API for 4.0.1, which will replace the workaround.
 
 ### Added
 - **The security receipt and the `hardened` profile (M3).** After phase 2 every runner logs one
