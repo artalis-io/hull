@@ -34,6 +34,16 @@ release-artifact layout).
   to the raised limit before its answer; on macOS, a failed registration of the interrupt pipe followed by
   a signal makes the loop spin until exit (Keel's failed-add correction is next on its main).
 ### Fixed
+- **`hull build` no longer runs out of memory on a few MiB of embedded files.** A build through
+  the C compiler (any `--with` feature such as `postgres` or `mysql`, a cosmo build, or
+  `--compiler`) wrote the app registry's C source by formatting every embedded byte as `0x..`
+  text in Lua: ~24 bytes of the build tool's 64 MB heap per embedded byte, so static files,
+  templates and modules past ~2 MiB in total failed with `hull.build: not enough memory`. The
+  source is now streamed to the file in C (`tool.write_app_registry_c`), and the default
+  (compiler-free) path writes its object to the file in C instead of returning it as a second
+  in-heap copy, which had capped it at ~30 MB. Both paths build a 40 MiB embedded file. An empty
+  embedded file is now an explicit zero-length entry rather than an empty C initializer.
+  `tests/e2e_compiler_free.sh` builds a 5 MiB static file both ways and checks the served bytes.
 - **`hull agent validate` checks files with imports, and TypeScript.** QuickJS resolves every
   imported module even for a compile-only check, and validate's runtime had no module loader, so
   any JavaScript file with an `import` - every app - failed with "could not load module". Each
