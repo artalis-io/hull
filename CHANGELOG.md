@@ -9,10 +9,11 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Changed
-- **Keel is pinned to main snapshot `4de163fa`** (from `82cc487d`), a signed commit the Keel
-  maintainer qualified for Hull. It carries the fixes that were on Keel main but not on the old pin,
-  among them the body-copy use-after-free fixed in Keel 3.6.5 (GHSA-569v) and the driving-frame
-  `kl_async_suspend` fix of 3.6.2. What Hull meets with it:
+- **Keel is pinned to release candidate `v4.0.0-rc.1`** (`f9d1598b`, from `82cc487d`, by way of
+  main snapshots `4de163fa` and `271234e5`), signed by Keel's release key; its source archive
+  reproduces from the tag. It carries the fixes that were on Keel main
+  but not on the old pin, among them the body-copy use-after-free fixed in Keel 3.6.5 (GHSA-569v)
+  and the driving-frame `kl_async_suspend` fix of 3.6.2. What Hull meets with it:
   - Keel's configured allocation alignment: the build asks Keel for `KL_ALLOC_ALIGNMENT` once per
     `make`, passes it to every file that includes a Keel header (pure-compute builds, fuzzers and
     cppcheck included), checks `libkeel.a` was built with the same value, and rebuilds every object
@@ -23,16 +24,36 @@ release-artifact layout).
     startup WARN says larger uploads get 413). Buffered routes stay under `--body-max-size` (and
     1 MB) through their own reader cap, whatever the raised limit, and `app.sse` routes now refuse
     a request body (413).
-  - A failed event-watcher registration fails or drops what it watched (a network stream, the exec
-    broker), since on kqueue only closing the fd clears what the failed add left. A failed first
-    watch of the exec broker leaves `exec.run` failing until the process restarts.
+  - A refused event-watcher registration is clean: an add for a new fd leaves nothing registered,
+    and a refused re-add or change keeps the previous registration whole (callback, data and
+    interest, in Keel and in the kernel). A network stream whose watch is refused fails at once,
+    since nothing would wake it. Closing a watched fd still requires unwatching it first.
+  - A TLS send that fails part way fails its response for good: never resumed, never reused, never
+    logged as delivered, and no close_notify is sent on that session; an mbedTLS write error ends
+    the session.
+  - Keel's access-log hook, which Hull uses as the end of a request (the per-client request slot,
+    the connection's keep-alive deadline, a middleware's `req.ctx`), now also runs for an HTTP/1.x
+    response whose head was committed but whose transmission failed, and reports the outcome. Hull
+    releases the same things whatever the outcome, so such a response's slot no longer waits for
+    the sweep. Responses never committed, HTTP/2 streams and upgrades are still not reported.
+  - A response holds at most 64 header fields (Keel's `KL_HTTP_RESPONSE_MAX_HEADERS`). The 65th
+    `res.header` / `res:header` raises (Lua) / throws a RangeError (JS), as does a header Hull adds
+    itself (`res.json` / `html` / `text`'s Content-Type, the default CSP, `res.redirect`'s Location)
+    that no longer fits; `res.stream` refuses option headers past the bound before it holds the
+    connection, and a static file whose safety headers (`nosniff`, an SVG's sandbox CSP) no longer
+    fit is answered 500 instead of being served without them. Keel's other refusals (a CR or LF in
+    the value, `Content-Length` / `Transfer-Encoding`, `Content-Encoding` over a compressed body, a
+    response already sent) are still dropped with a WARN, which now names them all (it said "CR or
+    LF" for every refusal).
+  - An idle keep-alive connection whose Keel read timeout expires is closed without a `408`; a
+    request that has started arriving still gets one.
   - The in-process test fixtures initialise their `KlHttpResponse`; Keel treats a zeroed one as
     released.
 
   Known limits on this snapshot: when a multipart route raised the limit, a body sent to a path
   with no reader (a 404, a WebSocket upgrade path, a middleware-only path) is read and discarded up
-  to the raised limit before its answer; on macOS, a failed registration of the interrupt pipe followed by
-  a signal makes the loop spin until exit (Keel's failed-add correction is next on its main).
+  to the raised limit before its answer.
+
 ### Fixed
 - **`hull agent validate` checks files with imports, and TypeScript.** QuickJS resolves every
   imported module even for a compile-only check, and validate's runtime had no module loader, so
