@@ -115,7 +115,7 @@ static inline void hl_res_header_remove(KlHttpResponse *res, const char *name)
     }
 }
 
-/* Keel (f97bcc95) tracks which header lines a body setter derived
+/* Keel tracks which header lines a body setter derived
  * (hdr_derived). This removes lines by hand, so a removed derived line's bit
  * stays set until the Keel body setter that every caller runs next
  * (kl_http_response_body_copy / _borrow / _compress) clears it (rule 1 of
