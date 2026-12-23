@@ -36,6 +36,7 @@
 
 #include <log.h>
 #include <sh_arena.h>
+#include <assert.h>
 #include <stddef.h>
 
 #define HL_REQ_ABORT_TABLE  "__hull_req_abort"
@@ -52,7 +53,13 @@ typedef struct HlLuaReqNotify {
 /* Drop the stored callback, if any. */
 static void cb_clear(HlLua *lua, HlReqLife *life)
 {
-    if (!life || life->rt_ref == 0) return;
+    if (!life) return;
+    if (life->watched) {
+        assert(lua->watched_req_notifications > 0);
+        --lua->watched_req_notifications;
+        life->watched = 0;
+    }
+    if (life->rt_ref == 0) return;
     lua_State *L = lua->L;
     if (lua_checkstack(L, 2)) {
         lua_getfield(L, LUA_REGISTRYINDEX, HL_REQ_ABORT_TABLE);
@@ -60,7 +67,6 @@ static void cb_clear(HlLua *lua, HlReqLife *life)
         lua_pop(L, 1);
     }
     life->rt_ref = 0;
-    life->watched = 0;
 }
 
 static void notify_free(HlLuaReqNotify *n)
@@ -102,7 +108,8 @@ static void notify_impl(void *ud)
     hl_async_teardown_unlink(&n->teardown);
     int ref = life->rt_ref;
     life->notify = HL_REQ_NOTIFY_DONE;
-    if (ref == 0) {   /* removed while scheduled: nothing to call */
+    if (ref == 0) {   /* removed while scheduled: release its queued slot */
+        cb_clear(lua, life);
         notify_free(n);
         return;
     }
@@ -252,6 +259,9 @@ static int lua_req_on_abort(lua_State *L)
     HlLua *lua = get_hl_lua_from_L(L);
     if (!lua) return 0;
     int is_fn = lua_isfunction(L, idx);
+    if (is_fn && !l->watched &&
+        lua->watched_req_notifications >= HL_REQ_NOTIFY_MAX_WATCHED)
+        return luaL_error(L, "req:on_abort: watched request limit reached");
     lua_settop(L, idx);
     /* The table, made the first time. */
     lua_getfield(L, LUA_REGISTRYINDEX, HL_REQ_ABORT_TABLE);
@@ -267,8 +277,13 @@ static int lua_req_on_abort(lua_State *L)
         new_ref = luaL_ref(L, -2);   /* may raise: nothing changed yet */
     }
     if (l->rt_ref != 0) luaL_unref(L, -1, l->rt_ref);
+    if (is_fn && !l->watched) ++lua->watched_req_notifications;
+    if (!is_fn && l->watched && l->notify != HL_REQ_NOTIFY_SCHEDULED) {
+        assert(lua->watched_req_notifications > 0);
+        --lua->watched_req_notifications;
+    }
     l->rt_ref = new_ref;
-    l->watched = new_ref != 0;
+    l->watched = is_fn || (l->watched && l->notify == HL_REQ_NOTIFY_SCHEDULED);
     return 0;
 }
 

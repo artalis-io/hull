@@ -145,6 +145,7 @@ typedef struct HlLua {
      * hold off the heap, copied on the pool threads (HlOffheapShared,
      * shared/offheap.h, audit 23). Atomic access only. */
     size_t          async_result_bytes;
+    size_t          watched_req_notifications; /* active or scheduled callbacks */
     int64_t         max_instructions;  /* 0 = no limit */
     HlLuaBudget     budget;            /* shared by all threads of L */
     int             run_kind;          /* HlRunKind of the run armed last:
