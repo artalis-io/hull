@@ -238,6 +238,11 @@ release-artifact layout).
   through a mismatched function type anywhere in Hull or its vendored code traps. 41 test link rules
   omitted `$(LDFLAGS)`, which carries CFI's `-fuse-ld=lld`, so under CFI + LTO they linked with GNU
   ld and failed; they now link like the product does.
+- **`make e2e-vm-thread-all` passes under `make -jN`.** It ran its 11 suites through a sub-make that
+  inherited the caller's `-j`, so the suites ran in parallel. Several listen on fixed ports that overlap
+  (`e2e_examples` counts up from 19870; `e2e_http_timeout` uses 19894), and one suite's requests reached
+  another's server: `make -j12 e2e-vm-thread-all` failed with "Not Found" and "server did not
+  start". The sub-make now runs with `-j1`.
 - **Compute and span e2e suites stop their servers on every exit path.** Ten scripts started the
   server under test as `( cd DIR && server ... ) &` and later killed `$!`. On macOS, `/bin/sh` (bash
   3.2) does not replace that subshell with the server, so the kill reached only the subshell and the
