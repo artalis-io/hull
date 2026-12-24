@@ -1761,6 +1761,12 @@ e2e-http-stream: $(BUILDDIR)/hull
 e2e-keel-362: $(BUILDDIR)/hull
 	sh tests/e2e_keel_362.sh
 
+# The request-smuggling fix in Keel 3.6.9 (Transfer-Encoding not ending in
+# chunked is refused), both runtimes.
+.PHONY: e2e-keel-369
+e2e-keel-369: $(BUILDDIR)/hull
+	HULL=$(BUILDDIR)/hull sh tests/e2e_keel_369.sh
+
 e2e-timers: $(BUILDDIR)/hull
 	sh tests/e2e_timers.sh
 
