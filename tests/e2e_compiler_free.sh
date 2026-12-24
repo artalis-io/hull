@@ -46,6 +46,7 @@ assert() {
 out_has() { printf '%s' "$2" | grep -qi -- "$1"; }
 nm_has()  { nm "$2" 2>/dev/null | grep -q -- "$1"; }
 str_eq()  { [ -n "$1" ] && [ "$1" = "$2" ]; }
+bin_has() { LC_ALL=C grep -aqF -- "$1" "$2"; }
 
 # --no-compiler is native-only (cosmo is dual-arch, unsupported in v1).
 #
@@ -131,6 +132,57 @@ out_with="$($HULL build "$APP" --with=gpu --no-verify-platform -o "$WORKDIR/nope
 assert "--with falls back to the C compiler" out_has 'using the C compiler' "$out_with"
 out_cc="$($HULL build "$APP" --compiler=system --no-verify-platform -o "$WORKDIR/ccbin" 2>&1 || true)"
 assert "--compiler=system forces the compiler path" out_has 'compiling with' "$out_cc"
+
+echo "== a large embedded file builds and serves on both paths =="
+# The C-compiler path (a --with feature, cosmo, --compiler) built the
+# registry's C source as Lua strings, ~24 bytes of the tool VM's 64 MB heap
+# per embedded byte, so it failed with "not enough memory" past ~2 MiB of
+# embedded files; the emit path returned the object as a second in-heap copy.
+# Both now write in C. 5 MiB is past the old C-path ceiling. The empty file
+# and the quote / question mark in a name exercise the C source's encoding:
+# the name must reach the binary exactly (a bad escape fails the compile or
+# changes the name). Static serving does not answer that name, so it is
+# looked up in the binary itself.
+sha() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1
+    else shasum -a 256 | cut -d' ' -f1; fi
+}
+BIG="$WORKDIR/big"
+cp -R "$APP" "$BIG"
+rm -f "$BIG"/data.db* 2>/dev/null || true
+mkdir -p "$BIG/static"
+head -c 5242880 /dev/urandom > "$BIG/static/big.bin"
+: > "$BIG/static/empty.txt"
+printf 'quoted' > "$BIG/static/q\"x?.txt"
+want="$(sha < "$BIG/static/big.bin")"
+for mode in emit cc; do
+    flags="--no-compiler"
+    [ "$mode" = cc ] && flags="--compiler=system"
+    rm -f "$WORKDIR/big_$mode"
+    $HULL build "$BIG" $flags --no-verify-platform -o "$WORKDIR/big_$mode" \
+        >"$WORKDIR/build_big_$mode.log" 2>&1
+    assert "$mode: build with a 5 MiB static file succeeds" [ -x "$WORKDIR/big_$mode" ]
+    if ! [ -x "$WORKDIR/big_$mode" ]; then
+        tail -5 "$WORKDIR/build_big_$mode.log"
+        continue
+    fi
+    run="$WORKDIR/run_big_$mode"; mkdir -p "$run"
+    ( cd "$run" && exec "$WORKDIR/big_$mode" -p "$PORT" --hull-no-sandbox ) \
+        >"$WORKDIR/big_$mode.srv.log" 2>&1 &
+    SERVER_PID=$!
+    sleep 2
+    got="$(curl -s -m 20 "http://127.0.0.1:$PORT/static/big.bin" | sha)"
+    ecode="$(curl -s -m 5 -o "$WORKDIR/big_$mode.empty" -w '%{http_code}' \
+        "http://127.0.0.1:$PORT/static/empty.txt" 2>/dev/null || true)"
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+    SERVER_PID=""
+    assert "$mode: the 5 MiB file is served byte for byte" str_eq "$got" "$want"
+    assert "$mode: the empty file is served (200)" [ "$ecode" = "200" ]
+    assert "$mode: the empty file is served empty" [ ! -s "$WORKDIR/big_$mode.empty" ]
+    assert "$mode: a name with a quote and a ? is embedded exactly" \
+        bin_has 'static/q"x?.txt' "$WORKDIR/big_$mode"
+done
 
 echo ""
 echo "compiler-free e2e: $PASS passed, $FAIL failed"

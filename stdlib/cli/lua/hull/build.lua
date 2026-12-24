@@ -522,35 +522,17 @@ local function find_sql_files(dir)
     return files
 end
 
--- ── xxd in Lua ───────────────────────────────────────────────────────
-
-local function xxd_data(varname, data)
-    local lines = {}
-    lines[#lines + 1] = "static const unsigned char " .. varname .. "[] = {"
-    for i = 1, #data, 12 do
-        local chunk = {}
-        for j = i, math.min(i + 11, #data) do
-            chunk[#chunk + 1] = string.format("0x%02x", data:byte(j))
-        end
-        lines[#lines + 1] = "  " .. table.concat(chunk, ", ") .. ","
-    end
-    lines[#lines + 1] = "};"
-    return table.concat(lines, "\n")
-end
-
 -- ── Build steps ──────────────────────────────────────────────────────
 
--- Escape a string for a C string literal (shared with eject's codegen
--- tests; audit 29 added `?` against trigraphs).
-local c_string_escape = fcompose.c_string_escape
-
--- Collect the { name = <VFS entry name>, data = <file bytes> } list for the
--- compiler-free build (fed to tool.emit_app_registry). Mirrors the exact
--- entry-naming of generate_app_registry below and sorts by name (the same
--- byte-wise order HlVfs's binary search requires). Kept parallel rather than
--- refactoring the C-emitting path, so the default build is untouched;
--- tests/e2e_compiler_free.sh builds an app both ways and asserts identical
--- runtime behavior, catching any drift.
+-- Collect the { name = <VFS entry name>, data = <file bytes> } list of every
+-- embedded file, sorted by name (the byte-wise order HlVfs's binary search
+-- requires). Both build paths take it: the compiler-free one hands it to
+-- tool.emit_app_registry, the C-compiler one (a --with feature, cosmo,
+-- --compiler) to tool.write_app_registry_c, which streams the C source to
+-- the file. The C path used to build that source as Lua strings, ~24 bytes
+-- of the tool VM's 64 MB heap per embedded byte, so it failed past ~2 MiB
+-- of embedded files. tests/e2e_compiler_free.sh builds an app both ways and
+-- asserts identical runtime behavior.
 local function collect_app_entries(app_dir, files)
     local entries = {}
     local function add(path, name)
@@ -571,9 +553,18 @@ local function collect_app_entries(app_dir, files)
     for _, p in ipairs(files.compute or {}) do add(p, rel_of(p)) end   -- compute/…
     for _, p in ipairs(files.shaders or {}) do add(p, rel_of(p)) end   -- shaders/…
     for _, item in ipairs(files.compute_aot or {}) do
+        -- A nil read means the pipeline lost an artifact (a truncated cache
+        -- hit, a race with cleanup). Omitting the entry would give a binary
+        -- that quietly falls back to the WASM interpreter: fail loudly.
         local data = read_file(item.path)
         if not data then
-            error("hull build: AOT artifact missing or unreadable: " .. item.path)
+            error(string.format(
+                "hull build: AOT artifact missing or unreadable: %s (entry %s). "
+                .. "This indicates a corrupted cache hit or a tmpdir race. "
+                .. "Re-run with --no-cache to bypass the AOT cache, or run "
+                .. "`hull cache verify --kind=compute-aot --repair` to clear "
+                .. "the corrupt entry.",
+                item.path, item.entry_name))
         end
         entries[#entries + 1] = { name = item.entry_name, data = data }
     end
@@ -581,10 +572,11 @@ local function collect_app_entries(app_dir, files)
     for _, g in ipairs(files.generated or {}) do
         entries[#entries + 1] = { name = g.entry_name, data = g.bytes }
     end
-    -- Two files must not embed under one name, as in generate_app_registry:
-    -- this (the default, compiler-free) path had no such check, and the
-    -- built binary aborted at startup on hl_vfs_init's sorted-order assert
-    -- (audit 19).
+    -- Two files must not embed under one name: "x.json.lua" and "x.json"
+    -- both become "./x.json". The C path served whichever the binary search
+    -- landed on (and the signature check could pass for the other); the
+    -- emit path's binary aborted at startup on hl_vfs_init's sorted-order
+    -- assert (audit 19).
     local seen_names = {}
     for _, e in ipairs(entries) do
         if seen_names[e.name] then
@@ -642,149 +634,6 @@ end
 local function compiler_free_target(opts)
     local s = target_spec(opts)
     return s.fmt, s.arch
-end
-
-local function generate_app_registry(app_dir, files)
-    local parts = {}
-    local entries = {}   -- { name = <raw entry name>, line = <C initializer> }
-    -- Numbered, not derived from the name: "a-b" and "a_b" (or "a.b") made
-    -- the same identifier, and the build failed to compile.
-    local nvar = 0
-    local function next_var(prefix)
-        nvar = nvar + 1
-        return prefix .. "e" .. nvar
-    end
-
-    parts[#parts + 1] = "/* Auto-generated unified app registry by hull build - do not edit */"
-    parts[#parts + 1] = ""
-
-    -- Helper to embed bytes and add an entry
-    local function add_data(data, entry_name, var_prefix)
-        local varname = next_var(var_prefix)
-
-        parts[#parts + 1] = xxd_data(varname, data)
-        parts[#parts + 1] = ""
-
-        entries[#entries + 1] = { name = entry_name, line = string.format(
-            '    { "%s", %s, sizeof(%s) },', c_string_escape(entry_name), varname, varname) }
-    end
-
-    -- Helper to embed a file and add an entry
-    local function add_file(path, entry_name, var_prefix)
-        local data = read_file(path)
-        if not data then
-            tool.stderr("hull build: cannot read " .. esc(path) .. "\n")
-            tool.exit(1)
-        end
-        add_data(data, entry_name, var_prefix)
-    end
-
-    -- The pipeline's generated files, in place of the ones they shadow.
-    for _, g in ipairs(files.generated or {}) do
-        add_data(g.bytes, g.entry_name, "gen_")
-    end
-
-    -- Lua modules: "./path" (no .lua extension)
-    for _, path in ipairs(files.lua or {}) do
-        local rel = path:sub(#app_dir + 2)
-        add_file(path, "./" .. rel:gsub("%.lua$", ""), "app_")
-    end
-
-    -- JS modules: "./path.js" (keep extension)
-    for _, path in ipairs(files.js or {}) do
-        local rel = path:sub(#app_dir + 2)
-        add_file(path, "./" .. rel, "app_js_")
-    end
-
-    -- JSON data: "./path.json" (keep extension)
-    for _, path in ipairs(files.json or {}) do
-        local rel = path:sub(#app_dir + 2)
-        add_file(path, "./" .. rel, "app_")
-    end
-
-    -- Templates: "templates/path" (relative from app_dir)
-    for _, path in ipairs(files.html or {}) do
-        local rel = path:sub(#app_dir + 2) -- e.g. "templates/base.html"
-        add_file(path, rel, "tpl_")
-    end
-
-    -- Static files: "static/path" (relative from app_dir)
-    for _, path in ipairs(files.static or {}) do
-        local rel = path:sub(#app_dir + 2) -- e.g. "static/style.css"
-        add_file(path, rel, "static_")
-    end
-
-    -- Migrations: "migrations/path" (relative from app_dir)
-    for _, path in ipairs(files.sql or {}) do
-        local rel = path:sub(#app_dir + 2) -- e.g. "migrations/001_init.sql"
-        add_file(path, rel, "migration_")
-    end
-
-    -- Compute modules: "compute/path" (relative from app_dir)
-    for _, path in ipairs(files.compute or {}) do
-        local rel = path:sub(#app_dir + 2) -- e.g. "compute/score.wasm"
-        add_file(path, rel, "compute_")
-    end
-
-    -- WGSL shaders: "shaders/name.wgsl" (relative from app_dir)
-    for _, path in ipairs(files.shaders or {}) do
-        local rel = path:sub(#app_dir + 2) -- e.g. "shaders/score.wgsl"
-        add_file(path, rel, "shader_")
-    end
-
-    -- AOT-compiled compute modules (generated in tmpdir, explicit entry names).
-    -- By the time we reach this loop the AOT loop above has either compiled
-    -- via wamrc or populated `item.path` from a warm cache hit; in BOTH cases
-    -- the file is supposed to exist. A nil read here means the build pipeline
-    -- silently lost an artifact (truncated cache hit, race with cleanup, etc.)
-    -- - silently omitting the AOT entry from the embedded registry would
-    -- produce a binary that boots fine but quietly falls back to the WASM
-    -- interpreter for that module. Better to fail the build loudly.
-    for _, item in ipairs(files.compute_aot or {}) do
-        local data = read_file(item.path)
-        if not data then
-            error(string.format(
-                "hull build: AOT artifact missing or unreadable: %s (entry %s). "
-                .. "This indicates a corrupted cache hit or a tmpdir race. "
-                .. "Re-run with --no-cache to bypass the AOT cache, or run "
-                .. "`hull cache verify --kind=compute-aot --repair` to clear "
-                .. "the corrupt entry.",
-                item.path, item.entry_name))
-        end
-        local varname = next_var("aot_")
-        parts[#parts + 1] = xxd_data(varname, data)
-        parts[#parts + 1] = ""
-        entries[#entries + 1] = { name = item.entry_name, line = string.format(
-            '    { "%s", %s, sizeof(%s) },', c_string_escape(item.entry_name), varname, varname) }
-    end
-
-    -- Two files must not embed under one name: "x.json.lua" and "x.json"
-    -- both became "./x.json", and the binary search then served whichever
-    -- it landed on (and the signature check could pass for the other).
-    local seen_names = {}
-    for _, e in ipairs(entries) do
-        if seen_names[e.name] then
-            tool.stderr("hull build: two files embed under the same name '"
-                        .. esc(e.name) .. "' (rename one, e.g. x.json.lua vs x.json)\n")
-            tool.exit(1)
-        end
-        seen_names[e.name] = true
-    end
-
-    -- Sort by the RAW entry name for HlVfs's binary search (byte order, as
-    -- strcmp). Sorting the escaped C literal put names with escaped bytes
-    -- out of order, and the lookup then missed them.
-    table.sort(entries, function(a, b) return a.name < b.name end)
-
-    parts[#parts + 1] = '#include "entry.h"'
-    parts[#parts + 1] = "const HlEntry hl_app_entries[] = {"
-    for _, e in ipairs(entries) do
-        parts[#parts + 1] = e.line
-    end
-    parts[#parts + 1] = "    { 0, 0, 0 }"
-    parts[#parts + 1] = "};"
-
-    return table.concat(parts, "\n")
 end
 
 -- Execute the app entry to capture its manifest table (or nil). Lua entry
@@ -2982,12 +2831,15 @@ int main(int argc, char **argv) { return hl_app_run(argc, argv); }
         local fmt, arch = compiler_free_target(opts)
         print(string.format("hull build: emitting app_registry.o (%s/%s, %d entries)...",
                              fmt, arch, #entries))
-        local obj, emsg = tool.emit_app_registry(entries, fmt, arch)
-        if not obj then
-            tool.stderr("hull build: app_registry emit failed: " .. tostring(emsg) .. "\n")
+        -- Written to the file in C: returned as a string, the object was a
+        -- second copy of every embedded byte in the tool VM's heap.
+        local wrote, emsg = tool.emit_app_registry(entries, fmt, arch, nil, nil,
+                                                   tmpdir .. "/app_registry.o")
+        if not wrote then
+            tool.stderr("hull build: app_registry emit failed: " .. esc(tostring(emsg)) .. "\n")
             tool.rmdir(tmpdir); tool.exit(1)
         end
-        write_file(tmpdir .. "/app_registry.o", obj)
+        entries = nil
 
         if opts.musl_dir then
             -- Cross-target (audit #4c): the bundled app_main.o is host-arch
@@ -3028,9 +2880,14 @@ int main(int argc, char **argv) { return hl_app_run(argc, argv); }
             write_file(tmpdir .. "/app_main.o", am)
         end
     else
-        -- Generate unified app_registry.c
-        local registry_c = generate_app_registry(opts.app_dir, app_files)
-        write_file(tmpdir .. "/app_registry.c", registry_c)
+        -- Generate unified app_registry.c, streamed to the file in C.
+        local entries = collect_app_entries(opts.app_dir, app_files)
+        local wrote, werr = tool.write_app_registry_c(tmpdir .. "/app_registry.c", entries)
+        if not wrote then
+            tool.stderr("hull build: cannot write app_registry.c: " .. esc(tostring(werr)) .. "\n")
+            tool.rmdir(tmpdir); tool.exit(1)
+        end
+        entries = nil
 
         -- app_main.c: hl_app_run is the slim app-runner entry (hull_serve
         -- only); it pulls none of the hull dev CLI, so a produced single-

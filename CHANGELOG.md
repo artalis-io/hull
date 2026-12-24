@@ -6,6 +6,35 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) on the
 public surface (`hull` CLI flags, embedded stdlib API, manifest schema,
 release-artifact layout).
 
+## [0.30.6] - 2026-12-24
+
+### Security
+
+- **Keel 3.6.9: a request whose Transfer-Encoding does not end in chunked is refused.** Hull's
+  HTTP server library moves from Keel 3.6.2 to 3.6.9. Before, such a request (`gzip`,
+  `identity`, an empty value, ...) was served as a request without a body and the connection kept
+  alive, so its body was parsed and served as the next request on the connection (request
+  smuggling behind a proxy that frames by Transfer-Encoding). It is now refused at the end of its
+  head and the connection closed with no response, and an HTTP/1.0 request carrying
+  Transfer-Encoding is no longer kept alive. Keel 3.6.3-3.6.8 also bring their TLS response-write
+  and PROXY-header corrections. `tests/e2e_keel_369.sh` (`make e2e-keel-369`) guards the refusal;
+  with Keel 3.6.8 six of its ten cases fail. Upgrading is recommended.
+
+### Fixed
+
+- **`hull build` no longer runs out of memory on apps with more than ~2 MiB of embedded files.**
+  A build through the C compiler (a `--with` feature such as `postgres` or `mysql`, a cosmo
+  build, `--compiler`) built `app_registry.c` in the build tool's 64 MB Lua heap at about 24
+  bytes per embedded byte and failed with `hull.build: not enough memory`. The source is now
+  streamed to the file from C, and the compiler-free path writes its object straight to disk;
+  both paths build a 40 MiB embedded file. (From main, #1367.)
+- **`hull agent validate` checks JavaScript files with imports, and TypeScript.** Every
+  JavaScript file with an `import` failed `could not load module`, and `.ts` / `.mts` files were
+  refused as an unknown extension. Imports now resolve to empty modules for the compile-only
+  check, and TypeScript is erased by the same frontend `hull agent inspect` uses, then checked as
+  JavaScript, with errors reported at their line and column in the `.ts` file. The MCP
+  `hull_validate` tool shares the code. (From main, #1335.)
+
 ## [0.30.5] - 2026-12-08
 
 ### Security
