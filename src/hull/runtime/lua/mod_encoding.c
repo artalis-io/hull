@@ -116,11 +116,25 @@ static int l_base64_decode(lua_State *L)
     return 1;
 }
 
+#ifdef HL_ENABLE_BLOB
+static int l_blob_charge(lua_State *L)
+{
+    lua_Integer n = luaL_checkinteger(L, 1);
+    if (n < 0 || n > 4 * 1024 * 1024)
+        return luaL_error(L, "Blob exceeds byte limit");
+    lua_hlwork(L, (size_t)hl_work_bytes_units((uint64_t)n), 0);
+    return 0;
+}
+#endif
+
 static const luaL_Reg encoding_native[] = {
     { "hex_encode",    l_hex_encode },
     { "hex_decode",    l_hex_decode },
     { "base64_encode", l_base64_encode },
     { "base64_decode", l_base64_decode },
+#ifdef HL_ENABLE_BLOB
+    { "blob_charge",   l_blob_charge },
+#endif
     { NULL, NULL },
 };
 
