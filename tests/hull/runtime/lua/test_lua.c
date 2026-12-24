@@ -12274,6 +12274,7 @@ UTEST(lua_tool_vm, app_runtime_drops_a_stray_unveil_context)
 /* ── Audit 9: the Lua runtime ─────────────────────────────────────────── */
 
 #include "hull/limits/runtime.h"   /* HL_RES_HEADER_BYTES_MAX */
+#include "hull/shared/res_headers.h"  /* hl_res_header_lines */
 
 /* H2: integer keys hash to k % ((sizenode - 1) | 1) with no seed, so keys
  * k * 8191 in an 8192-node table all share one chain, and every lookup or
@@ -12354,7 +12355,7 @@ UTEST(lua_audit9, response_headers_are_capped)
     ASSERT_EQ(luaL_dostring(L,
         "app.manifest({modules = {'hull/http-server@1'}})\n"
         "app.use('*', '/*', function(req, res)\n"
-        "  local v = string.rep('v', 100)\n"
+        "  local v = string.rep('v', 4000)\n"
         "  local ok, err = pcall(function()\n"
         "    for i = 1, 100000 do res:header('X-A', v) end end)\n"
         "  HDR_OK, HDR_ERR = ok, tostring(err)\n"
@@ -12388,6 +12389,65 @@ UTEST(lua_audit9, response_headers_are_capped)
     EXPECT_NE(strstr(lua_tostring(L, -1) ? lua_tostring(L, -1) : "",
                      "would exceed"), NULL);
     lua_getglobal(L, "TXT_OK");
+    EXPECT_TRUE(lua_toboolean(L, -1));
+    lua_settop(L, 0);
+    cleanup_lua();
+}
+
+/* Keel 4.0 refuses a response's 65th header field
+ * (KL_HTTP_RESPONSE_MAX_HEADERS). Every refusal was logged as "contains CR
+ * or LF" and the header dropped, so a header Hull or the app relies on (a
+ * CSP, the Content-Type) went missing with no error. The 65th res:header
+ * raises now, and so does res:html when its Content-Type cannot go on; a
+ * value with a CR or LF is still dropped with a WARN. */
+UTEST(lua_keel4, response_header_field_limit)
+{
+    init_lua();
+    ASSERT_TRUE(lua_initialized);
+    lua_State *L = lua_rt.L;
+    ASSERT_EQ(luaL_dostring(L,
+        "app.manifest({modules = {'hull/http-server@1'}})\n"
+        "app.use('*', '/*', function(req, res)\n"
+        "  for i = 1, 64 do res:header('X-H' .. i, 'v') end\n"
+        "  local ok, err = pcall(function() res:header('X-Over', 'v') end)\n"
+        "  OVER_OK, OVER_ERR = ok, tostring(err)\n"
+        "  ok, err = pcall(function() res:html('<p>') end)\n"
+        "  HTML_OK, HTML_ERR = ok, tostring(err)\n"
+        "  return 1 end)\n"
+        "app.use('*', '/*', function(req, res)\n"
+        "  CRLF_OK = pcall(function() res:header('X-Bad', 'a\\r\\nX-Inj: 1') end)\n"
+        "  CL_OK = pcall(function() res:header('Content-Length', '5') end)\n"
+        "  return 1 end)\n"), LUA_OK);
+    for (int stage = 1; stage <= 2; stage++) {
+        KlAllocator alloc = kl_allocator_default();
+        KlHttpResponse res;
+        ASSERT_EQ(kl_http_response_init(&res, &alloc), 0);
+        KlHttpRequest req = {0};
+        EXPECT_EQ(hl_lua_dispatch_middleware(&lua_rt,
+                      first_mw_handler_id(L, stage), &req, &res), 1);
+        if (stage == 1) {
+            EXPECT_EQ(hl_res_header_lines(&res), (size_t)KL_HTTP_RESPONSE_MAX_HEADERS);
+            EXPECT_FALSE(hl_res_header_has(&res, "X-Over"));
+        } else {
+            EXPECT_FALSE(hl_res_header_has(&res, "X-Inj"));
+        }
+        free_lua_req_ctx(&req);
+        kl_http_response_free(&res);
+    }
+    lua_getglobal(L, "OVER_OK");
+    EXPECT_FALSE(lua_toboolean(L, -1));
+    lua_getglobal(L, "OVER_ERR");
+    EXPECT_NE(strstr(lua_tostring(L, -1) ? lua_tostring(L, -1) : "",
+                     "cannot take this header"), NULL);
+    lua_getglobal(L, "HTML_OK");
+    EXPECT_FALSE(lua_toboolean(L, -1));
+    lua_getglobal(L, "HTML_ERR");
+    EXPECT_NE(strstr(lua_tostring(L, -1) ? lua_tostring(L, -1) : "",
+                     "res:html: the response cannot take"), NULL);
+    lua_getglobal(L, "CRLF_OK");
+    EXPECT_TRUE(lua_toboolean(L, -1));
+    /* Keel's other refusals are still dropped with a WARN, not raised. */
+    lua_getglobal(L, "CL_OK");
     EXPECT_TRUE(lua_toboolean(L, -1));
     lua_settop(L, 0);
     cleanup_lua();

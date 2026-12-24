@@ -199,6 +199,61 @@ UTEST(static_serve, embedded_found)
     kl_http_response_free(&res);
 }
 
+/* Does @p res's header block contain @p needle? */
+static int static_hdr_has(const KlHttpResponse *res, const char *needle)
+{
+    size_t n = strlen(needle);
+    if (!res->hdr_buf || res->hdr_len < n) return 0;
+    for (size_t i = 0; i + n <= res->hdr_len; i++)
+        if (memcmp(res->hdr_buf + i, needle, n) == 0) return 1;
+    return 0;
+}
+
+/* Keel 4.0 refuses a response's 65th header field
+ * (KL_HTTP_RESPONSE_MAX_HEADERS). The static middleware runs after the
+ * app's middleware, and ignored the refusal: an SVG went out without its
+ * sandbox CSP (and any file without nosniff). It answers 500 now. */
+UTEST(static_serve, safety_headers_that_do_not_fit_answer_500)
+{
+    static const unsigned char svg[] = "<svg/>";
+    static const HlEntry entries[] = {
+        { "static/icon.svg", svg, sizeof(svg) - 1 },
+        { NULL, NULL, 0 },
+    };
+    HlVfs vfs;
+    hl_vfs_init(&vfs, entries, NULL);
+    KlAllocator alloc = kl_allocator_default();
+    HlStaticCtx ctx = { .vfs = &vfs };
+
+    /* 61: Content-Type, nosniff and the CSP just fit. 62: the CSP does not,
+     * 63: nosniff does not, 64: the Content-Type does not. */
+    for (int fill = KL_HTTP_RESPONSE_MAX_HEADERS - 3; fill <= KL_HTTP_RESPONSE_MAX_HEADERS; fill++) {
+        KlHttpRequest req = make_request("GET", "/static/icon.svg");
+        KlHttpResponse res;
+        memset(&res, 0, sizeof(res));
+        kl_http_response_init(&res, &alloc);
+        for (int i = 0; i < fill; i++) {
+            char name[16];
+            snprintf(name, sizeof name, "X-H%d", i);
+            ASSERT_EQ(0, kl_http_response_header(&res, name, "v"));
+        }
+        ASSERT_EQ(1, hl_static_middleware(&req, &res, &ctx));
+        int svg_type = static_hdr_has(&res, "Content-Type: image/svg+xml");
+        if (fill == KL_HTTP_RESPONSE_MAX_HEADERS - 3) {
+            EXPECT_EQ(200, res.status);
+            EXPECT_TRUE(svg_type);
+            EXPECT_TRUE(static_hdr_has(&res, "sandbox"));
+        } else {
+            EXPECT_EQ(500, res.status);
+            EXPECT_NE((size_t)sizeof(svg) - 1, res.body_len);
+            /* Never labelled as the file: the 500 is text/plain. */
+            EXPECT_FALSE(svg_type);
+            EXPECT_TRUE(static_hdr_has(&res, "text/plain"));
+        }
+        kl_http_response_free(&res);
+    }
+}
+
 UTEST(static_serve, embedded_not_found)
 {
     static const unsigned char css_data[] = "body {}";

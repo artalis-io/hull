@@ -2006,6 +2006,11 @@ e2e-sandbox-gates: $(BUILDDIR)/hull
 e2e-keel-refusals: $(BUILDDIR)/hull
 	HULL=$(BUILDDIR)/hull sh tests/e2e_keel_refusals.sh
 
+# Keel 4.0's response header field bound on a real connection (both runtimes).
+.PHONY: e2e-header-field-limit
+e2e-header-field-limit: $(BUILDDIR)/hull
+	HULL=$(BUILDDIR)/hull sh tests/e2e_header_field_limit.sh
+
 e2e-examples: $(BUILDDIR)/hull
 	RUNTIME=$(RUNTIME) sh tests/e2e_examples.sh
 

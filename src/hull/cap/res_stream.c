@@ -261,7 +261,7 @@ void hl_res_stream_add_headers(KlHttpResponse *res, const HlResStreamHdr *h,
         if (kl_http_response_header(res, hl_res_app_header_name(h[i].name, h[i].nl,
                                                                 h[i].value),
                                     h[i].value) != 0)
-            log_warn("[hull] res.stream: a header was dropped - its name or "
-                     "value contains CR or LF");
+            log_warn("[hull] res.stream: a header was dropped - "
+                     HL_RES_HEADER_DROPPED_WHY);
     }
 }
