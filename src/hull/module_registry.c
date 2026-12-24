@@ -205,6 +205,11 @@ static const HlModuleSpec REGISTRY[] = {
         .required_caps = HL_MOD_CAP_ENV, .deps = {0},
     },
     {
+        .name = "hull/event",
+        .api_major = 1, .intrinsic = 0, .pure = 1,
+        .required_caps = 0, .deps = {0},
+    },
+    {
         /* Declared commands (docs/design/exec_broker.md): exec.run(name, args)
          * runs only a command the manifest's `exec` section declares, its
          * slots matched by cap/exec.c. A base cap module behind a manifest
