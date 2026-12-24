@@ -2007,6 +2007,13 @@ e2e-keel-refusals: $(BUILDDIR)/hull
 e2e-header-field-limit: $(BUILDDIR)/hull
 	HULL=$(BUILDDIR)/hull sh tests/e2e_header_field_limit.sh
 
+# Keel 4.0.0-rc.2: a request head the parser refuses (malformed, or a
+# Transfer-Encoding that does not end in chunked) gets 400 + Connection: close
+# and the close, and the bytes after it are never served (both runtimes).
+.PHONY: e2e-refused-head
+e2e-refused-head: $(BUILDDIR)/hull
+	HULL=$(BUILDDIR)/hull sh tests/e2e_refused_head.sh
+
 e2e-examples: $(BUILDDIR)/hull
 	RUNTIME=$(RUNTIME) sh tests/e2e_examples.sh
 

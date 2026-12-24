@@ -223,6 +223,13 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **A refused request head is checked end to end** (`make e2e-refused-head`, both runtimes, raw
+  sockets). Keel 4.0.0-rc.2 answers a head its parser refuses with `400 Bad Request` and
+  `Connection: close` (it closed silently before), and refuses a request whose `Transfer-Encoding`
+  does not end in `chunked`. The suite sends a malformed head, a `Transfer-Encoding: gzip` POST with a
+  second request in the same write, and a malformed head after a served keep-alive request; each
+  gets exactly one 400 and the close, no handler runs for the refused head and the smuggled request
+  is never served, and the server keeps serving. It fails with either Keel fix reverted.
 - **The TLA+ models are checked in CI (Q4).** `make check-tla` (the models clean, every
   reachability predicate reached, every mutant caught; TLC pinned and SHA-256 verified) ran only by
   hand. `.github/workflows/tla.yml` runs it on every change to `docs/design/tla/`, its script or the
