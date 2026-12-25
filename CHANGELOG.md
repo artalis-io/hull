@@ -24,6 +24,11 @@ release-artifact layout).
     reports failure. When that fails it runs cosmo's `closefrom()`, then the bounded loop it used
     before. cosmo's own fallback stops at the soft `RLIMIT_NOFILE`, which would let descriptors
     above it reach the child (audit 50).
+  - With cosmocc 5.1.0 on Windows, an assembly file given to the gcc driver fails: the driver
+    starts `as` and `as` dies with SIGSYS, giving no message and a random exit status. Run
+    directly, `as` works. On cosmo builds, WAMR's native-call stub is now preprocessed by the
+    driver (`-E`) and assembled by calling `x86_64-linux-cosmo-as` / `aarch64-linux-cosmo-as`
+    with the flags the drivers pass. It is the only assembly file Hull builds.
   - The release's trimmed `hull-cosmocc` bundle also drops 5.x's new `lib/tinylinux/` variant.
     Its objects are symlinks into the dropped `optlinux/`, and the trim refuses a dangling link.
     The bundle is 421 MB, from 1372 MB extracted.

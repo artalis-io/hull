@@ -3694,11 +3694,25 @@ ifeq ($(HL_ENABLE_WASM),1)
 $(BUILDDIR)/wamr_%.o: $(WAMR_DIR)/%.c | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(WAMR_CFLAGS) -c -o $@ $<
+# On cosmo, the invoker is preprocessed by the driver (-E) and assembled by
+# calling <arch>-linux-cosmo-as directly: with cosmocc 5.1.0 on Windows, the
+# gcc driver's own spawn of `as` dies with SIGSYS (no message, a random exit
+# status), while `as` run directly works. The flags are what the drivers pass.
+COSMO_AS_FLAGS_x86_64  := --64
+COSMO_AS_FLAGS_aarch64 := -EL -mabi=lp64
+# cosmo_invoke ARCH SRC OBJ
+define cosmo_invoke
+	$(1)-unknown-cosmo-cc $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -MT $(3) -E -o $(basename $(3)).i $(2)
+	$(1)-linux-cosmo-as $(COSMO_AS_FLAGS_$(1)) -o $(3) $(basename $(3)).i
+endef
+WAMR_COSMO_ARCH := $(patsubst %-unknown-cosmo-cc,%,$(filter %-unknown-cosmo-cc,$(notdir $(CC))))
 $(WAMR_INVOKE_OBJ): $(WAMR_INVOKE_SRC) | $(BUILDDIR)
 ifeq ($(notdir $(CC)),cosmocc)
-	x86_64-unknown-cosmo-cc $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -c -o $@ $<
+	$(call cosmo_invoke,x86_64,$<,$@)
 	@mkdir -p $(BUILDDIR)/.aarch64
-	aarch64-unknown-cosmo-cc $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -c -o $(WAMR_INVOKE_OBJ_ARM64) $(WAMR_INVOKE_SRC_ARM64)
+	$(call cosmo_invoke,aarch64,$(WAMR_INVOKE_SRC_ARM64),$(WAMR_INVOKE_OBJ_ARM64))
+else ifneq ($(WAMR_COSMO_ARCH),)
+	$(call cosmo_invoke,$(WAMR_COSMO_ARCH),$<,$@)
 else
 	$(CC) $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -c -o $@ $<
 endif
