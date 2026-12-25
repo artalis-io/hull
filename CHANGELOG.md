@@ -24,6 +24,9 @@ release-artifact layout).
     reports failure. When that fails it runs cosmo's `closefrom()`, then the bounded loop it used
     before. cosmo's own fallback stops at the soft `RLIMIT_NOFILE`, which would let descriptors
     above it reach the child (audit 50).
+  - The release's trimmed `hull-cosmocc` bundle also drops 5.x's new `lib/tinylinux/` variant.
+    Its objects are symlinks into the dropped `optlinux/`, and the trim refuses a dangling link.
+    The bundle is 421 MB, from 1372 MB extracted.
 - **Keel is pinned to main snapshot `4de163fa`** (from `82cc487d`), a signed commit the Keel
   maintainer qualified for Hull. It carries the fixes that were on Keel main but not on the old pin,
   among them the body-copy use-after-free fixed in Keel 3.6.5 (GHSA-569v) and the driving-frame
