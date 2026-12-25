@@ -34,6 +34,16 @@ release-artifact layout).
   to the raised limit before its answer; on macOS, a failed registration of the interrupt pipe followed by
   a signal makes the loop spin until exit (Keel's failed-add correction is next on its main).
 ### Fixed
+- **`hull build` no longer runs out of memory on a few MiB of embedded files.** A build through
+  the C compiler (any `--with` feature such as `postgres` or `mysql`, a cosmo build, or
+  `--compiler`) wrote the app registry's C source by formatting every embedded byte as `0x..`
+  text in Lua: ~24 bytes of the build tool's 64 MB heap per embedded byte, so static files,
+  templates and modules past ~2 MiB in total failed with `hull.build: not enough memory`. The
+  source is now streamed to the file in C (`tool.write_app_registry_c`), and the default
+  (compiler-free) path writes its object to the file in C instead of returning it as a second
+  in-heap copy, which had capped it at ~30 MB. Both paths build a 40 MiB embedded file. An empty
+  embedded file is now an explicit zero-length entry rather than an empty C initializer.
+  `tests/e2e_compiler_free.sh` builds a 5 MiB static file both ways and checks the served bytes.
 - **`hull agent validate` checks files with imports, and TypeScript.** QuickJS resolves every
   imported module even for a compile-only check, and validate's runtime had no module loader, so
   any JavaScript file with an `import` - every app - failed with "could not load module". Each
@@ -207,6 +217,12 @@ release-artifact layout).
   hand. `.github/workflows/tla.yml` runs it on every change to `docs/design/tla/`, its script or the
   workflow (92 checks, about two minutes). A model-sync gate like Keel's (the code a spec models,
   checksummed against a reviewed base) is a follow-up for the gateway work that owns that code.
+- **The `stdin_secret` tests set their own signal state.** `read_secret` leaves alone a signal its
+  caller ignores, by design, and the tests' reader inherited whatever the test binary was started
+  with: under `nohup` (SIGHUP ignored) two cases failed, with SIGINT / SIGTERM / SIGHUP ignored by
+  the launcher four did, and a blocked mask failed them too. The reader now sets every signal the
+  cases send to its default action and unblocks it before it reads, so the suite passes however
+  it is launched.
 - **`make bench-wasm` builds again and measures the workload.** It included the long-split
   `hull/limits.h`. Beyond that it measured the wrong thing: a 32 MB guest heap (pool limit 4 MB) made
   every call instantiate (a ~0.75 ms floor on every row), the timed calls' return codes were
@@ -222,6 +238,20 @@ release-artifact layout).
   through a mismatched function type anywhere in Hull or its vendored code traps. 41 test link rules
   omitted `$(LDFLAGS)`, which carries CFI's `-fuse-ld=lld`, so under CFI + LTO they linked with GNU
   ld and failed; they now link like the product does.
+- **`make e2e-vm-thread-all` passes under `make -jN`.** It ran its 11 suites through a sub-make that
+  inherited the caller's `-j`, so the suites ran in parallel. Several listen on fixed ports that overlap
+  (`e2e_examples` counts up from 19870; `e2e_http_timeout` uses 19894), and one suite's requests reached
+  another's server: `make -j12 e2e-vm-thread-all` failed with "Not Found" and "server did not
+  start". The sub-make now runs with `-j1`.
+- **Compute and span e2e suites stop their servers on every exit path.** Ten scripts started the
+  server under test as `( cd DIR && server ... ) &` and later killed `$!`. On macOS, `/bin/sh` (bash
+  3.2) does not replace that subshell with the server, so the kill reached only the subshell and the
+  server kept running, re-parented to init. A leaked server holds make's jobserver pipe:
+  `make e2e-stream-meta` passed 10/0 and then hung for hours. The subshell now `exec`s the
+  server, so `$!` is the server itself. The eight scripts without a cleanup trap now stop the
+  server on exit, failure and SIGINT / SIGTERM as well (`e2e_stream_meta`, `e2e_spans_*`,
+  `e2e_compute_{memops,memory64,aot_bounds,aot_shared_heap}`; `e2e_compiler_free` and `e2e_linker`
+  already had one).
 
 - **AddressSanitizer reaches the vendored code, nightly.** `make DEBUG=1 ASAN_VENDOR=1` instruments
   QuickJS, Lua, SQLite, mbedTLS, WAMR and the smaller vendored libraries too (DEBUG instrumented
@@ -247,6 +277,16 @@ release-artifact layout).
   `--no-sandbox` control succeeds. On Windows (no kernel sandbox) the first-run check now requires
   `--require-kernel-sandbox` and `HULL_REQUIRE_SANDBOX=1` to refuse. `e2e_compute_aot_bounds`
   requires `mdwe: on` alongside the AOT module running.
+
+- **Direct edits of Keel's response header lines are confined and documented (INV-19).** Keel has
+  no public way to remove a response header or reset the header block. So `res.json` / `html` /
+  `text`, the default Content-Type and the error answer edit `hdr_buf` / `hdr_len` directly. That
+  is now marked as a temporary workaround in `include/hull/shared/res_headers.h`, which also states
+  the call order it relies on: a derived line is removed only by an operation that then sets a body
+  (which clears Keel's stale `hdr_derived` bits), with no app code in between. The one bounded break
+  is a failed body set that app code catches. A new invariant rule (`make check-invariants`) keeps
+  any write of those lines, and any read of `hdr_derived`, inside that file. Keel plans a public
+  header removal / replacement API for 4.0.1, which will replace the workaround.
 
 ### Added
 - **The security receipt and the `hardened` profile (M3).** After phase 2 every runner logs one

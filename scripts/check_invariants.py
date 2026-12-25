@@ -1252,6 +1252,53 @@ def inv18(tree, ctx):
     return findings
 
 
+# INV-19 ------------------------------------------------------------------
+# How it decides: Keel 4.0 has no public call that removes a response header
+# or resets the header block, so Hull edits a KlHttpResponse's header lines
+# directly. That is a TEMPORARY workaround (Keel targets a public removal /
+# replacement API for 4.0.1), not a supported integration technique, and it
+# must stay in ONE place: include/hull/shared/res_headers.h, which documents
+# the call order it depends on. Anywhere else in src/hull/ or include/hull/:
+#   - any `hdr_derived` token is a finding (Keel's private bookkeeping of the
+#     lines a body setter derived; nothing outside the workaround reads it);
+#   - a write to `hdr_buf` / `hdr_len` / `hdr_cap` through `->` or `.` (an
+#     assignment, compound assignment, ++ / --) is a finding;
+#   - a memcpy / memmove / memset / strcpy / strncpy whose destination names
+#     `hdr_buf` is a finding.
+# Reading the lines (a copy for the test harness, a NULL check) is allowed.
+# The test harness's own HlTestResult has fields of the same names; those
+# writes are allowlisted. Lexical: the rule cannot tell the struct type.
+
+INV19_HOME = "include/hull/shared/res_headers.h"
+INV19_DERIVED = re.compile(r"\bhdr_derived\b")
+INV19_WRITE = re.compile(
+    r"(?:->|\.)\s*hdr_(?:buf|len|cap)\s*(?:=(?!=)|\+=|-=|\|=|&=|\+\+|--)"
+    r"|(?:\+\+|--)\s*[\w.>\-]*(?:->|\.)\s*hdr_(?:buf|len|cap)\b")
+INV19_MEM = re.compile(
+    r"\b(?:memcpy|memmove|memset|strcpy|strncpy)\s*\(\s*[^,;]*\bhdr_buf\b")
+
+
+@rule("INV-19", "Keel's response header lines are edited only in res_headers.h")
+def inv19(tree, ctx):
+    findings, seen = [], set()
+    for p in tree.files("src/hull", "include/hull", exts=(".c", ".h")):
+        if p == INV19_HOME:
+            continue
+        cf = tree.cfile(p)
+        for pat, why in ((INV19_DERIVED, "reads Keel's private hdr_derived"),
+                         (INV19_WRITE, "writes a response's header lines"),
+                         (INV19_MEM, "writes a response's header buffer")):
+            for m in pat.finditer(cf.code):
+                sid = f"{p}:{cf.symbol_at(m.start())}"
+                if (sid, why) in seen:
+                    continue
+                seen.add((sid, why))
+                findings.append((sid, f"{why} at line {cf.line_of(m.start())}: "
+                                 "Keel's header representation is edited only "
+                                 "by the temporary workaround in " + INV19_HOME))
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # Driver
 # ---------------------------------------------------------------------------
