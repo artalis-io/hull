@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Standalone synchronous DOM Event and EventTarget. No AbortSignal linkage.
-(() => {
+// Standalone DOM Event and EventTarget; signal-linked listeners are opt-in.
+((ownerTag, ownerFailed) => {
     "use strict";
     const events = new WeakMap();
     const targets = new WeakMap();
+    const cleanupToken = {};
     const domString = value => "".concat(value);
     const bool = value => !!value;
     const state = value => {
@@ -14,7 +15,7 @@
     // DOM marks isTrusted [LegacyUnforgeable]: one shared getter is installed
     // as a non-configurable own property on every Event instance.
     const isTrustedGetter = Object.getOwnPropertyDescriptor({
-        get isTrusted() { state(this); return false; }
+        get isTrusted() { return state(this).trusted; }
     }, "isTrusted").get;
     const listeners = value => {
         const s = targets.get(value);
@@ -24,6 +25,16 @@
     function option(value, field) {
         return typeof value === "boolean" ? (field === "capture" && value)
             : value == null ? false : bool(value[field]);
+    }
+    function removeItem(list, item) {
+        if (item.removed) return;
+        item.removed = true;
+        const index = list.indexOf(item);
+        if (index >= 0) list.splice(index, 1);
+        if (item.signal && item.abortHook)
+            nativeRemove.call(item.signal, "abort", item.abortHook);
+        item.abortHook = null;
+        item.signal = null;
     }
     class Event {
         constructor(type, init = {}) {
@@ -36,7 +47,7 @@
             events.set(this, { type: name, bubbles, cancelable, composed,
                 target: null, currentTarget: null, phase: 0, dispatching: false,
                 stopped: false, immediate: false, canceled: false,
-                passive: false, initialized: true, timeStamp: Date.now() });
+                passive: false, trusted: false, initialized: true, timeStamp: Date.now() });
             Object.defineProperty(this, "isTrusted", {
                 get: isTrustedGetter, enumerable: true, configurable: false
             });
@@ -97,12 +108,31 @@
             const capture = option(options, "capture");
             const once = option(options, "once");
             const passive = option(options, "passive");
-            if (options != null && typeof options !== "boolean" && options.signal !== undefined)
-                throw new TypeError("AbortSignal listeners are unavailable in this profile");
+            const signal = options != null && typeof options !== "boolean"
+                ? options.signal : undefined;
+            if (signal === null) throw new TypeError("Signal must be an AbortSignal");
+            if (signal !== undefined) {
+                if (typeof globalThis.AbortSignal !== "function")
+                    throw new TypeError("AbortSignal listeners are unavailable in this profile");
+                const getter = Object.getOwnPropertyDescriptor(AbortSignal.prototype,
+                    "aborted").get;
+                if (getter.call(signal)) return;
+            }
             if (callback == null) return;
             if (list.some(x => !x.removed && x.type === name &&
                     x.callback === callback && x.capture === capture)) return;
-            list.push({ type: name, callback, capture, once, passive, removed: false });
+            const cleanup = arguments.length > 3 && arguments[3] === cleanupToken;
+            const item = { type: name, callback, capture, once, passive,
+                signal: null, abortHook: null, removed: false,
+                owner: cleanup ? null : ownerTag() };
+            list.push(item);
+            if (signal !== undefined) {
+                const hook = () => removeItem(list, item);
+                item.signal = signal;
+                item.abortHook = hook;
+                try { nativeAdd.call(signal, "abort", hook, { once: true }, cleanupToken); }
+                catch (error) { removeItem(list, item); throw error; }
+            }
         }
         removeEventListener(type, callback, options = {}) {
             const list = listeners(this);
@@ -114,7 +144,7 @@
             if (callback == null) return;
             const index = list.findIndex(x => !x.removed && x.type === name &&
                 x.callback === callback && x.capture === capture);
-            if (index >= 0) { list[index].removed = true; list.splice(index, 1); }
+            if (index >= 0) removeItem(list, list[index]);
         }
         dispatchEvent(event) {
             const list = listeners(this);
@@ -129,10 +159,12 @@
                 for (const item of snapshot) {
                     if (s.immediate) break;
                     if (item.removed || item.type !== s.type) continue;
+                    if (item.owner !== null && ownerFailed(item.owner)) {
+                        removeItem(list, item);
+                        continue;
+                    }
                     if (item.once) {
-                        item.removed = true;
-                        const index = list.indexOf(item);
-                        if (index >= 0) list.splice(index, 1);
+                        removeItem(list, item);
                     }
                     s.passive = item.passive;
                     try {
@@ -152,6 +184,8 @@
             return !s.canceled;
         }
     }
+    const nativeAdd = EventTarget.prototype.addEventListener;
+    const nativeRemove = EventTarget.prototype.removeEventListener;
     for (const C of [Event, EventTarget]) {
         for (const name of Object.getOwnPropertyNames(C.prototype)) {
             if (name === "constructor") continue;
@@ -163,4 +197,11 @@
         Object.defineProperty(globalThis, C.name,
             { value: C, configurable: true, writable: true });
     }
-})();
+    // Returned only to the native installer; no application-visible token or
+    // property can forge a trusted event.
+    return type => {
+        const event = new Event(type);
+        state(event).trusted = true;
+        return event;
+    };
+})

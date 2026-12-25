@@ -1261,11 +1261,27 @@ else
 CAP_TEST_OBJ := $(BUILDDIR)/cap_test.o
 endif
 
-# Synchronous standalone Event and EventTarget, without AbortSignal.
+# Standalone Event, EventTarget, DOMException and experimental AbortSignal.
 HL_ENABLE_EVENT_TARGET ?= 0
 EVENT_TARGET_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_EVENT_TARGET)))
 ifeq ($(HL_ENABLE_EVENT_TARGET),1)
   CFLAGS += -DHL_ENABLE_EVENT_TARGET
+endif
+HL_ENABLE_DOM_EXCEPTION ?= 0
+DOM_EXCEPTION_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_DOM_EXCEPTION)))
+ifeq ($(HL_ENABLE_DOM_EXCEPTION),1)
+  CFLAGS += -DHL_ENABLE_DOM_EXCEPTION
+endif
+HL_ENABLE_ABORT_SIGNAL ?= 0
+ABORT_SIGNAL_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_ABORT_SIGNAL)))
+ifeq ($(HL_ENABLE_ABORT_SIGNAL),1)
+  ifneq ($(HL_ENABLE_EVENT_TARGET),1)
+    $(error AbortSignal requires EventTarget)
+  endif
+  ifneq ($(HL_ENABLE_DOM_EXCEPTION),1)
+    $(error AbortSignal requires DOMException)
+  endif
+  CFLAGS += -DHL_ENABLE_ABORT_SIGNAL
 endif
 
 # JS runtime sources
@@ -1769,6 +1785,12 @@ STDLIB_LUA_USER_FILES := $(shell find stdlib/lua -name '*.lua' -not -path '*/tes
 ifneq ($(HL_ENABLE_EVENT_TARGET),1)
   STDLIB_LUA_USER_FILES := $(filter-out stdlib/lua/hull/event.lua,$(STDLIB_LUA_USER_FILES))
 endif
+ifneq ($(HL_ENABLE_DOM_EXCEPTION),1)
+  STDLIB_LUA_USER_FILES := $(filter-out stdlib/lua/hull/dom_exception.lua,$(STDLIB_LUA_USER_FILES))
+endif
+ifneq ($(HL_ENABLE_ABORT_SIGNAL),1)
+  STDLIB_LUA_USER_FILES := $(filter-out stdlib/lua/hull/abort.lua,$(STDLIB_LUA_USER_FILES))
+endif
 STDLIB_LUA_CLI_FILES  := $(shell find stdlib/cli/lua -name '*.lua' -not -path '*/tests/*' 2>/dev/null)
 STDLIB_LUA_FILES      := $(STDLIB_LUA_USER_FILES) $(STDLIB_LUA_CLI_FILES)
 
@@ -1876,6 +1898,12 @@ $(STDLIB_JS_CLI_TEST_REGISTRY_O): $(STDLIB_JS_CLI_TEST_REGISTRY_C) | $(BUILDDIR)
 TYPES_FILES := $(shell find types -name '*.d.ts' 2>/dev/null | LC_ALL=C sort)
 ifneq ($(EVENT_TARGET_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/event-target.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(DOM_EXCEPTION_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/dom-exception.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(ABORT_SIGNAL_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/abort-signal.d.ts,$(TYPES_FILES))
 endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
@@ -2361,6 +2389,8 @@ INCLUDES := -I$(INCDIR) -I$(QJS_DIR) -I$(LUA_DIR) $(HL_KEEL_ALLOC_CFLAGS) -I$(KE
 # doesn't require touching every recipe.
 BUILD_FINGERPRINT := \
   EVENT_TARGET=$(HL_ENABLE_EVENT_TARGET)|\
+  DOM_EXCEPTION=$(HL_ENABLE_DOM_EXCEPTION)|\
+  ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
   HTTP_SERVER=$(HL_ENABLE_HTTP_SERVER)|\
   HTTP_CLIENT=$(HL_ENABLE_HTTP_CLIENT)|\
   DB=$(HL_ENABLE_DB)|\
@@ -3236,6 +3266,16 @@ ifeq ($(EVENT_TARGET_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/event_target_boot.h
 $(BUILDDIR)/event_target_boot.h: $(SRCDIR)/hull/runtime/js/event_target.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char event_target_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(DOM_EXCEPTION_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/dom_exception_boot.h
+$(BUILDDIR)/dom_exception_boot.h: $(SRCDIR)/hull/runtime/js/web/start.js $(SRCDIR)/hull/runtime/js/web/dom_exception.js $(SRCDIR)/hull/runtime/js/web/end.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char dom_exception_boot[] = {'; cat $(SRCDIR)/hull/runtime/js/web/start.js $(SRCDIR)/hull/runtime/js/web/dom_exception.js $(SRCDIR)/hull/runtime/js/web/end.js | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(ABORT_SIGNAL_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/abort_signal_boot.h
+$(BUILDDIR)/abort_signal_boot.h: $(SRCDIR)/hull/runtime/js/abort_signal.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char abort_signal_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 
 # JS runtime sources

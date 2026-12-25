@@ -20,6 +20,12 @@
 #ifdef HL_ENABLE_EVENT_TARGET
 #include "event_target_install.h"
 #endif
+#ifdef HL_ENABLE_DOM_EXCEPTION
+#include "dom_exception_install.h"
+#endif
+#ifdef HL_ENABLE_ABORT_SIGNAL
+#include "abort_signal_install.h"
+#endif
 #include "mod_buffer.h"   /* hl_js_blob_release */
 
 #include "hull/runtime/js_bytecode_cache.h"
@@ -1356,10 +1362,30 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
         return -1;
     }
 #ifdef HL_ENABLE_EVENT_TARGET
-    if (hl_js_install_event_target(js->ctx) != 0) {
+    JSValue trusted_event_factory = JS_UNDEFINED;
+    if (hl_js_install_event_target(js->ctx, &trusted_event_factory) != 0) {
         hl_js_free(js);
         return -1;
     }
+#endif
+#ifdef HL_ENABLE_DOM_EXCEPTION
+    if (hl_js_install_dom_exception(js->ctx) != 0) {
+#ifdef HL_ENABLE_EVENT_TARGET
+        JS_FreeValue(js->ctx, trusted_event_factory);
+#endif
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_ABORT_SIGNAL
+    if (hl_js_install_abort_signal(js->ctx, trusted_event_factory) != 0) {
+        JS_FreeValue(js->ctx, trusted_event_factory);
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_EVENT_TARGET
+    JS_FreeValue(js->ctx, trusted_event_factory);
 #endif
 
     /* Freeze the standard intrinsics and lock the standard globals - after

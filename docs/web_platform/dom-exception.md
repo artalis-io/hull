@@ -1,0 +1,7 @@
+# DOMException standalone profile
+
+`HL_ENABLE_DOM_EXCEPTION=1` exposes the synchronous DOMException constructor and legacy code constants without adding asynchronous lifecycle behavior. This profile is independent of URL, URLSearchParams, and the codecs.
+
+The six pinned `.any.js` suites from WPT revision `a1bce5bcc65f101c9ce2b6de202bbcd347974286` complete at 113/124 on the independent DOMException host. Constructor behavior, legacy constants, and Error instance classification pass. Eleven upstream subtests fail: five test Web IDL descriptors that Hull's transitive prototype freeze makes nonwritable or nonconfigurable, five expect the TC39 proposed Error stack accessor shape that QuickJS does not expose, and one needs the intentionally absent global `Function`. The descriptor discrepancy is normative and remains a compatibility failure; the stack surface is implementation-defined for this profile. Hull's hardening policy is preserved. No upstream assertions are changed or awarded substitute credit.
+
+The Lua counterpart `hull.dom_exception` provides read-only `name`, `message`, and legacy `code` fields, `tostring`, a type predicate, and `raise` for `pcall`-visible structured errors. Its 16 local assertions pass. Lua error stacks remain Lua runtime behavior, and Lua byte strings are not a complete analogue of JavaScript's UTF-16 strings. The Lua controls do not count as upstream WPT passes. Full native and sanitizer composition remains pending for this separate worktree.

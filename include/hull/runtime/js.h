@@ -311,6 +311,7 @@ typedef struct HlJS {
      * HlJsTask list, async.c): each holds its function until its loop turn,
      * and hl_js_free releases the ones that never got one. */
     void           *tasks;
+    size_t          abort_timeout_count; /* pending standalone timeout tasks */
     /* Detached sleep timers still holding promise references (async.c). */
     struct HlJsSleepTimer *sleep_timers;
 
