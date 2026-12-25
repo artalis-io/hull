@@ -26,7 +26,7 @@
 # Symlink-preserving tar: cosmocc's arch compilers (x86_64-unknown-cosmo-cc, ...)
 # are symlinks -> cosmocc; hl_tar_extract (item B) recreates them (or copies).
 #
-#   cosmocc-version  e.g. 4.0.2 (keep in lockstep with mk/fetch.mk COSMOCC_VERSION)
+#   cosmocc-version  e.g. 5.1.0 (keep in lockstep with mk/fetch.mk COSMOCC_VERSION)
 #   cosmocc-sha256   the pinned zip digest (mk/fetch.mk COSMOCC_SHA256)
 #   busybox-url      the pinned busybox-w64 PE (frippery.org/files/busybox/...)
 #   busybox-sha256   its digest

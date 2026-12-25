@@ -3080,20 +3080,20 @@ platform-cosmo:
 	@rm -rf $(COSMO_STAGE) && mkdir -p $(COSMO_STAGE)
 	@echo "=== Building x86_64-cosmo platform ==="
 	$(MAKE) clean
-	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-unknown-cosmo-ar)
-	$(MAKE) platform CC=x86_64-unknown-cosmo-cc AR=x86_64-unknown-cosmo-ar
+	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-linux-cosmo-ar)
+	$(MAKE) platform CC=x86_64-unknown-cosmo-cc AR=x86_64-linux-cosmo-ar
 	cp $(BUILDDIR)/libhull_platform.a $(COSMO_STAGE)/libhull_platform.x86_64-cosmo.a
 	cp $(BUILDDIR)/platform_canary_hash $(COSMO_STAGE)/platform_canary_hash.x86_64-cosmo
 	@echo "=== Building aarch64-cosmo platform ==="
 	$(MAKE) clean
 	@# x86_64 on purpose, not a copy-paste slip: what is on disk here is what
 	@# the pass above built, and a clean must match the objects it removes.
-	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-unknown-cosmo-ar)
-	$(MAKE) platform CC=aarch64-unknown-cosmo-cc AR=aarch64-unknown-cosmo-ar
+	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-linux-cosmo-ar)
+	$(MAKE) platform CC=aarch64-unknown-cosmo-cc AR=aarch64-linux-cosmo-ar
 	cp $(BUILDDIR)/libhull_platform.a $(COSMO_STAGE)/libhull_platform.aarch64-cosmo.a
 	cp $(BUILDDIR)/platform_canary_hash $(COSMO_STAGE)/platform_canary_hash.aarch64-cosmo
 	$(MAKE) clean
-	$(call keel-clean,aarch64-unknown-cosmo-cc,aarch64-unknown-cosmo-ar)
+	$(call keel-clean,aarch64-unknown-cosmo-cc,aarch64-linux-cosmo-ar)
 	mkdir -p $(BUILDDIR)
 	cp $(COSMO_STAGE)/* $(BUILDDIR)/
 	echo "cosmocc" > $(BUILDDIR)/platform_cc

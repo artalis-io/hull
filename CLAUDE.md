@@ -2458,7 +2458,11 @@ make CC=cosmocc
 - Keel's Makefile detects the cosmo toolchain via `ifneq ($(findstring cosmo,$(CC)),)`
 - Sets `COSMO=1`: forces poll backend, omits `-fstack-protector-strong`
 - Sets `COSMO_FAT=1` only when `CC=cosmocc`: creates `.aarch64/libkeel.a` counterpart
-- Uses plain `ar` (not `cosmoar`. Cosmoar fails with recursive `.aarch64/` lookups)
+- Archives with the single-arch cosmo `ar`, never `cosmoar` (it fails with recursive `.aarch64/`
+  lookups). cosmocc 5.0 renamed those archivers to `x86_64-linux-cosmo-ar` /
+  `aarch64-linux-cosmo-ar`; Hull passes the new names as `AR` for the single-arch passes, and
+  for a `CC=cosmocc` build `mk/vendor/keel.mk` puts `build/keel-cosmo-ar/` on the sub-make's
+  PATH, two wrappers under the old `-unknown-cosmo-ar` names that Keel's fat rule still uses
 
 **Interrupted fat builds repair themselves.** Only the x86_64 half of each pair
 (`foo.o`, `libkeel.a`) is ever named as a make target - nothing names the
@@ -2488,7 +2492,7 @@ make CC=cosmocc EMBED_PLATFORM=cosmo  # embeds both arch archives
 ### CI Configuration
 
 The Cosmo CI job in `.github/workflows/ci.yml`:
-1. Installs cosmocc 4.0.2 with `make fetch-cosmocc` (`mk/fetch.mk`): `cosmo.zip`, falling back to the
+1. Installs cosmocc 5.1.0 with `make fetch-cosmocc` (`mk/fetch.mk`): `cosmo.zip`, falling back to the
    upstream GitHub release, the zip's SHA-256 pinned either way. The Windows workflows fetch the same
    pinned zip from the GitHub release first, `cosmo.zip` second (#850); the hermetic job bakes it into its image.
 2. `make platform-cosmo`. Builds both arch platform archives

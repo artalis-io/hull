@@ -93,8 +93,23 @@ ifneq ($(KEEL_LIB),)
 # A DEBUG build builds Keel with KEEL_DEBUG: its execution-context checks
 # (async.h "Three authorities") assert every kl_async_* caller, the
 # --vm-thread hand-off included.
+# cosmocc 5.0 renamed the per-architecture archivers (x86_64-unknown-cosmo-ar
+# is now x86_64-linux-cosmo-ar, aarch64 likewise), and Keel's fat-cosmocc
+# archive rule still names the old ones. Keel is vendored unchanged, so for a
+# CC=cosmocc build its sub-make gets a PATH entry holding two forwarding
+# wrappers under the old names. A single-arch cosmo build passes AR itself.
+KEEL_COSMO_AR_SHIM := $(abspath $(BUILDDIR))/keel-cosmo-ar
+ifneq ($(findstring cosmocc,$(notdir $(CC))),)
+KEEL_PATH_PREFIX := PATH="$(KEEL_COSMO_AR_SHIM):$$PATH"
+endif
+
 $(KEEL_LIB): $(MBEDTLS_OBJS)
-	$(MAKE) -C $(KEEL_DIR) CC=$(CC) AR=$(AR) \
+ifneq ($(KEEL_PATH_PREFIX),)
+	@mkdir -p $(KEEL_COSMO_AR_SHIM) && for a in x86_64 aarch64; do \
+	  printf '#!/bin/sh\nexec %s-linux-cosmo-ar "$$@"\n' "$$a" > $(KEEL_COSMO_AR_SHIM)/$$a-unknown-cosmo-ar && \
+	  chmod 755 $(KEEL_COSMO_AR_SHIM)/$$a-unknown-cosmo-ar; done
+endif
+	$(KEEL_PATH_PREFIX) $(MAKE) -C $(KEEL_DIR) CC=$(CC) AR=$(AR) \
 		KEEL_TLS=mbedtls MBEDTLS_DIR=$(abspath $(MBEDTLS_DIR)) MBEDTLS_CONFIG_FILE=hull_config.h \
 		KEEL_COMPRESS=miniz MINIZ_DIR=$(CURDIR)/$(MINIZ_DIR) \
 		KEEL_OPT="$(HL_OPT)" \

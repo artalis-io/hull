@@ -81,8 +81,8 @@ RUN git config --system --add safe.directory '*'
 # toolchain freezes with the image. These MUST stay in sync with the Makefile
 # (COSMOCC_VERSION / COSMOCC_SHA256); .github/docker/README.md documents the
 # bump procedure.
-ARG COSMOCC_VERSION=4.0.2
-ARG COSMOCC_SHA256=85b8c37a406d862e656ad4ec14be9f6ce474c1b436b9615e91a55208aced3f44
+ARG COSMOCC_VERSION=5.1.0
+ARG COSMOCC_SHA256=5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69
 # cosmo.zip first, then the same zip from the upstream GitHub release (it was
 # unreachable for the v0.17.1 release run). The SHA-256 check is what makes
 # either source acceptable.

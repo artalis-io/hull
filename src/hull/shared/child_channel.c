@@ -6,6 +6,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+/* cosmocc declares close_range() only under _COSMO_SOURCE (or _GNU_SOURCE)
+ * since 5.0; it must be defined before the first libc header. */
+#if defined(__COSMOPOLITAN__) && !defined(_COSMO_SOURCE)
+#define _COSMO_SOURCE
+#endif
+
 #include "hull/shared/child_channel.h"
 
 #include <stdlib.h>
@@ -523,9 +529,15 @@ static int close_fds_proc(unsigned lo)
 static void close_fds_from(unsigned lo)
 {
 #if defined(__COSMOPOLITAN__)
-    /* cosmo's closefrom (close_range on Linux). */
-    if (g_close_fallback < 1 && closefrom((int)lo) == 0)
+    /* close_range on Linux 5.9+ and FreeBSD 13+, ENOSYS elsewhere. Not
+     * cosmo's closefrom(): since cosmocc 5.0 it returns void, and when
+     * close_range fails its own loop stops at the soft RLIMIT_NOFILE (1024
+     * when unknown), so descriptors past it reached the child (audit 50).
+     * On a failure closefrom() still runs - on Windows it closes every
+     * descriptor in cosmo's own table - and then the loop below. */
+    if (g_close_fallback < 1 && close_range(lo, ~0u, 0u) == 0)
         return;
+    closefrom((int)lo);
 #elif defined(HL_CHAN_NATIVE_LINUX)
 #if defined(__NR_close_range)
     if (g_close_fallback < 1 && syscall(__NR_close_range, lo, ~0u, 0u) == 0)

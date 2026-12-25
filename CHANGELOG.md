@@ -9,6 +9,21 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Changed
+- **Cosmopolitan builds use cosmocc 5.1.0** (from 4.0.2): GCC 16.2 and LLVM 23. This affects only
+  cosmo builds, in the Makefile (`make fetch-cosmocc`), the reproducible build container, the
+  release's `hull-cosmocc` bundle, and the Windows and probe workflows. Every pin is SHA-256
+  `5b315854...`, published by the GitHub release and served the same from cosmo.zip. Two 5.x
+  changes reached Hull's build:
+  - The per-architecture archivers were renamed from `x86_64-unknown-cosmo-ar` /
+    `aarch64-unknown-cosmo-ar` to `x86_64-linux-cosmo-ar` / `aarch64-linux-cosmo-ar`. Hull's
+    `platform-cosmo` passes and the fat `libhull.a` use the new names. For a `CC=cosmocc` build,
+    Keel's fat-archive rule still names the old ones and Keel is vendored unchanged, so
+    `mk/vendor/keel.mk` puts two wrappers under the old names on that sub-make's PATH.
+  - `closefrom()` now returns `void` and is declared only under `_COSMO_SOURCE`. On a cosmo build,
+    the helper-process code (`shared/child_channel.c`) now calls `close_range()`, which still
+    reports failure. When that fails it runs cosmo's `closefrom()`, then the bounded loop it used
+    before. cosmo's own fallback stops at the soft `RLIMIT_NOFILE`, which would let descriptors
+    above it reach the child (audit 50).
 - **Keel is pinned to main snapshot `4de163fa`** (from `82cc487d`), a signed commit the Keel
   maintainer qualified for Hull. It carries the fixes that were on Keel main but not on the old pin,
   among them the body-copy use-after-free fixed in Keel 3.6.5 (GHSA-569v) and the driving-frame

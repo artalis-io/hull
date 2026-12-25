@@ -54,10 +54,10 @@ libhull: $(BUILDDIR)/libhull.a $(BUILDDIR)/libhull.a.sha256
 $(BUILDDIR)/libhull.a: $(LIBHULL_OBJS) | $(BUILDDIR)
 	@rm -f $@
 ifeq ($(LIBHULL_COSMO_FAT),1)
-	x86_64-unknown-cosmo-ar rcs $@ $(LIBHULL_OBJS)
+	x86_64-linux-cosmo-ar rcs $@ $(LIBHULL_OBJS)
 	@mkdir -p $(BUILDDIR)/.aarch64
 	@rm -f $(BUILDDIR)/.aarch64/libhull.a
-	aarch64-unknown-cosmo-ar rcs $(BUILDDIR)/.aarch64/libhull.a $(LIBHULL_OBJS_ARM64)
+	aarch64-linux-cosmo-ar rcs $(BUILDDIR)/.aarch64/libhull.a $(LIBHULL_OBJS_ARM64)
 	@echo "built $@ + .aarch64/libhull.a ($(words $(LIBHULL_OBJS)) objects, dual-arch)"
 else
 	$(AR) rcs $@ $(LIBHULL_OBJS)
