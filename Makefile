@@ -90,6 +90,13 @@ CFLAGS  += -Werror=unused-function -Werror=unused-variable
 # Vendored TUs compile with their own relaxed *_CFLAGS, so this is
 # Hull-source-only.
 CFLAGS  += -Werror=cast-qual
+# cosmocc 5.x answers getcwd() / realpath() on Windows in a drive-less
+# spelling (/msys64/x) the environment and the rest of Hull do not use
+# (/C/msys64/x), and realpath() refuses a C:/ path: this header gives every
+# Hull TU one drive-qualified spelling (no-op off Windows). See the header.
+ifdef COSMO
+CFLAGS  += -include include/hull/shared/cosmo_path.h
+endif
 LDFLAGS :=
 
 # Header-dependency tracking. -MMD writes a sibling .d file listing every

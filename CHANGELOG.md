@@ -12,8 +12,8 @@ release-artifact layout).
 - **Cosmopolitan builds use cosmocc 5.1.0** (from 4.0.2): GCC 16.2 and LLVM 23. This affects only
   cosmo builds, in the Makefile (`make fetch-cosmocc`), the reproducible build container, the
   release's `hull-cosmocc` bundle, and the Windows and probe workflows. Every pin is SHA-256
-  `5b315854...`, published by the GitHub release and served the same from cosmo.zip. Two 5.x
-  changes reached Hull's build:
+  `5b315854...`, published by the GitHub release and served the same from cosmo.zip. These 5.x
+  changes reached Hull:
   - The per-architecture archivers were renamed from `x86_64-unknown-cosmo-ar` /
     `aarch64-unknown-cosmo-ar` to `x86_64-linux-cosmo-ar` / `aarch64-linux-cosmo-ar`. Hull's
     `platform-cosmo` passes and the fat `libhull.a` use the new names. For a `CC=cosmocc` build,
@@ -29,6 +29,17 @@ release-artifact layout).
     directly, `as` works. On cosmo builds, WAMR's native-call stub is now preprocessed by the
     driver (`-E`) and assembled by calling `x86_64-linux-cosmo-as` / `aarch64-linux-cosmo-as`
     with the flags the drivers pass. It is the only assembly file Hull builds.
+  - On Windows, 5.x makes `/` the system drive's root: `getcwd()` and `realpath()` of a relative
+    path answer `/msys64/x`, where the environment (HOME, TEMP, PATH) and 4.0.2 say `/C/msys64/x`.
+    `realpath()` also refuses `C:/x` and reads `C:\x` as a relative name, though `open()` takes
+    both. Hull compares canonical paths in its tool and fs grants, so a Windows `hull build`
+    found no source next to `app.lua`, and the TypeScript pipeline could not make its temp
+    directory. Every cosmo-built file now force-includes `include/hull/shared/cosmo_path.h`:
+    inline `realpath()` / `getcwd()` wrappers that, on a Windows host only, take the DOS
+    spellings and answer the drive-qualified `/C/...` form. 5.x also reads `/tmp` as `C:\tmp`,
+    which does not exist (4.0.2 mapped it to the Windows temp directory), so the build
+    pipeline's generation file now goes under `$TMPDIR`, `$TEMP` or `$TMP` (a `C:/` value
+    counts) before `/tmp`.
   - The release's trimmed `hull-cosmocc` bundle also drops 5.x's new `lib/tinylinux/` variant.
     Its objects are symlinks into the dropped `optlinux/`, and the trim refuses a dangling link.
     The bundle is 421 MB, from 1372 MB extracted.
