@@ -558,7 +558,10 @@ WAMR_CFLAGS      += $(VENDOR_HARDEN)
 # The compile runs inside that directory, so a CC given by relative path
 # (CC=toolchain/bin/clang, CC=./cc-wrapper) is made absolute against the
 # source directory first; a bare name is still found on PATH, and CC's other
-# words (CC="ccache cc", CC="clang --target=...") are passed as they are.
+# words (CC="ccache cc", CC="clang --target=...") are passed as they are. Only
+# the FIRST word is resolved: a relative path in a later word
+# (CC="ccache bin/clang") is not found from the temp directory, so the flag
+# reads as unsupported - give the wrapped compiler an absolute path.
 hl_cc_accepts = $(shell d="$$(mktemp -d 2>/dev/null)"; [ -n "$$d" ] && [ -d "$$d" ] || exit 0; \
     c='$(firstword $(CC))'; case "$$c" in (/*) ;; (*/*) c="$$PWD/$$c" ;; esac; \
     ( cd "$$d" && [ ! -e p.o ] && printf 'int main(void){return 0;}\n' > p.c && \
