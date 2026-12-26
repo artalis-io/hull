@@ -55,17 +55,28 @@ endif
 # hit it in the Windows source build's toolchain probe; GNU make 4.3 and
 # Apple's 3.81 pass nothing to $(shell) and were not affected. Clearing them
 # keeps the query what this comment promises: Keel's answer for CC alone.
-ifeq ($(HL_KEEL_ALLOC_FOR_CC)|$(if $(wildcard $(HL_KEEL_ALLOC_INCDIR)/keel/alloc_config.h),y),$(CC)|y)
-# inherited from the parent make, same compiler, header still there
+#
+# What the outer make was explicitly given still reaches the query: the
+# compiler (CC, always passed) and Keel's two documented alignment knobs,
+# KEEL_ALLOC_ALIGNMENT and KEEL_ALLOC_GUARANTEE, when they come from the
+# command line or the environment. The archive sub-make below inherits them
+# through MAKEFLAGS as every recipe does, so the query must see the same ones,
+# or Hull's TUs and libkeel.a would be compiled with different alignments
+# (`make KEEL_ALLOC_ALIGNMENT=4` gave Keel 4 and Hull 8 on every make before
+# this). They are also part of the reuse key: a recursive make with other
+# knobs asks again.
+HL_KEEL_ALLOC_KNOBS := $(foreach v,KEEL_ALLOC_ALIGNMENT KEEL_ALLOC_GUARANTEE,$(if $(filter command environment,$(firstword $(origin $(v)))),$(v)='$($(v))'))
+ifeq ($(HL_KEEL_ALLOC_FOR_CC)|$(if $(wildcard $(HL_KEEL_ALLOC_INCDIR)/keel/alloc_config.h),y),$(CC) $(HL_KEEL_ALLOC_KNOBS)|y)
+# inherited from the parent make, same compiler and knobs, header still there
 else
-HL_KEEL_ALLOC_INFO := $(shell MAKEFLAGS= GNUMAKEFLAGS= MFLAGS= $(MAKE) -s --no-print-directory -C $(KEEL_DIR) alloc-alignment CC='$(CC)' 2>/dev/null)
+HL_KEEL_ALLOC_INFO := $(shell MAKEFLAGS= GNUMAKEFLAGS= MFLAGS= $(MAKE) -s --no-print-directory -C $(KEEL_DIR) alloc-alignment CC='$(CC)' $(HL_KEEL_ALLOC_KNOBS) 2>/dev/null)
 HL_KEEL_ALLOC_VALUE := $(patsubst KL_ALLOC_ALIGNMENT=%,%,$(filter KL_ALLOC_ALIGNMENT=%,$(HL_KEEL_ALLOC_INFO)))
 HL_KEEL_ALLOC_INCDIR := $(if $(HL_KEEL_ALLOC_VALUE),$(KEEL_DIR)/$(lastword $(HL_KEEL_ALLOC_INFO)))
 # Asked of the filesystem, not $(wildcard): make caches directory listings,
 # and the reuse test above may have listed this directory before the query
 # made it.
 ifneq ($(if $(HL_KEEL_ALLOC_INCDIR),$(shell test -f '$(HL_KEEL_ALLOC_INCDIR)/keel/alloc_config.h' && echo y)),)
-HL_KEEL_ALLOC_FOR_CC := $(CC)
+HL_KEEL_ALLOC_FOR_CC := $(CC) $(HL_KEEL_ALLOC_KNOBS)
 else
 HL_KEEL_ALLOC_VALUE :=
 HL_KEEL_ALLOC_INCDIR :=

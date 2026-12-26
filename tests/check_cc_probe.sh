@@ -52,7 +52,18 @@ done
 [ -n "$out" ] && printf 'object\n' > "$out"
 exit 0
 EOF
-chmod +x "$TMP/liar-cc" "$TMP/honest-cc"
+# empty: create the -o target with no bytes, exit 0.
+cat > "$TMP/empty-cc" <<'EOF'
+#!/bin/sh
+out=
+while [ $# -gt 0 ]; do
+    case $1 in -o) out=$2; shift ;; -o*) out=${1#-o} ;; esac
+    shift
+done
+[ -n "$out" ] && : > "$out"
+exit 0
+EOF
+chmod +x "$TMP/liar-cc" "$TMP/honest-cc" "$TMP/empty-cc"
 
 cat > "$TMP/show.mk" <<'EOF'
 $(info PROBE LTO=[$(HL_LTO_CFLAG)] CFI=[$(HL_CFI_CFLAG)] ANY=[$(call hl_cc_accepts,-fanything)])
@@ -61,7 +72,7 @@ EOF
 # $1 = compiler, prints the PROBE line. HL_ENABLE_CFI=1 runs both probes (it
 # implies LTO). The build itself is never reached: -q on a target nothing names.
 probe() {
-    $MAKE -s -f Makefile -f "$TMP/show.mk" CC="$1" HL_ENABLE_CFI=1 -q hl-cc-probe-nothing \
+    ${PROBE_ENV:-} $MAKE -s -f Makefile -f "$TMP/show.mk" CC="$1" HL_ENABLE_CFI=1 -q hl-cc-probe-nothing \
         2> "$TMP/err" | grep '^PROBE ' || true
 }
 
@@ -88,6 +99,27 @@ case $out in
         pass "a compiler that writes the object: its flags are accepted" ;;
     '') bad "honest: Hull's probe variables could not be read (Makefile changed?)" ;;
     *) bad "a compiler that writes the object was refused: $out" ;;
+esac
+
+out=$(probe "$TMP/empty-cc")
+case $out in
+    'PROBE LTO=[] CFI=[] ANY=[]') pass "a compiler that writes an empty object: no flag accepted" ;;
+    '') bad "empty: Hull's probe variables could not be read (Makefile changed?)" ;;
+    *) bad "a compiler that writes an empty object was believed: $out" ;;
+esac
+
+# No fresh directory to compile in: the probe must accept nothing rather than
+# fall back to a fixed path an earlier run (or another user) could have
+# prepared. A mktemp that always fails comes first on PATH (a nonexistent
+# TMPDIR is not enough: macOS's mktemp then falls back to /tmp).
+mkdir -p "$TMP/nomktemp"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/nomktemp/mktemp"
+chmod +x "$TMP/nomktemp/mktemp"
+out=$(PROBE_ENV="env PATH=$TMP/nomktemp:$PATH" probe "$TMP/honest-cc")
+case $out in
+    'PROBE LTO=[] CFI=[] ANY=[]') pass "no fresh temp directory: no flag accepted, even from an honest compiler" ;;
+    '') bad "no-tmpdir: Hull's probe variables could not be read (Makefile changed?)" ;;
+    *) bad "with no fresh temp directory a flag was still accepted: $out" ;;
 esac
 
 if [ "$FAILED" -eq 0 ]; then

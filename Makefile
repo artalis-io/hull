@@ -549,8 +549,13 @@ WAMR_CFLAGS      += $(VENDOR_HARDEN)
 # is a file compiled by relative name from its own temp directory (cosmocc 5.x
 # reads an absolute /tmp as C:\tmp on Windows), outside the source tree, so
 # `make -n` still changes nothing.
-hl_cc_accepts = $(shell d="$$(mktemp -d 2>/dev/null || { mkdir -p /tmp/hlccprobe$$$$ && echo /tmp/hlccprobe$$$$; })"; \
-    ( cd "$$d" && printf 'int main(void){return 0;}\n' > p.c && rm -f p.o && \
+#
+# Fresh output only: each probe gets its own new mktemp -d directory, the
+# object must not exist before the compile runs, and a probe that cannot get
+# such a directory accepts nothing (no fixed fallback path another run, or
+# another user, could have left an object in).
+hl_cc_accepts = $(shell d="$$(mktemp -d 2>/dev/null)"; [ -n "$$d" ] && [ -d "$$d" ] || exit 0; \
+    ( cd "$$d" && [ ! -e p.o ] && printf 'int main(void){return 0;}\n' > p.c && \
       $(CC) -Werror $(1) -c -o p.o p.c >/dev/null 2>&1 && test -s p.o ) && echo "$(1)"; \
     rm -rf "$$d")
 

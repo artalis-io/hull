@@ -68,6 +68,22 @@ BASE_VARS="${KEEL_FLAGS_VARS:-}"
 # - the thing the MAKEFLAGS=n leg tests - did not run at all.
 unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL \
       HL_KEEL_ALLOC_FOR_CC HL_KEEL_ALLOC_VALUE HL_KEEL_ALLOC_INCDIR
+# Which make this is: a GNU make 4.4 or later exports MAKEFLAGS to $(shell)
+# commands itself, so its plain legs are genuine 4.4 runs; any other make
+# reaches that behaviour only through the MAKEFLAGS=n simulation. Recorded in
+# the output so a qualification record can tell the two apart.
+MAKE_VERSION_LINE=$($MAKE --version 2>/dev/null | head -1)
+MAKE_KIND=plain
+case $MAKE_VERSION_LINE in
+    "GNU Make "*)
+        v=${MAKE_VERSION_LINE#GNU Make }; maj=${v%%.*}; rest=${v#*.}; min=${rest%%[!0-9]*}
+        if [ "${maj:-0}" -gt 4 ] 2>/dev/null || { [ "${maj:-0}" -eq 4 ] && [ "${min:-0}" -ge 4 ]; } 2>/dev/null; then
+            MAKE_KIND="genuine 4.4+"
+        else
+            MAKE_KIND="GNU make $v (no \$(shell) export)"
+        fi ;;
+    *) MAKE_KIND="${MAKE_VERSION_LINE:-unknown make}" ;;
+esac
 FAILED=0
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/keelflags.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
@@ -99,7 +115,7 @@ dry_run() {
     vars=$1; mode=$2
     rc=0
     # shellcheck disable=SC2086
-    if [ "$mode" = 4.4 ]; then
+    if [ "$mode" = sim ]; then
         MAKEFLAGS=n $MAKE -Bn $BASE_VARS $vars vendor/keel/libkeel.a build/serve_cli.o \
             > "$TMP/out" 2> "$TMP/err" || rc=$?
     else
@@ -131,9 +147,9 @@ group_lines() {
 # $1 label, $2 make vars, $3 pattern that must appear, $4 pattern that must NOT
 # appear (empty to skip the negative assertion).
 check_config() {
-    label=$1; vars=$2; want=$3; unwanted=$4
-    for mode in plain 4.4; do
-        lab="$label [$mode]"
+    label=$1; vars=$2; want=$3; unwanted=$4; want_align=${5:-}
+    for mode in plain sim; do
+        if [ "$mode" = sim ]; then lab="$label [MAKEFLAGS=n sim]"; else lab="$label [$MAKE_KIND]"; fi
         dry_run "$vars" "$mode" "$lab" || continue
         if [ ! -s "$TMP/lines" ]; then
             bad "$lab: no compile lines in the dry run (recipe changed?)"
@@ -180,8 +196,10 @@ check_config() {
         hull=$(group_lines hull || true)
         if [ -z "$hull" ]; then
             bad "$lab: no compile line for build/serve_cli.o"
+        elif [ -n "$want_align" ] && [ "$align" != "-DKL_ALLOC_ALIGNMENT=$want_align" ]; then
+            bad "$lab: Keel's TUs carry ${align:-no alignment}, not the explicitly selected KEEL_ALLOC_ALIGNMENT=$want_align"
         elif [ -n "$align" ] && printf '%s\n' "$hull" | grep -q -- "$align\( \|$\)"; then
-            pass "$lab: Hull's Keel-including TUs carry $align"
+            pass "$lab: Hull's Keel-including TUs carry $align${want_align:+ (explicitly selected)}"
         else
             bad "$lab: build/serve_cli.o lacks Keel's ${align:-alignment} (got: $(printf '%s\n' "$hull" | grep -oE -- '-DKL_ALLOC_ALIGNMENT=[0-9]+' || echo none))"
         fi
@@ -189,6 +207,12 @@ check_config() {
 }
 
 echo "check-keel-flags: asserting Hull's flags reach Keel's compiler command lines${BASE_VARS:+ ($BASE_VARS)}"
+echo "check-keel-flags: make is $MAKE_VERSION_LINE"
+if [ "$MAKE_KIND" = "genuine 4.4+" ]; then
+    echo "check-keel-flags: this make exports MAKEFLAGS to \$(shell) itself, so each [genuine 4.4+] leg is a real GNU make 4.4 run; the [MAKEFLAGS=n sim] legs repeat it by simulation"
+else
+    echo "check-keel-flags: this make does not export MAKEFLAGS to \$(shell); only the [MAKEFLAGS=n sim] legs exercise GNU make 4.4's behaviour, by simulation"
+fi
 
 # Every configuration states ALL THREE knobs explicitly, so the gate is
 # hermetic. Left implicit, an inherited HL_ENABLE_LTO=1 (exported in a shell,
@@ -213,7 +237,9 @@ check_config "HL_OPT=-O0"       "HL_OPT=-O0 HL_ENABLE_LTO=0 HL_ENABLE_CFI=0" ' -
 # as the Makefile's hl_cc_accepts does: cosmocc under MSYS2 exits 0 whatever
 # happens and compiles nothing from stdin.
 cc_accepts() {
-    ( cd "$TMP" && printf 'int main(void){return 0;}\n' > p.c && rm -f p.o && \
+    # A fresh directory per probe, so no earlier probe's object can count.
+    d=$(mktemp -d "$TMP/cc.XXXXXX") || return 1
+    ( cd "$d" && [ ! -e p.o ] && printf 'int main(void){return 0;}\n' > p.c && \
       # shellcheck disable=SC2086
       "$probe_cc" -Werror $1 -c -o p.o p.c >/dev/null 2>&1 && test -s p.o )
 }
@@ -234,6 +260,13 @@ fi
 # 4. Both together, since they travel by different mechanisms (KEEL_OPT vs
 #    KEEL_EXTRA_CFLAGS) and could regress independently.
 check_config "HL_OPT=-O0 + LTO" "HL_OPT=-O0 HL_ENABLE_LTO=1 HL_ENABLE_CFI=0" ' -O0 '  ''
+
+# 4b. An explicitly selected alignment (Keel's KEEL_ALLOC_ALIGNMENT knob) must
+#     reach Keel AND Hull's parse-time query: clearing the outer MAKEFLAGS for
+#     the query must not drop what the operator chose. Before the knob was
+#     forwarded, Keel got 4 and Hull 8 on every make. 4 is within every
+#     allocator guarantee Keel knows (8 or more).
+check_config "KEEL_ALLOC_ALIGNMENT=4" "HL_OPT=-O2 HL_ENABLE_LTO=0 HL_ENABLE_CFI=0 KEEL_ALLOC_ALIGNMENT=4" ' -O2 ' '' 4
 
 # 5. CFI, only where the toolchain can actually do it. Hull's own probe refuses
 #    -fsanitize=cfi-icall on anything but clang, and degrades to LTO-only with a

@@ -6,8 +6,9 @@
 # catch WAS a silent one (flags passed, flags discarded, nothing failed), so the
 # gate's own ability to bite has to be demonstrated rather than assumed.
 #
-# Probes A and B cover the two shapes the original defect had; C-F (below)
-# cover the alignment query, a make that fails, and each vendored group:
+# Probes A and B cover the two shapes the original defect had; C-G (below)
+# cover the alignment query, a make that fails, each vendored group, and an
+# explicitly selected alignment knob:
 #
 #   A  KEEL_OPT is not passed at all      -> the original hull#461 state, where
 #                                            Keel always built at its own -O2.
@@ -172,7 +173,24 @@ else
 fi
 cleanup
 
-# 8. Restored: clean again, so the probes left nothing behind.
+# 8. Probe G - the explicitly selected alignment knob no longer reaches Hull's
+#    parse-time query (only CC does). The archive sub-make still inherits it,
+#    so Keel and Hull disagree; the KEEL_ALLOC_ALIGNMENT=4 case must say so.
+sed 's/ CC='"'"'\$(CC)'"'"' \$(HL_KEEL_ALLOC_KNOBS) 2>\/dev\/null)/ CC='"'"'$(CC)'"'"' 2>\/dev\/null)/' \
+    "$HULL_MK" > "$HULL_MK.probe" && mv "$HULL_MK.probe" "$HULL_MK"
+if git diff --quiet -- "$HULL_MK"; then
+    bad "probe G: could not stop forwarding the knobs (keel.mk changed?)"
+else
+    out=$($GATE 2>&1) && rc=0 || rc=$?
+    if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'FAIL  KEEL_ALLOC_ALIGNMENT=4.*lacks'; then
+        pass "probe G (explicit alignment knob dropped from the query) -> gate BITES"
+    else
+        bad "probe G (explicit alignment knob dropped from the query) -> gate did NOT bite (rc=$rc)"
+    fi
+fi
+cleanup
+
+# 9. Restored: clean again, so the probes left nothing behind.
 if $GATE >/dev/null 2>&1; then
     pass "probes reverted -> gate CLEAN again"
 else
