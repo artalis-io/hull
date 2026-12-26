@@ -2590,6 +2590,13 @@ jobs:
       - name: TLS helper analyser self-test (cosmocc 5.x)
         run: sh scripts/check_cosmo_tls_flags.sh selftest tests/cosmo/tls_flags_fixtures
 
+      # The identity gate must refuse a hull whose helpers differ from Hull's in
+      # any way (a call aimed elsewhere, another data operand, an extra
+      # instruction), however objdump labels them.
+      - name: TLS identity gate self-test (cosmocc 5.x)
+        run: |
+          if [ -x /opt/cosmo/bin/tlscc ]; then sh tests/cosmo/check_tls_identity.sh; else echo "no tlscc: no helpers to compare"; fi
+
       - name: TLS helpers preserve EFLAGS (cosmocc 5.x)
         run: |
           # The reference: Hull's helpers linked on their own, every one kept.

@@ -70,7 +70,7 @@ need() { command -v "$1" >/dev/null 2>&1 || { echo "check_cosmo_tls_flags: $1 no
 HELPER_RE='^__get_tls_r[a-z0-9]+$'
 
 # defined FILE: the __get_tls_* helpers FILE defines (strong or weak).
-defined() { "$nm" "$1" 2>/dev/null | awk -v re="$HELPER_RE" '$(NF-1) ~ /^[TtWw]$/ && $NF ~ re { print $NF }' | sort -u; }
+defined() { "$nm" "$1" 2>/dev/null | awk -v re="$HELPER_RE" 'NF >= 3 && $(NF-1) !~ /^[Uu]$/ && $NF ~ re { print $NF }' | sort -u; }
 
 # analyse FILE: one line per __get_tls_* function: "<name> preserves",
 # "<name> clobbers <reason>" or "<name> unrecognised <reason>".
@@ -106,14 +106,23 @@ analyse() {
             else if (IND[i]) { why = "indirect " m " at " A[i]; kind = "unrecognised" }
             else if (m ~ /^(j|call)/ && REL[i]) { why = "relocated " m " at " A[i] " (its target is not in this disassembly)"; kind = "unrecognised" }
             else if (!writes_flags(m) && !no_flags(m)) { why = "instruction " m " at " A[i]; kind = "unrecognised" }
-            else if (d == 0) {
-                if (writes_flags(m)) why = m " at " A[i] " with no pushf open"
-                else if (m ~ /^call/) why = "call at " A[i] " with no pushf open"
-            } else {
+            # A relocation is accepted only on a read into a register from a
+            # rip-relative operand (the helpers load __tls_foreign, __hostos,
+            # __tls_index this way); anything else that names another symbol
+            # (lea of an address, a store) is not followed.
+            else if (REL[i] && !(OPS[i] ~ /\(%rip\)/ && (read_only(m) || (m ~ /^(mov[bwlq]?|movs[bwlq][bwlq]|movz[bwlq][bwlq])$/ && (dests(OPS[i], m) || 1) && D1 !~ /\(/)))) {
+                why = "relocated " m " at " A[i] " (only a rip-relative read into a register is followed)"; kind = "unrecognised" }
+            else {
+                # At ANY depth: no push / pop (they move the stack a ret reads
+                # its address from), no write to memory or %rsp (a return
+                # address or the saved flags), so every ret returns to the
+                # caller with the stack as it was.
                 dests(OPS[i], m)
-                if (m ~ /^(push|pop|call)/) { why = m " at " A[i] " inside a pushf bracket"; kind = "unrecognised" }
-                else if (!read_only(m) && m !~ /^(j|ret|nop|endbr)/ && (touches_frame(D1) || (D2 != "" && touches_frame(D2)))) {
-                    why = m " writing " (touches_frame(D1) ? D1 : D2) " at " A[i] " inside a pushf bracket"; kind = "unrecognised" }
+                if (m ~ /^(push|pop)/) { why = m " at " A[i] (d ? " inside a pushf bracket" : " (moves the stack ret reads)"); kind = "unrecognised" }
+                else if (!read_only(m) && m !~ /^(j|ret|nop|endbr|call)/ && (touches_frame(D1) || (D2 != "" && touches_frame(D2)))) {
+                    why = m " writing " (touches_frame(D1) ? D1 : D2) " at " A[i] (d ? " inside a pushf bracket" : ""); kind = "unrecognised" }
+                else if (m ~ /^call/) { if (d) { why = m " at " A[i] " inside a pushf bracket"; kind = "unrecognised" } else why = "call at " A[i] " with no pushf open" }
+                else if (d == 0 && writes_flags(m)) why = m " at " A[i] " with no pushf open"
             }
             if (why != "") break
             if (m ~ /^ret/) { if (d != 0) why = "ret at " A[i] " with " d " pushf open"; continue }
@@ -161,42 +170,57 @@ analyse() {
 # address after one symbol only (Hull's slow path starts at the global
 # __privileged_start, so it is printed under that name).
 signatures() {
-    "$nm" "$1" 2>/dev/null | awk '$(NF-1) ~ /^[TtWw]$/ && $NF ~ /^(__get_tls_r[a-z0-9]+|hl_cosmo_get_tls_slow)$/ { print $1, $NF }' > "$tmp/map"
-    # The slow path calls the WEAK __tls_foreign_slow; in an image that does
-    # not link it (no dlopen) the call resolves to address 0. That is the same
-    # code, so a call to 0 reads as that symbol - only when it is undefined.
-    tfs=0; "$nm" "$1" 2>/dev/null | awk '$(NF-1) ~ /^[TtWw]$/ && $NF == "__tls_foreign_slow" { f = 1 } END { exit !f }' && tfs=1
-    "$od" -d --no-show-raw-insn "$1" | awk -v map="$tmp/map" -v tfs="$tfs" '
+    # Symbol-table addresses: the functions compared, the data the helpers
+    # read, and the weak callee of the slow path. Every reference below is
+    # resolved to one of these EXACT addresses or rendered as unresolved with
+    # its raw address, which never matches another image: objdump's own
+    # "<name+off>" text names the nearest symbol, which is not evidence of
+    # anything (a call to hl_cosmo_get_tls_slow+1 printed as
+    # <__privileged_start+0x1>).
+    "$nm" "$1" 2>/dev/null | awk 'NF >= 3 && $(NF-1) !~ /^[Uu]$/ && $NF ~ /^(__get_tls_r[a-z0-9]+|hl_cosmo_get_tls_slow)$/ { print "F", $1, $NF }
+        NF >= 3 && $(NF-1) !~ /^[Uu]$/ && $NF ~ /^(__tls_foreign|__hostos|__tls_index|__tls_foreign_slow)$/ { print "D", $1, $NF }' > "$tmp/map"
+    "$od" -d --no-show-raw-insn "$1" | awk -v map="$tmp/map" '
     function hexv(s,   i, c, v) { v = 0; s = tolower(s)
         for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1)); if (!c) return -1; v = v * 16 + c - 1 }
         return v }
+    BEGIN {
+        while ((getline line < map) > 0) { split(line, f, " ")
+            if (f[1] == "F") FN[hexv(f[2])] = f[3]; else { DATA[hexv(f[2])] = f[3]; HAVE[f[3]] = 1 } } }
     function flush(   i, t) {
         if (fn == "") return
         if (n == 0) print fn "\t<empty>"
         for (i = 1; i <= n; i++) {
             t = TXT[i]
-            if (TGT[i] != "") t = t " @" ((hexv(TGT[i]) in IDX) ? IDX[hexv(TGT[i])] : "outside")
+            if (TGT[i] != "") t = t " " ((hexv(TGT[i]) in IDX) ? "@" IDX[hexv(TGT[i])] : "@outside-" TGT[i])
             print fn "\t" t
         }
         fn = ""; n = 0; delete TXT; delete TGT; delete IDX
     }
-    BEGIN { while ((getline line < map) > 0) { split(line, f, " "); NAMEAT[hexv(f[1])] = f[2] } }
     /^[0-9a-f]+ <[^>]+>:$/ {
         flush(); at = hexv($1)
-        fn = (at in NAMEAT) ? NAMEAT[at] : ""
+        fn = (at in FN) ? FN[at] : ""
         next }
     fn != "" && /^ *[0-9a-f]+:\t/ {
         np = split($0, p, "\t"); a = p[1]; gsub(/[ :]/, "", a)
-        ins = p[np]; sym = ""
-        if (match(ins, /# [0-9a-f]+ <[^>]+>/)) { sym = substr(ins, RSTART, RLENGTH); sub(/^# [0-9a-f]+ /, "", sym) }
+        ins = p[np]; ref = ""
+        if (match(ins, /# [0-9a-f]+ </)) { ref = substr(ins, RSTART + 2, RLENGTH - 4) }
         sub(/[ \t]*#.*$/, "", ins)
-        if (sym != "") gsub(/-?0x[0-9a-f]+\(%rip\)/, sym "(%rip)", ins)
+        if (ins ~ /\(%rip\)/) {
+            # A rip-relative operand must be exactly one of the data the helpers read.
+            r = (ref != "" && (hexv(ref) in DATA) && DATA[hexv(ref)] != "__tls_foreign_slow") ? "<" DATA[hexv(ref)] ">" : "<unresolved-" ref ">"
+            gsub(/-?0x[0-9a-f]+\(%rip\)/, r "(%rip)", ins)
+        }
         n++; IDX[hexv(a)] = n; TGT[n] = ""
         nw = split(ins, w, /[ \t]+/)
         if (w[1] ~ /^j/ && w[2] ~ /^[0-9a-f]+$/) { TGT[n] = w[2]; ins = w[1] }
         else if (w[1] ~ /^call/ && w[2] ~ /^[0-9a-f]+$/) {
-            if (hexv(w[2]) == 0 && tfs == 0) ins = w[1] " <__tls_foreign_slow>"
-            else { s = ins; sub(/^[^<]*/, "", s); sub(/\+0x[0-9a-f]+>/, ">", s); ins = w[1] " " s } }
+            t = hexv(w[2])
+            if (t in FN) ins = w[1] " <" FN[t] ">"
+            # Only the slow path calls the weak __tls_foreign_slow: at its
+            # exact address, or at 0 when the image does not define it.
+            else if (fn == "hl_cosmo_get_tls_slow" && ((t in DATA && DATA[t] == "__tls_foreign_slow") || (t == 0 && !("__tls_foreign_slow" in HAVE)))) ins = w[1] " <__tls_foreign_slow>"
+            else ins = w[1] " <unresolved-" w[2] ">"
+        }
         gsub(/[ \t]+/, " ", ins)
         TXT[n] = ins
         next }

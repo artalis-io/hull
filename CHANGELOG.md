@@ -278,7 +278,18 @@ release-artifact layout).
     - inside a `pushf` bracket, a push, pop or call, or a write to memory or `%rsp` (anything that
       could change what `popf` loads);
     - a helper the symbol table defines but the disassembly does not show.
-  - 16 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
+  - Identity is judged by exact addresses, never by objdump's nearest-label text.
+    - A call must reach the start of a compared function, or the slow path's weak
+      `__tls_foreign_slow`. A rip-relative operand must be exactly `__tls_foreign`, `__hostos` or
+      `__tls_index`. Anything else renders as unresolved and never matches.
+    - `tests/cosmo/check_tls_identity.sh` links three mutants of `cosmo_tls_flags.c` and requires
+      the gate to refuse each one: a call aimed one byte in, another data operand, and an extra
+      instruction.
+    - An independent review found that a call aimed one byte in passed as "exactly Hull's".
+  - Outside a bracket too, the analyser refuses a push or pop, a write to memory or `%rsp`, and a
+    relocation on anything but a rip-relative read. `push; ret` and a return-address overwrite were
+    judged "preserves".
+  - 19 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
     its specific reason, including the shapes an independent review found it had accepted.
   - `tests/cosmo/tls_flags_repro` is built twice in the cosmocc Windows E2E and run on Windows.
     With Hull's helpers it must print `ok`; that is the override's regression test. With the
