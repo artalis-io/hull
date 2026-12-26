@@ -538,6 +538,36 @@ WAMR_CFLAGS      += $(VENDOR_HARDEN)
 # Phase 1 audit (2026-06-19, Apple clang 17 arm64) confirmed clean
 # across all vendor TUs including byte-reproducible builds.  See
 # docs/security.md § 4c for the threat-model framing.
+# $(call hl_cc_accepts,FLAGS): FLAGS if $(CC) compiles a trivial TU with them,
+# else empty. The verdict is the OBJECT, not only the exit status: cosmocc's
+# fat driver under MSYS2 on Windows exits 0 whatever happens, and it compiles
+# nothing from stdin at all (it exited 0 for `-x c -` with any flag, an unknown
+# one included). The old stdin probes therefore found -flto=thin "supported"
+# by cosmocc on Windows only, Keel's allocator classification then failed on
+# the -flto it was handed, and HL_ENABLE_LTO=1 / HL_ENABLE_CFI=1 stopped the
+# build at parse time where every other host degrades with a warning. The TU
+# is a file compiled by relative name from its own temp directory (cosmocc 5.x
+# reads an absolute /tmp as C:\tmp on Windows), outside the source tree, so
+# `make -n` still changes nothing.
+#
+# Fresh output only: each probe gets its own new mktemp -d directory, the
+# object must not exist before the compile runs, and a probe that cannot get
+# such a directory accepts nothing (no fixed fallback path another run, or
+# another user, could have left an object in).
+#
+# The compile runs inside that directory, so a CC given by relative path
+# (CC=toolchain/bin/clang, CC=./cc-wrapper) is made absolute against the
+# source directory first; a bare name is still found on PATH, and CC's other
+# words (CC="ccache cc", CC="clang --target=...") are passed as they are. Only
+# the FIRST word is resolved: a relative path in a later word
+# (CC="ccache bin/clang") is not found from the temp directory, so the flag
+# reads as unsupported - give the wrapped compiler an absolute path.
+hl_cc_accepts = $(shell d="$$(mktemp -d 2>/dev/null)"; [ -n "$$d" ] && [ -d "$$d" ] || exit 0; \
+    c='$(firstword $(CC))'; case "$$c" in (/*) ;; (*/*) c="$$PWD/$$c" ;; esac; \
+    ( cd "$$d" && [ ! -e p.o ] && printf 'int main(void){return 0;}\n' > p.c && \
+      "$$c" $(wordlist 2,999,$(CC)) -Werror $(1) -c -o p.o p.c >/dev/null 2>&1 && test -s p.o ) && echo "$(1)"; \
+    rm -rf "$$d")
+
 # HL_ENABLE_CFI implies HL_ENABLE_LTO (CFI needs LTO bitcode).
 ifeq ($(HL_ENABLE_CFI),1)
   HL_ENABLE_LTO := 1
@@ -546,15 +576,9 @@ endif
 ifeq ($(HL_ENABLE_LTO),1)
   # Self-contained probe (doesn't depend on the hardening block's
   # hl_have_cflag, which is gated on HULL_DISABLE_HARDENING).
-  HL_LTO_CFLAG := $(shell tmp="$$(mktemp 2>/dev/null || echo /tmp/hlltoprobe$$$$.o)"; \
-      printf 'int main(void){return 0;}\n' \
-      | $(CC) -Werror -flto=thin -x c -c -o "$$tmp" - >/dev/null 2>&1 \
-      && echo "-flto=thin"; rm -f "$$tmp")
+  HL_LTO_CFLAG := $(call hl_cc_accepts,-flto=thin)
   ifeq ($(HL_LTO_CFLAG),)
-    HL_LTO_CFLAG := $(shell tmp="$$(mktemp 2>/dev/null || echo /tmp/hlltoprobe$$$$.o)"; \
-        printf 'int main(void){return 0;}\n' \
-        | $(CC) -Werror -flto -x c -c -o "$$tmp" - >/dev/null 2>&1 \
-        && echo "-flto"; rm -f "$$tmp")
+    HL_LTO_CFLAG := $(call hl_cc_accepts,-flto)
   endif
   ifneq ($(HL_LTO_CFLAG),)
     # LTO bitcode archives need a bitcode-aware ar (default GNU ar only
@@ -683,11 +707,7 @@ ifeq ($(HL_ENABLE_CFI),1)
   # Probe -fsanitize=cfi-icall.  Requires LTO bitcode at compile
   # time, so probe with -flto=thin too - a compiler that accepts
   # cfi-icall but rejects LTO is no use here.
-  HL_CFI_CFLAG := $(shell tmp="$$(mktemp 2>/dev/null || echo /tmp/hlcfiprobe$$$$.o)"; \
-      printf 'int main(void){return 0;}\n' \
-      | $(CC) -Werror -flto=thin -fsanitize=cfi-icall \
-              -x c -c -o "$$tmp" - >/dev/null 2>&1 \
-      && echo "-fsanitize=cfi-icall"; rm -f "$$tmp")
+  HL_CFI_CFLAG := $(if $(call hl_cc_accepts,-flto=thin -fsanitize=cfi-icall),-fsanitize=cfi-icall)
   ifneq ($(HL_CFI_CFLAG),)
     # Trap-on-violation in release; recover-with-diagnostic in debug.
     # Release behaviour defends; debug behaviour lets developers see
@@ -2465,10 +2485,15 @@ BUILD_FINGERPRINT := \
 # separate dash-prefixed words. So a first word that carries no dash is the
 # short-option set, and an `n` in it means -n. No other make short option
 # contains an `n`, and checking for the dash keeps `--no-print-directory` -
-# which does contain one - from reading as a dry run.
+# which does contain one - from reading as a dry run. -q (question: runs no
+# recipe) and -t (touch: marks targets up to date without building them) are
+# the same kind of run: a purge there deletes objects a -q answer is about, or
+# that -t then marks current, empty. check-cc-probe's inner make ran with -q
+# and wiped a developer's build this way. `q` and `t` are, like `n`, no other
+# short option's letter.
 HL_MAKE_SHORT_OPTS := $(firstword $(MAKEFLAGS))
 ifeq ($(findstring -,$(HL_MAKE_SHORT_OPTS)),)
-HL_DRY_RUN := $(findstring n,$(HL_MAKE_SHORT_OPTS))
+HL_DRY_RUN := $(findstring n,$(HL_MAKE_SHORT_OPTS))$(findstring q,$(HL_MAKE_SHORT_OPTS))$(findstring t,$(HL_MAKE_SHORT_OPTS))
 endif
 
 # Goals that BUILD NOTHING must not fire it either. The purge exists to stop a
@@ -2612,7 +2637,7 @@ endif
 
 # ── Targets ─────────────────────────────────────────────────────────
 
-.PHONY: all clean test debug msan tsan tsan-shared-heap fuzz fuzz-run e2e e2e-build e2e-postgres e2e-mysql e2e-valkey e2e-feature-valkey e2e-http e2e-sandbox e2e-examples e2e-cli e2e-migrate e2e-templates e2e-agent e2e-context e2e-mcp e2e-agent-api e2e-compute e2e-stream-meta e2e-compute-async-trap e2e-sync-spans e2e-compute-aot-shared-heap e2e-compute-memory64 e2e-compute-headers e2e-spans-example e2e-spans-multi e2e-spans-hugefile e2e-compute-dev e2e-aot-cache e2e-cache e2e-cache-concurrent e2e-cache-cosmo e2e-named-connections e2e-dynamic-connections e2e-db-internal e2e-internal-db e2e-http-redirect e2e-http-timeout e2e-http-stream e2e-refusal-codes e2e-timers e2e-js-runs e2e-manifest-isolation e2e-compiler-free e2e-linker e2e-linker-zig e2e-cross-build e2e-musl e2e-musl-cross floor-musl e2e-build-flavor e2e-install e2e-ca-bundle e2e-update e2e-tools e2e-multipart e2e-ssh-tunnel e2e-ssh-parity e2e-ssh-key-passphrase e2e-attachment e2e-text-storage e2e-blob e2e-test-harness e2e-test-cli e2e-jobs e2e-hypermedia-photos-upload e2e-jwt-asym e2e-path-parity hull-test-examples self-build check analyze cppcheck bench bench-template bench-wasm bench-wasm-aot bench-mapped-span bench-gpu bench-bytecode-cache wamrc wamrc-configure coverage lint-lua lint-js lint check-sdk-headers check-sdk-headers-selftest check-wamr-msan-annotation check-docs-integrity check-docs-integrity-selftest check-no-emdash check-no-emdash-selftest check-no-milestone-narration check-no-milestone-narration-selftest check-module-deps check-module-deps-selftest check-keel-flags check-keel-flags-selftest check-vendor-hardening check-site-consistency check-site-consistency-selftest check-cosmo-fat-repair check-dry-run-inert platform platform-cosmo hardening check-hardening
+.PHONY: all clean test debug msan tsan tsan-shared-heap fuzz fuzz-run e2e e2e-build e2e-postgres e2e-mysql e2e-valkey e2e-feature-valkey e2e-http e2e-sandbox e2e-examples e2e-cli e2e-migrate e2e-templates e2e-agent e2e-context e2e-mcp e2e-agent-api e2e-compute e2e-stream-meta e2e-compute-async-trap e2e-sync-spans e2e-compute-aot-shared-heap e2e-compute-memory64 e2e-compute-headers e2e-spans-example e2e-spans-multi e2e-spans-hugefile e2e-compute-dev e2e-aot-cache e2e-cache e2e-cache-concurrent e2e-cache-cosmo e2e-named-connections e2e-dynamic-connections e2e-db-internal e2e-internal-db e2e-http-redirect e2e-http-timeout e2e-http-stream e2e-refusal-codes e2e-timers e2e-js-runs e2e-manifest-isolation e2e-compiler-free e2e-linker e2e-linker-zig e2e-cross-build e2e-musl e2e-musl-cross floor-musl e2e-build-flavor e2e-install e2e-ca-bundle e2e-update e2e-tools e2e-multipart e2e-ssh-tunnel e2e-ssh-parity e2e-ssh-key-passphrase e2e-attachment e2e-text-storage e2e-blob e2e-test-harness e2e-test-cli e2e-jobs e2e-hypermedia-photos-upload e2e-jwt-asym e2e-path-parity hull-test-examples self-build check analyze cppcheck bench bench-template bench-wasm bench-wasm-aot bench-mapped-span bench-gpu bench-bytecode-cache wamrc wamrc-configure coverage lint-lua lint-js lint check-sdk-headers check-sdk-headers-selftest check-wamr-msan-annotation check-docs-integrity check-docs-integrity-selftest check-no-emdash check-no-emdash-selftest check-no-milestone-narration check-no-milestone-narration-selftest check-module-deps check-module-deps-selftest check-keel-flags check-keel-flags-selftest check-cc-probe check-vendor-hardening check-site-consistency check-site-consistency-selftest check-cosmo-fat-repair check-dry-run-inert platform platform-cosmo hardening check-hardening
 
 all: $(BUILDDIR)/hull
 
@@ -4106,6 +4131,12 @@ check-vendor-hardening:
 check-keel-flags-selftest:
 	sh tests/check_keel_flag_propagation_selftest.sh
 
+# Compiler-flag probes (hl_cc_accepts: LTO, CFI) judge the object the compiler
+# writes, not its exit status: cosmocc under MSYS2 exits 0 for anything. Fake
+# compilers, no toolchain needed. See the script header.
+check-cc-probe:
+	sh tests/check_cc_probe.sh
+
 # Site-consistency gate: the marketing site (site/index.html) advertises the
 # current CHANGELOG version (JSON-LD + data-hull-version markers) and keeps its
 # Linux/macOS/Windows install tabs + the Windows installer. See the script.
@@ -4161,7 +4192,7 @@ check-invariants-selftest:                  ## prove each invariant rule bites o
 check-tla:                                  ## model-check docs/design/tla (models clean, mutants caught)
 	@sh scripts/check_tla.sh
 
-lint: lint-lua lint-js check-sdk-headers check-docs-integrity check-no-emdash check-no-milestone-narration check-site-consistency check-keel-flags check-vendor-hardening check-cosmo-fat-repair check-dry-run-inert check-module-deps check-invariants
+lint: lint-lua lint-js check-sdk-headers check-docs-integrity check-no-emdash check-no-milestone-narration check-site-consistency check-keel-flags check-cc-probe check-vendor-hardening check-cosmo-fat-repair check-dry-run-inert check-module-deps check-invariants
 
 # ── API documentation (two-tier: source comments + generated HTML) ──
 #
