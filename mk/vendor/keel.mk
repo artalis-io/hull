@@ -64,8 +64,14 @@ endif
 # or Hull's TUs and libkeel.a would be compiled with different alignments
 # (`make KEEL_ALLOC_ALIGNMENT=4` gave Keel 4 and Hull 8 on every make before
 # this). They are also part of the reuse key: a recursive make with other
-# knobs asks again.
-HL_KEEL_ALLOC_KNOBS := $(foreach v,KEEL_ALLOC_ALIGNMENT KEEL_ALLOC_GUARANTEE,$(if $(filter command environment,$(firstword $(origin $(v)))),$(v)='$($(v))'))
+# knobs asks again. KEEL_ALLOC_GEN_ROOT (where Keel writes the generated
+# header; Keel takes it from the command line only, a relative path under
+# build/) is forwarded from the command line only: passing an environment
+# value on the query's command line would get past Keel's own refusal of it.
+# Keel reports the directory relative to its root either way, so Hull's -I
+# stays $(KEEL_DIR)/<that directory>.
+HL_KEEL_ALLOC_KNOBS := $(foreach v,KEEL_ALLOC_ALIGNMENT KEEL_ALLOC_GUARANTEE,$(if $(filter command environment,$(firstword $(origin $(v)))),$(v)='$($(v))')) \
+    $(if $(filter command,$(firstword $(origin KEEL_ALLOC_GEN_ROOT))),KEEL_ALLOC_GEN_ROOT='$(KEEL_ALLOC_GEN_ROOT)')
 ifeq ($(HL_KEEL_ALLOC_FOR_CC)|$(if $(wildcard $(HL_KEEL_ALLOC_INCDIR)/keel/alloc_config.h),y),$(CC) $(HL_KEEL_ALLOC_KNOBS)|y)
 # inherited from the parent make, same compiler and knobs, header still there
 else

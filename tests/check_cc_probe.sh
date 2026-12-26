@@ -70,9 +70,11 @@ $(info PROBE LTO=[$(HL_LTO_CFLAG)] CFI=[$(HL_CFI_CFLAG)] ANY=[$(call hl_cc_accep
 EOF
 
 # $1 = compiler, prints the PROBE line. HL_ENABLE_CFI=1 runs both probes (it
-# implies LTO). The build itself is never reached: -q on a target nothing names.
+# implies LTO). The build itself is never reached: a dry run (-n) of a check-*
+# goal nothing names, so the Makefile's tree guard holds on both counts (an
+# earlier -q run did not count as dry and its purge deleted a build).
 probe() {
-    ${PROBE_ENV:-} $MAKE -s -f Makefile -f "$TMP/show.mk" CC="$1" HL_ENABLE_CFI=1 -q hl-cc-probe-nothing \
+    ${PROBE_ENV:-} $MAKE -s -n -f "${CC_PROBE_MAKEFILE:-Makefile}" -f "$TMP/show.mk" CC="$1" HL_ENABLE_CFI=1 check-cc-probe-nothing \
         2> "$TMP/err" | grep '^PROBE ' || true
 }
 
@@ -121,6 +123,22 @@ case $out in
     '') bad "no-tmpdir: Hull's probe variables could not be read (Makefile changed?)" ;;
     *) bad "with no fresh temp directory a flag was still accepted: $out" ;;
 esac
+
+# A compiler named by a RELATIVE path (resolved against the source directory,
+# where make runs) and one named by several words must still be probed: the
+# probe compiles inside its own temp directory, which once made a relative CC
+# unreachable and silently dropped LTO / CFI.
+up=""; d=$(pwd)
+while [ "$d" != "/" ] && [ -n "$d" ]; do up="../$up"; d=$(dirname "$d"); done
+rel="${up}${TMP#/}/honest-cc"
+for cc in "$rel" "sh $TMP/honest-cc"; do
+    out=$(probe "$cc")
+    case $out in
+        *"LTO=[-flto=thin]"*"ANY=[-fanything]") pass "CC=\"$cc\" (relative or multi-word): flags accepted" ;;
+        '') bad "CC=\"$cc\": Hull's probe variables could not be read" ;;
+        *) bad "CC=\"$cc\" (relative or multi-word) was not probed: $out" ;;
+    esac
+done
 
 if [ "$FAILED" -eq 0 ]; then
     echo "check-cc-probe: OK"

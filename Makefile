@@ -554,9 +554,15 @@ WAMR_CFLAGS      += $(VENDOR_HARDEN)
 # object must not exist before the compile runs, and a probe that cannot get
 # such a directory accepts nothing (no fixed fallback path another run, or
 # another user, could have left an object in).
+#
+# The compile runs inside that directory, so a CC given by relative path
+# (CC=toolchain/bin/clang, CC=./cc-wrapper) is made absolute against the
+# source directory first; a bare name is still found on PATH, and CC's other
+# words (CC="ccache cc", CC="clang --target=...") are passed as they are.
 hl_cc_accepts = $(shell d="$$(mktemp -d 2>/dev/null)"; [ -n "$$d" ] && [ -d "$$d" ] || exit 0; \
+    c='$(firstword $(CC))'; case "$$c" in (/*) ;; (*/*) c="$$PWD/$$c" ;; esac; \
     ( cd "$$d" && [ ! -e p.o ] && printf 'int main(void){return 0;}\n' > p.c && \
-      $(CC) -Werror $(1) -c -o p.o p.c >/dev/null 2>&1 && test -s p.o ) && echo "$(1)"; \
+      "$$c" $(wordlist 2,999,$(CC)) -Werror $(1) -c -o p.o p.c >/dev/null 2>&1 && test -s p.o ) && echo "$(1)"; \
     rm -rf "$$d")
 
 # HL_ENABLE_CFI implies HL_ENABLE_LTO (CFI needs LTO bitcode).
@@ -2476,10 +2482,15 @@ BUILD_FINGERPRINT := \
 # separate dash-prefixed words. So a first word that carries no dash is the
 # short-option set, and an `n` in it means -n. No other make short option
 # contains an `n`, and checking for the dash keeps `--no-print-directory` -
-# which does contain one - from reading as a dry run.
+# which does contain one - from reading as a dry run. -q (question: runs no
+# recipe) and -t (touch: marks targets up to date without building them) are
+# the same kind of run: a purge there deletes objects a -q answer is about, or
+# that -t then marks current, empty. check-cc-probe's inner make ran with -q
+# and wiped a developer's build this way. `q` and `t` are, like `n`, no other
+# short option's letter.
 HL_MAKE_SHORT_OPTS := $(firstword $(MAKEFLAGS))
 ifeq ($(findstring -,$(HL_MAKE_SHORT_OPTS)),)
-HL_DRY_RUN := $(findstring n,$(HL_MAKE_SHORT_OPTS))
+HL_DRY_RUN := $(findstring n,$(HL_MAKE_SHORT_OPTS))$(findstring q,$(HL_MAKE_SHORT_OPTS))$(findstring t,$(HL_MAKE_SHORT_OPTS))
 endif
 
 # Goals that BUILD NOTHING must not fire it either. The purge exists to stop a

@@ -96,11 +96,15 @@ if [ ! -f vendor/keel/Makefile ]; then
     exit 2
 fi
 
-# The CC a configuration names (BASE_VARS may set it), for the LTO / CFI probes.
-probe_cc=${CC:-cc}
-for v in $BASE_VARS; do
-    case $v in CC=*) probe_cc=${v#CC=} ;; esac
-done
+# What the Makefile itself decides for a configuration: one variable, read
+# through a -f makefile (not passed to sub-makes) in a dry run of a goal nothing
+# names, so the tree guard holds. $1 = variable, $2 = extra make variables.
+mk_var() {
+    printf '$(info MKVAR=[$(%s)])\n' "$1" > "$TMP/var.mk"
+    # shellcheck disable=SC2086
+    $MAKE -s -n -f Makefile -f "$TMP/var.mk" $BASE_VARS $2 check-keel-flags-nothing 2>/dev/null \
+        | sed -n 's/^MKVAR=\[\(.*\)\]$/\1/p' | head -1
+}
 
 # Dry-run one configuration. $1 = make variables, $2 = "plain" or "4.4" (the
 # MAKEFLAGS=n emulation). Leaves the compile lines in $TMP/lines and returns
@@ -232,29 +236,15 @@ check_config "HL_OPT=-O0"       "HL_OPT=-O0 HL_ENABLE_LTO=0 HL_ENABLE_CFI=0" ' -
 #    CFI case below. Hull's HL_LTO_CFLAG comes from a probe (-flto=thin, then
 #    -flto) and stays EMPTY when the compiler can do neither, so on such a
 #    toolchain there is no flag to propagate and asserting one tests the probe
-#    rather than propagation. Mirror the probe, not the flag name.
-# Does the configuration's compiler take FLAGS? Judged by the object it writes,
-# as the Makefile's hl_cc_accepts does: cosmocc under MSYS2 exits 0 whatever
-# happens and compiles nothing from stdin.
-cc_accepts() {
-    # A fresh directory per probe, so no earlier probe's object can count.
-    d=$(mktemp -d "$TMP/cc.XXXXXX") || return 1
-    ( cd "$d" && [ ! -e p.o ] && printf 'int main(void){return 0;}\n' > p.c && \
-      # shellcheck disable=SC2086
-      "$probe_cc" -Werror $1 -c -o p.o p.c >/dev/null 2>&1 && test -s p.o )
-}
-
-lto_probe=no
-for lto_f in -flto=thin -flto; do
-    if cc_accepts "$lto_f"; then
-        lto_probe=yes
-        break
-    fi
-done
-if [ "$lto_probe" = yes ]; then
-    check_config "HL_ENABLE_LTO=1"  "HL_OPT=-O2 HL_ENABLE_LTO=1 HL_ENABLE_CFI=0" ' -flto' ''
+#    rather than propagation. So ask the Makefile what it decides for this
+#    configuration (BASE_VARS' CC included) instead of probing again here: a
+#    second probe drifted from the Makefile's (it took a relative or multi-word
+#    CC differently and checked plain -flto, not -flto=thin).
+lto_flag=$(mk_var HL_LTO_CFLAG "HL_ENABLE_LTO=1 HL_ENABLE_CFI=0")
+if [ -n "$lto_flag" ]; then
+    check_config "HL_ENABLE_LTO=1"  "HL_OPT=-O2 HL_ENABLE_LTO=1 HL_ENABLE_CFI=0" " $lto_flag" ''
 else
-    printf '  skip  LTO: %s cannot do -flto (no flag to propagate)\n' "$probe_cc"
+    printf '  skip  LTO: the Makefile finds no LTO flag for this compiler (no flag to propagate)\n'
 fi
 
 # 4. Both together, since they travel by different mechanisms (KEEL_OPT vs
@@ -268,15 +258,15 @@ check_config "HL_OPT=-O0 + LTO" "HL_OPT=-O0 HL_ENABLE_LTO=1 HL_ENABLE_CFI=0" ' -
 #     allocator guarantee Keel knows (8 or more).
 check_config "KEEL_ALLOC_ALIGNMENT=4" "HL_OPT=-O2 HL_ENABLE_LTO=0 HL_ENABLE_CFI=0 KEEL_ALLOC_ALIGNMENT=4" ' -O2 ' '' 4
 
-# 5. CFI, only where the toolchain can actually do it. Hull's own probe refuses
-#    -fsanitize=cfi-icall on anything but clang, and degrades to LTO-only with a
-#    warning; asserting CFI flags on gcc would test the probe, not propagation.
-cfi_probe=$(cc_accepts "-flto -fsanitize=cfi-icall" && echo yes || echo no)
-if [ "$cfi_probe" = yes ]; then
-    check_config "HL_ENABLE_CFI=1" "HL_OPT=-O2 HL_ENABLE_CFI=1" ' -fsanitize=cfi-icall' ''
+# 5. CFI, only where the Makefile enables it: its probe refuses
+#    -fsanitize=cfi-icall on anything but clang and drops CFI without ld.lld,
+#    so asserting CFI flags elsewhere would test the probe, not propagation.
+cfi_flag=$(mk_var HL_CFI_CFLAG "HL_ENABLE_CFI=1")
+if [ -n "$cfi_flag" ]; then
+    check_config "HL_ENABLE_CFI=1" "HL_OPT=-O2 HL_ENABLE_CFI=1" " $cfi_flag" ''
     check_config "HL_ENABLE_CFI=1" "HL_OPT=-O2 HL_ENABLE_CFI=1" ' -fsplit-lto-unit' ''
 else
-    printf '  skip  CFI: %s cannot do -fsanitize=cfi-icall (Linux clang only)\n' "$probe_cc"
+    printf '  skip  CFI: the Makefile does not enable CFI for this compiler (Linux clang with ld.lld only)\n'
 fi
 
 if [ "$FAILED" -eq 0 ]; then

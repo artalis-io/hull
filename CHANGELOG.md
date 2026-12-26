@@ -97,12 +97,26 @@ release-artifact layout).
     read no `KL_ALLOC_ALIGNMENT`, and every Hull TU that includes Keel lost the alignment
     flags. The query now runs with `MAKEFLAGS`, `GNUMAKEFLAGS` and `MFLAGS` cleared. GNU make
     4.3 and Apple's 3.81 were not affected.
+  - Clearing those keeps what the operator chose. The query is still given `CC`, plus Keel's
+    `KEEL_ALLOC_ALIGNMENT` / `KEEL_ALLOC_GUARANTEE` (from the command line or the environment)
+    and `KEEL_ALLOC_GEN_ROOT` (from the command line, as Keel requires).
+    - Before, `make KEEL_ALLOC_ALIGNMENT=4` compiled libkeel.a with 4 and Hull's TUs with 8 on
+      GNU make 4.3 and 3.81, which do not pass command-line variables to `$(shell)`. GNU make
+      4.4.1 does, through the environment (measured).
+    - Under GNU make 4.4 a `make -n` now really runs the query, as 4.3 and 3.81 always did. It
+      writes Keel's gitignored `vendor/keel/build/alloc_config/<n>/`; Hull's own `build/` stays
+      untouched.
+  - The tree guard also treats `-q` and `-t` as runs that build nothing. Its parse-time purge had
+    fired under `-q`, so the new `check-cc-probe`'s first version deleted a developer's build.
   - Hull's LTO and CFI probes trusted the compiler's exit status on a program read from
     stdin. On Windows, cosmocc under MSYS2 exits 0 and compiles nothing from stdin, so
     `-flto=thin` was found "supported". `HL_ENABLE_LTO=1` and `HL_ENABLE_CFI=1` then stopped the
     build at parse time in Keel's allocator classification, where every other host degrades
     to no LTO with a warning. The probes (`hl_cc_accepts`) now compile a file and accept a
     flag only when the object was written.
+    - Each probe gets a fresh `mktemp -d` directory. With none it accepts nothing; there is no
+      fixed fallback path.
+    - A relative `CC` is made absolute first, and a multi-word `CC` is passed as given.
   - Real builds on Linux, macOS and Windows, and cosmo builds on Linux and macOS, were not
     affected.
 - **`hull build` no longer runs out of memory on a few MiB of embedded files.** A build through

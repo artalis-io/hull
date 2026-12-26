@@ -176,6 +176,14 @@ cleanup
 # 8. Probe G - the explicitly selected alignment knob no longer reaches Hull's
 #    parse-time query (only CC does). The archive sub-make still inherits it,
 #    so Keel and Hull disagree; the KEEL_ALLOC_ALIGNMENT=4 case must say so.
+#    Only on a make that does not export command-line variables to $(shell):
+#    GNU make 4.4+ puts KEEL_ALLOC_ALIGNMENT=4 in the query's environment even
+#    with MAKEFLAGS cleared (measured with 4.4.1; 4.3 does not), and Keel
+#    accepts the knob from the environment, so there the mutation is harmless
+#    and the forwarding is what keeps 4.3 and 3.81 right.
+if printf '%s' "$base_out" | grep -q 'genuine 4.4+'; then
+    printf '  skip  probe G: this make exports command-line variables to $(shell) itself, so the knob reaches the query without forwarding\n'
+else
 sed 's/ CC='"'"'\$(CC)'"'"' \$(HL_KEEL_ALLOC_KNOBS) 2>\/dev\/null)/ CC='"'"'$(CC)'"'"' 2>\/dev\/null)/' \
     "$HULL_MK" > "$HULL_MK.probe" && mv "$HULL_MK.probe" "$HULL_MK"
 if git diff --quiet -- "$HULL_MK"; then
@@ -189,6 +197,7 @@ else
     fi
 fi
 cleanup
+fi
 
 # 9. Restored: clean again, so the probes left nothing behind.
 if $GATE >/dev/null 2>&1; then
