@@ -2476,6 +2476,19 @@ exactly `cosmocc`, a parse-time hook runs `scripts/cosmo_fat_repair.sh` over
 deletes any orphan so the ordinary rules rebuild both halves. In steady state it
 is a no-op. Its blast radius is gated by `make check-cosmo-fat-repair`.
 
+**cosmocc 5.x workarounds.** Two toolchain bugs are worked around in Hull, each
+removable once upstream fixes it. (1) On x86_64 the driver's `tlscc` pass turns
+every thread-local load into a call to a libcosmo helper (`__get_tls_<reg>`)
+that clobbers EFLAGS, while GCC keeps flags live across the load
+(jart/cosmopolitan#1558): `src/hull/shared/cosmo_tls_flags.c` defines the same
+helpers with the flags saved (compiled live only when the toolchain has
+`tlscc`; it rides `CAP_OBJS`, so the platform archives carry it), and the cosmo
+CI job runs `scripts/check_cosmo_tls_flags.sh` on the linked hull, which also
+says when the toolchain's own helpers have become safe. (2) On Windows a 5.x
+parent's `_COSMO_FDS_V2` passes through the native busybox to the cosmo
+programs the driver runs, which then write to hull's stdout
+(jart/cosmopolitan#1559): `build_shell_argv` (`cap/tool.c`) unsets it first.
+
 **hull build with cosmo:**
 - `build.lua` detects `is_cosmo = cc:find("cosmocc")`
 - Searches for both arch-specific archives in `build/` or hull binary directory

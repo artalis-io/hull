@@ -55,7 +55,7 @@ release-artifact layout).
     cosmocc driver runs under busybox used hull's descriptors instead of their own. The driver's
     `out2=$(mktemper)` came back empty, and every `hull build` failed with "can't create :
     nonexistent directory". The busybox command that runs the driver now unsets `_COSMO_FDS_V2`
-    and `_COSMO_FDS` first.
+    and `_COSMO_FDS` first (jart/cosmopolitan#1559).
   - The release's trimmed `hull-cosmocc` bundle also drops 5.x's new `lib/tinylinux/` variant.
     Its objects are symlinks into the dropped `optlinux/`, and the trim refuses a dangling link.
     The bundle is 421 MB, from 1372 MB extracted.

@@ -836,7 +836,7 @@ static const char **build_shell_argv(const char *shell, const char *driver,
          * of busybox's $(...) pipe: out2=$(mktemper) came back empty and every
          * fat compile failed ("can't create : nonexistent directory"). 4.0.2
          * parents were not affected. Measured on Windows 11, both mktemper
-         * versions. */
+         * versions; upstream jart/cosmopolitan#1559. */
         argv[i++] = "unset _COSMO_FDS_V2 _COSMO_FDS; "
                     "D=$(printf '%s' \"$1\" | tr '\\\\' /); mkdir -p \"$D\"; "
                     "export TMPDIR=\"$D\" TMP=\"$D\" TEMP=\"$D\"; shift; "
