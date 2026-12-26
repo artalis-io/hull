@@ -109,8 +109,13 @@ analyse() {
         while (qh <= q && why == "") {
             i = Q[qh++]; d = DEP[i]
             m = M[i]
-            if (m ~ /^pushf[wlq]?$/) d++
-            else if (m ~ /^popf[wlq]?$/) { d--; if (d < 0) why = "popf without pushf at " A[i] }
+            # Depth counts 8-byte saves, so only the 64-bit forms (objdump
+            # prints pushf / popf, or with a q) open and close a bracket: a
+            # 2-byte pushfw / popfw mixed with them balances the stack while
+            # popf loads the wrong bytes into EFLAGS.
+            if (m ~ /^(pushf|popf)[wl]$/) { why = "16/32-bit " m " at " A[i] " (the bracket depth counts 8-byte saves)"; kind = "unrecognised" }
+            else if (m ~ /^pushfq?$/) d++
+            else if (m ~ /^popfq?$/) { d--; if (d < 0) why = "popf without pushf at " A[i] }
             else if (IND[i]) { why = "indirect " m " at " A[i]; kind = "unrecognised" }
             else if (m ~ /^(j|call)/ && REL[i]) { why = "relocated " m " at " A[i] " (its target is not in this disassembly)"; kind = "unrecognised" }
             else if (!writes_flags(m) && !no_flags(m)) { why = "instruction " m " at " A[i]; kind = "unrecognised" }
@@ -159,7 +164,10 @@ analyse() {
         np = split($0, p, "\t"); a = p[1]; gsub(/[ :]/, "", a)
         ins = p[np]; sub(/[ \t]*#.*$/, "", ins)
         # Drop prefixes so the mnemonic is the instruction itself.
-        while (ins ~ /^(lock|rep|repz|repnz|repe|repne|notrack|bnd|data16|cs|ds|ss|es|fs|gs) /) sub(/^[a-z0-9]+ /, "", ins)
+        # data16 is not dropped: on a near jmp / call / ret AMD honours it and
+        # truncates RIP to 16 bits, so the analysed path would not be the one
+        # executed. Left in place it is an unrecognised mnemonic.
+        while (ins ~ /^(lock|rep|repz|repnz|repe|repne|notrack|bnd|cs|ds|ss|es|fs|gs) /) sub(/^[a-z0-9]+ /, "", ins)
         nw = split(ins, w, /[ \t]+/); m = w[1]
         ops = ins; sub(/^[^ \t]+[ \t]*/, "", ops)
         n++; M[n] = m; A[n] = a; IDX[hexv(a)] = n; OPS[n] = ops; REL[n] = 0

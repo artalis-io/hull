@@ -295,9 +295,12 @@ release-artifact layout).
     `addr32 call` / `addr32 jmp` that objdump prints for a 0x67 prefix pass as `add`, so a call or
     jump inside a pushf bracket was never followed and a clobbering helper was judged "preserves".
     An unstripped prefix word is now unrecognised, as is `cmpxchg` (it matched `cmp`).
+  - Only the 64-bit `pushf` / `popf` open and close a bracket, since the depth counts 8-byte saves:
+    `pushfw; pushfq; ...; popfw; popfq` balanced the stack and wiped CF / ZF / SF. A `data16`
+    prefix is no longer dropped: AMD applies it to a near jump and truncates RIP.
   - Absolute and segment-relative memory destinations count as memory writes, and every
     `__get_tls_*` name is analysed, not only `__get_tls_r<reg>`.
-  - 24 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
+  - 26 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
     its specific reason, including the shapes an independent review found it had accepted.
   - `tests/cosmo/tls_flags_repro` is built twice in the cosmocc Windows E2E and run on Windows.
     With Hull's helpers it must print `ok`; that is the override's regression test. With the
