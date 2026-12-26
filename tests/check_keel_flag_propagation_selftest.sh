@@ -105,7 +105,54 @@ else
     cleanup
 fi
 
-# 4. Restored: clean again, so the probes left nothing behind.
+# 4. Probe C - the GNU make 4.4 shape: Hull's parse-time alignment query runs
+#    with the outer make's MAKEFLAGS again, so under `make -n` it is dry-run
+#    and Hull's Keel-including TUs lose their alignment flags. The gate's
+#    MAKEFLAGS=n leg reproduces it on any make version.
+sed 's/\$(shell MAKEFLAGS= GNUMAKEFLAGS= MFLAGS= \$(MAKE) /$(shell $(MAKE) /' \
+    "$HULL_MK" > "$HULL_MK.probe" && mv "$HULL_MK.probe" "$HULL_MK"
+if git diff --quiet -- "$HULL_MK"; then
+    bad "probe C: could not revert the MAKEFLAGS clearing (keel.mk changed?)"
+else
+    out=$($GATE 2>&1) && rc=0 || rc=$?
+    if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'alignment query failed' \
+       && printf '%s' "$out" | grep -q 'serve_cli.o lacks'; then
+        pass "probe C (alignment query inherits MAKEFLAGS) -> gate BITES"
+    else
+        bad "probe C (alignment query inherits MAKEFLAGS) -> gate did NOT bite (rc=$rc)"
+    fi
+fi
+cleanup
+
+# 5. Probe D - a configuration make cannot parse (the Windows probe's shape: a
+#    CC that does not exist, which Keel refuses at parse time). The gate must
+#    say make failed and show make's error, not "no compile lines".
+out=$(KEEL_FLAGS_VARS="CC=/nonexistent/hull-selftest-cc" $GATE 2>&1) && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'make -n exited' \
+   && ! printf '%s' "$out" | grep -q 'no compile lines'; then
+    pass "probe D (make cannot parse the configuration) -> gate BITES with make's error"
+else
+    bad "probe D (make cannot parse the configuration) -> gate did NOT report it (rc=$rc)"
+fi
+
+# 6. Probe E - the vendored half (llhttp, the miniz / mbedTLS adapters) built
+#    at another level than HL_OPT: the exact -O2 TUs that wedged Windows. The
+#    integrations group must be checked, not only core and llhttp.
+sed 's/KEEL_OPT="\$(HL_OPT)" \\$/KEEL_OPT="$(HL_OPT)" KEEL_VENDOR_OPT=-O2 \\/' \
+    "$HULL_MK" > "$HULL_MK.probe" && mv "$HULL_MK.probe" "$HULL_MK"
+if git diff --quiet -- "$HULL_MK"; then
+    bad "probe E: could not inject KEEL_VENDOR_OPT (keel.mk changed?)"
+else
+    out=$($GATE 2>&1) && rc=0 || rc=$?
+    if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'FAIL.*HL_OPT=-O0.*integrations'; then
+        pass "probe E (vendored half at -O2) -> gate BITES on the integrations group"
+    else
+        bad "probe E (vendored half at -O2) -> gate did NOT bite on integrations (rc=$rc)"
+    fi
+fi
+cleanup
+
+# 7. Restored: clean again, so the probes left nothing behind.
 if $GATE >/dev/null 2>&1; then
     pass "probes reverted -> gate CLEAN again"
 else

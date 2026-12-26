@@ -44,10 +44,21 @@ endif
 # $(MAKE) test, tests/e2e_build.sh runs make clean && make platform from
 # `make e2e-build` - would otherwise leave every Keel-including compile
 # pointing at a deleted directory. Asking again regenerates it.
+#
+# The query runs with MAKEFLAGS, GNUMAKEFLAGS and MFLAGS cleared. GNU make 4.4
+# exports MAKEFLAGS to $(shell) commands, so the inner make inherited the
+# outer one's mode: under `make -n` (and -t / -q) it printed its own echo
+# commands instead of running them, the KL_ALLOC_ALIGNMENT= word never
+# appeared, and every Keel-including compile lost its alignment flags. The
+# outer command-line variables also reached it, which Keel's
+# mk/alloc_alignment.mk refuses for its internal names. MSYS2's make (4.4.1)
+# hit it in the Windows source build's toolchain probe; GNU make 4.3 and
+# Apple's 3.81 pass nothing to $(shell) and were not affected. Clearing them
+# keeps the query what this comment promises: Keel's answer for CC alone.
 ifeq ($(HL_KEEL_ALLOC_FOR_CC)|$(if $(wildcard $(HL_KEEL_ALLOC_INCDIR)/keel/alloc_config.h),y),$(CC)|y)
 # inherited from the parent make, same compiler, header still there
 else
-HL_KEEL_ALLOC_INFO := $(shell $(MAKE) -s --no-print-directory -C $(KEEL_DIR) alloc-alignment CC='$(CC)' 2>/dev/null)
+HL_KEEL_ALLOC_INFO := $(shell MAKEFLAGS= GNUMAKEFLAGS= MFLAGS= $(MAKE) -s --no-print-directory -C $(KEEL_DIR) alloc-alignment CC='$(CC)' 2>/dev/null)
 HL_KEEL_ALLOC_VALUE := $(patsubst KL_ALLOC_ALIGNMENT=%,%,$(filter KL_ALLOC_ALIGNMENT=%,$(HL_KEEL_ALLOC_INFO)))
 HL_KEEL_ALLOC_INCDIR := $(if $(HL_KEEL_ALLOC_VALUE),$(KEEL_DIR)/$(lastword $(HL_KEEL_ALLOC_INFO)))
 # Asked of the filesystem, not $(wildcard): make caches directory listings,
