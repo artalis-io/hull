@@ -6,7 +6,8 @@
 # catch WAS a silent one (flags passed, flags discarded, nothing failed), so the
 # gate's own ability to bite has to be demonstrated rather than assumed.
 #
-# Two probes, because the defect had two distinct shapes:
+# Probes A and B cover the two shapes the original defect had; C-F (below)
+# cover the alignment query, a make that fails, and each vendored group:
 #
 #   A  KEEL_OPT is not passed at all      -> the original hull#461 state, where
 #                                            Keel always built at its own -O2.
@@ -135,24 +136,38 @@ else
     bad "probe D (make cannot parse the configuration) -> gate did NOT report it (rc=$rc)"
 fi
 
-# 6. Probe E - the vendored half (llhttp, the miniz / mbedTLS adapters) built
-#    at another level than HL_OPT: the exact -O2 TUs that wedged Windows. The
-#    integrations group must be checked, not only core and llhttp.
+# 6. Probe E - llhttp (Keel's VENDOR_CFLAGS half) built at another level than
+#    HL_OPT, through Keel's KEEL_VENDOR_OPT knob: the vendored -O2 shape that
+#    wedged Windows. The gate must name the vendor group.
 sed 's/KEEL_OPT="\$(HL_OPT)" \\$/KEEL_OPT="$(HL_OPT)" KEEL_VENDOR_OPT=-O2 \\/' \
     "$HULL_MK" > "$HULL_MK.probe" && mv "$HULL_MK.probe" "$HULL_MK"
 if git diff --quiet -- "$HULL_MK"; then
     bad "probe E: could not inject KEEL_VENDOR_OPT (keel.mk changed?)"
 else
     out=$($GATE 2>&1) && rc=0 || rc=$?
-    if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'FAIL.*HL_OPT=-O0.*integrations'; then
-        pass "probe E (vendored half at -O2) -> gate BITES on the integrations group"
+    if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'FAIL.*HL_OPT=-O0.*vendor only'; then
+        pass "probe E (llhttp at -O2) -> gate BITES on the vendor group"
     else
-        bad "probe E (vendored half at -O2) -> gate did NOT bite on integrations (rc=$rc)"
+        bad "probe E (llhttp at -O2) -> gate did NOT bite on vendor (rc=$rc)"
     fi
 fi
 cleanup
 
-# 7. Restored: clean again, so the probes left nothing behind.
+# 7. Probe F - Keel's TLS and codec adapters (integrations/, built by Keel's
+#    generic %.o rule, apart from both the core and llhttp) lose the level
+#    while core and llhttp keep it. Before 2026-12 the gate did not look at
+#    this group at all.
+printf '\nintegrations/%%.o: override KEEL_OPT = -O2\n' >> "$KEEL_MK"
+out=$($GATE 2>&1) && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'FAIL.*HL_OPT=-O0.*integrations only' \
+   && ! printf '%s' "$out" | grep -q 'FAIL.*HL_OPT=-O0.*: core only'; then
+    pass "probe F (integrations at -O2) -> gate BITES on the integrations group alone"
+else
+    bad "probe F (integrations at -O2) -> gate did NOT isolate integrations (rc=$rc)"
+fi
+cleanup
+
+# 8. Restored: clean again, so the probes left nothing behind.
 if $GATE >/dev/null 2>&1; then
     pass "probes reverted -> gate CLEAN again"
 else

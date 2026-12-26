@@ -25,11 +25,14 @@
 # Hull compiles everything FLAT to `build/*.o`, so the extra directory level is
 # what tells the two apart - matching `build/` alone would sweep in every Hull
 # TU and make the assertions meaningless. The three groups are checked
-# separately and deliberately: Keel splits CFLAGS (core) from VENDOR_CFLAGS
-# (llhttp, the miniz adapter), and the vendored half is exactly where the
-# Windows wedge was observed, so a hook that reached only one of them would
-# look fine here and still be broken. The integrations group was not checked
-# before 2026-12 although the miniz adapter is one of the -O2 TUs that wedged.
+# separately and deliberately, because each reaches the compiler by its own
+# route: the core by Keel's $(OBJDIR)/%.o rule and CFLAGS, llhttp by explicit
+# rules and VENDOR_CFLAGS (KEEL_VENDOR_OPT, defaulting to KEEL_OPT), and the
+# TLS / codec adapters by Keel's generic %.o rule (CFLAGS again; Keel's own
+# comment calling the miniz adapter vendored is out of date - the miniz
+# library itself is Hull's build/miniz.o). A hook that reached only one route
+# would look fine on the others and still be broken. The integrations group
+# was not checked before 2026-12.
 #
 # THE ALLOCATION ALIGNMENT. Keel fixes one KL_ALLOC_ALIGNMENT per build and
 # Hull's own Keel-including TUs must be compiled with the same value
