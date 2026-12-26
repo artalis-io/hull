@@ -80,7 +80,7 @@ analyse() {
         for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1)); if (!c) return -1; v = v * 16 + c - 1 }
         return v }
     function no_flags(m) {
-        return m ~ /^(mov[bwlqd]?|movabs[bwlq]?|movz[bwlq][bwlq]|movzx|movs[bwlq][bwlq]|movsx|movsxd|movdq[au]|movap[sd]|movup[sd]|lea[wlq]?|push[wlq]?|pop[wlq]?|nop[wlq]?|cmov[a-z]+|set[a-z]+|ret[wlqn]?|call[lq]?|jmp[lq]?|j[a-z]+|endbr(32|64)|cltq|cqto|cltd|cwtl|cbtw|cwtd|bswap[lq]?)$/ }
+        return m ~ /^(mov[bwlqd]?|movabs[bwlq]?|movz[bwlq][bwlq]|movzx|movs[bwlq][bwlq]|movsx|movsxd|movdq[au]|movap[sd]|movup[sd]|lea[wlq]?|push[wlq]?|pop[wlq]?|nop[wlq]?|cmov[a-z]+|set[a-z]+|retq?|call[lq]?|jmp[lq]?|j[a-z]+|endbr(32|64)|cltq|cqto|cltd|cwtl|cbtw|cwtd|bswap[lq]?)$/ }
     # Whole mnemonics only (an optional size suffix), as no_flags: a prefix
     # match let the "addr32 call" objdump prints (a 0x67 prefix it does not strip)
     # pass as "add", and "cmp" pass cmpxchg. An unstripped prefix word, or any
@@ -119,6 +119,9 @@ analyse() {
             else if (IND[i]) { why = "indirect " m " at " A[i]; kind = "unrecognised" }
             else if (m ~ /^(j|call)/ && REL[i]) { why = "relocated " m " at " A[i] " (its target is not in this disassembly)"; kind = "unrecognised" }
             else if (!writes_flags(m) && !no_flags(m)) { why = "instruction " m " at " A[i]; kind = "unrecognised" }
+            # A plain ret only: ret $n also pops bytes of the caller stack, and the
+            # 16-bit retw is refused by the mnemonic list above.
+            else if (m ~ /^ret/ && OPS[i] != "") { why = m " " OPS[i] " at " A[i] " (only a plain ret returns with the stack as it was)"; kind = "unrecognised" }
             # A relocation is accepted only on a read into a register from a
             # rip-relative operand (the helpers load __tls_foreign, __hostos,
             # __tls_index this way); anything else that names another symbol
@@ -134,6 +137,10 @@ analyse() {
                 if (m ~ /^(push|pop)/) { why = m " at " A[i] (d ? " inside a pushf bracket" : " (moves the stack ret reads)"); kind = "unrecognised" }
                 else if (!read_only(m) && m !~ /^(j|ret|nop|endbr|call)/ && (touches_frame(D1) || (D2 != "" && touches_frame(D2)))) {
                     why = m " writing " (touches_frame(D1) ? D1 : D2) " at " A[i] (d ? " inside a pushf bracket" : ""); kind = "unrecognised" }
+                # A helper must not change a segment register (a %fs or
+                # %gs load moves the TLS base the helpers read).
+                else if (D1 ~ /^%(cs|ds|es|fs|gs|ss)$/ || D2 ~ /^%(cs|ds|es|fs|gs|ss)$/) {
+                    why = m " writing a segment register at " A[i]; kind = "unrecognised" }
                 else if (m ~ /^call/) { if (d) { why = m " at " A[i] " inside a pushf bracket"; kind = "unrecognised" } else why = "call at " A[i] " with no pushf open" }
                 else if (d == 0 && writes_flags(m)) why = m " at " A[i] " with no pushf open"
             }
