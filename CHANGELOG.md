@@ -291,9 +291,13 @@ release-artifact layout).
     judged "preserves".
   - `xchg`, `xadd` and `cmpxchg`, which also write their source operand, are outside the accepted
     set: `xaddq %rsp,%rax` moved the stack unseen.
+  - Mnemonics are matched whole, with an optional size suffix. A prefix match let the
+    `addr32 call` / `addr32 jmp` that objdump prints for a 0x67 prefix pass as `add`, so a call or
+    jump inside a pushf bracket was never followed and a clobbering helper was judged "preserves".
+    An unstripped prefix word is now unrecognised, as is `cmpxchg` (it matched `cmp`).
   - Absolute and segment-relative memory destinations count as memory writes, and every
     `__get_tls_*` name is analysed, not only `__get_tls_r<reg>`.
-  - 21 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
+  - 24 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
     its specific reason, including the shapes an independent review found it had accepted.
   - `tests/cosmo/tls_flags_repro` is built twice in the cosmocc Windows E2E and run on Windows.
     With Hull's helpers it must print `ok`; that is the override's regression test. With the

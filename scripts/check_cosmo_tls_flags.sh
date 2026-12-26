@@ -81,8 +81,12 @@ analyse() {
         return v }
     function no_flags(m) {
         return m ~ /^(mov[bwlqd]?|movabs[bwlq]?|movz[bwlq][bwlq]|movzx|movs[bwlq][bwlq]|movsx|movsxd|movdq[au]|movap[sd]|movup[sd]|lea[wlq]?|push[wlq]?|pop[wlq]?|nop[wlq]?|cmov[a-z]+|set[a-z]+|ret[wlqn]?|call[lq]?|jmp[lq]?|j[a-z]+|endbr(32|64)|cltq|cqto|cltd|cwtl|cbtw|cwtd|bswap[lq]?)$/ }
+    # Whole mnemonics only (an optional size suffix), as no_flags: a prefix
+    # match let the "addr32 call" objdump prints (a 0x67 prefix it does not strip)
+    # pass as "add", and "cmp" pass cmpxchg. An unstripped prefix word, or any
+    # mnemonic in neither list, is unrecognised.
     function writes_flags(m) {
-        return m ~ /^(test|cmp|add|sub|and|or|xor|inc|dec|neg|adc|sbb|sh[lr]|sa[lr]|ro[lr]|rc[lr]|bt|imul|mul|idiv|div|sahf|lzcnt|tzcnt|popcnt|bs[fr]|clc|stc|cmc|cld|std|u?comis|aa[adms]|da[as]|scas|cmps|bextr|blsi|blsr|blsmsk|adcx|adox|ptest|vptest|kortest|ktest)/ }
+        return m ~ /^((test|cmp|add|sub|and|or|xor|inc|dec|neg|adc|sbb|shl|shr|sal|sar|rol|ror|rcl|rcr|bt|bts|btr|btc|imul|mul|idiv|div|lzcnt|tzcnt|popcnt|bsf|bsr|adcx|adox|scas|cmps)[bwlq]?|(bextr|blsi|blsr|blsmsk)[lq]?|(kortest|ktest)[bwdq]|sahf|clc|stc|cmc|cld|std|u?comis[sd]|aa[adms]|da[as]|v?ptest)$/ }
     function read_only(m) { return m ~ /^(test|cmp|bt)[bwlq]?$/ }
     # The operands that are written: the last one (AT&T), both for xchg.
     function dests(ops, m,   i, c, lvl, last, first, k) {
