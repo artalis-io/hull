@@ -3,7 +3,6 @@
 ((ownerTag, ownerFailed) => {
     "use strict";
     const events = new WeakMap();
-    const targets = new WeakMap();
     const cleanupToken = {};
     const domString = value => "".concat(value);
     const bool = value => !!value;
@@ -17,11 +16,6 @@
     const isTrustedGetter = Object.getOwnPropertyDescriptor({
         get isTrusted() { return state(this).trusted; }
     }, "isTrusted").get;
-    const listeners = value => {
-        const s = targets.get(value);
-        if (!s) throw new TypeError("Invalid EventTarget receiver");
-        return s;
-    };
     function option(value, field) {
         return typeof value === "boolean" ? (field === "capture" && value)
             : value == null ? false : bool(value[field]);
@@ -97,10 +91,37 @@
         Object.defineProperty(Event, name, { value, enumerable: true });
         Object.defineProperty(Event.prototype, name, { value, enumerable: true });
     }
+    const details = new WeakMap();
+    const initEvent = Event.prototype.initEvent;
+    class CustomEvent extends Event {
+        constructor(type, init = {}) {
+            if (!arguments.length) throw new TypeError("Event type is required");
+            const name = domString(type);
+            if (init != null && typeof init !== "object" && typeof init !== "function")
+                throw new TypeError("Invalid CustomEventInit");
+            super(name, init);
+            const detail = init == null ? null : init.detail;
+            details.set(this, detail === undefined ? null : detail);
+        }
+        get detail() {
+            if (!details.has(this)) throw new TypeError("Invalid CustomEvent receiver");
+            return details.get(this);
+        }
+        initCustomEvent(type, bubbles = false, cancelable = false, detail = null) {
+            if (!details.has(this)) throw new TypeError("Invalid CustomEvent receiver");
+            if (!arguments.length) throw new TypeError("Event type is required");
+            const name = domString(type);
+            if (state(this).dispatching) return;
+            initEvent.call(this, name, bubbles, cancelable);
+            details.set(this, detail);
+        }
+    }
     class EventTarget {
-        constructor() { targets.set(this, []); }
+        // QuickJS marks WeakMap values strongly. Keep callback cycles on
+        // their target so the cycle collector can release them together.
+        #listeners = [];
         addEventListener(type, callback, options = {}) {
-            const list = listeners(this);
+            const list = this.#listeners;
             if (arguments.length < 2) throw new TypeError("Listener callback is required");
             const name = domString(type);
             if (callback != null && typeof callback !== "function" && typeof callback !== "object")
@@ -119,8 +140,12 @@
                 if (getter.call(signal)) return;
             }
             if (callback == null) return;
-            if (list.some(x => !x.removed && x.type === name &&
-                    x.callback === callback && x.capture === capture)) return;
+            const prior = list.find(x => !x.removed && x.type === name &&
+                x.callback === callback && x.capture === capture);
+            if (prior) {
+                if (prior.owner === null || !ownerFailed(prior.owner)) return;
+                removeItem(list, prior);
+            }
             const cleanup = arguments.length > 3 && arguments[3] === cleanupToken;
             const item = { type: name, callback, capture, once, passive,
                 signal: null, abortHook: null, removed: false,
@@ -135,7 +160,7 @@
             }
         }
         removeEventListener(type, callback, options = {}) {
-            const list = listeners(this);
+            const list = this.#listeners;
             if (arguments.length < 2) throw new TypeError("Listener callback is required");
             const name = domString(type);
             if (callback != null && typeof callback !== "function" && typeof callback !== "object")
@@ -147,10 +172,14 @@
             if (index >= 0) removeItem(list, list[index]);
         }
         dispatchEvent(event) {
-            const list = listeners(this);
+            const list = this.#listeners;
             const s = state(event);
-            if (s.dispatching || !s.initialized)
-                throw new Error("Event is already dispatching or uninitialized");
+            if (s.dispatching || !s.initialized) {
+                const message = "Event is already dispatching or uninitialized";
+                if (typeof DOMException === "function")
+                    throw new DOMException(message, "InvalidStateError");
+                throw new Error(message);
+            }
             s.dispatching = true; s.target = this; s.currentTarget = this;
             s.phase = 2; s.stopped = false; s.immediate = false;
             // Snapshot membership. Removals still take effect; additions wait.
@@ -186,7 +215,7 @@
     }
     const nativeAdd = EventTarget.prototype.addEventListener;
     const nativeRemove = EventTarget.prototype.removeEventListener;
-    for (const C of [Event, EventTarget]) {
+    for (const C of [Event, CustomEvent, EventTarget]) {
         for (const name of Object.getOwnPropertyNames(C.prototype)) {
             if (name === "constructor") continue;
             const descriptor = Object.getOwnPropertyDescriptor(C.prototype, name);

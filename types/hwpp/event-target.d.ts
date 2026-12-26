@@ -54,3 +54,12 @@ declare var EventTarget: {
     readonly prototype: EventTarget;
     new(): EventTarget;
 };
+interface CustomEventInit<T = unknown> extends EventInit { detail?: T; }
+interface CustomEvent<T = unknown> extends Event {
+    readonly detail: T;
+    initCustomEvent(type: string, bubbles?: boolean, cancelable?: boolean, detail?: T): void;
+}
+declare var CustomEvent: {
+    readonly prototype: CustomEvent;
+    new<T = unknown>(type: string, init?: CustomEventInit<T>): CustomEvent<T>;
+};

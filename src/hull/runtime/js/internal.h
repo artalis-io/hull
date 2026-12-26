@@ -512,6 +512,13 @@ void hl_js_run_session_switch(HlJS *js);
 /* 1 when run @p tag held a transaction across a wait (above, or
  * hl_js_run_yield_check): its continuations resume without continuing it. */
 int hl_js_run_tag_failed(const HlJS *js, uint64_t tag);
+
+#ifdef HL_ENABLE_EVENT_TARGET
+typedef struct HlJsEventOwner {
+    uint64_t tag;
+    struct HlJsEventOwner *next, **link;
+} HlJsEventOwner;
+#endif
 /* Fail run @p tag outright: its pending and later promise jobs are dropped
  * unrun. For an app.main test.runMain gave up on (runtime.c). */
 void hl_js_run_tag_abandon(HlJS *js, uint64_t tag);
@@ -726,5 +733,12 @@ static inline int hl_js_opt_bool(JSContext *ctx, JSValueConst obj,
     JS_FreeValue(ctx, v);
     return b;
 }
+
+#ifdef HL_ENABLE_TEXT_ENCODER
+int hl_js_install_text_encoder(JSContext *ctx);
+#endif
+#ifdef HL_ENABLE_TEXT_DECODER
+int hl_js_install_text_decoder(JSContext *ctx);
+#endif
 
 #endif /* HL_RUNTIME_JS_INTERNAL_H */
