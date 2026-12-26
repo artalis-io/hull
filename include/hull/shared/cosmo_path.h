@@ -32,6 +32,19 @@
  * An answer that would not fit is a failure (ENAMETOOLONG / ERANGE), never
  * the other spelling. Elsewhere both are the libc functions unchanged.
  *
+ * Upstream: jart/cosmopolitan#1557 (realpath() refuses C:/ paths and answers
+ * drive-less, unlike open() and 4.0.2).
+ * Scope: cosmo builds only (the Makefile force-includes this header under
+ * COSMO), and only on a Windows host at run time; on every other host, and in
+ * every native build, the libc pair is used unchanged.
+ * Remove when: a cosmocc release (as the Makefile pins it) in which, on
+ * Windows, realpath() and getcwd() of a relative path answer the
+ * drive-qualified /C/... spelling and realpath() accepts C:/x and C:\x - the
+ * issue's repro passes, built with -DHL_COSMO_PATH_NO_WRAP. Then drop this
+ * header and its `-include` from the Makefile, and check that the cosmocc
+ * Windows E2E (blob.init, `hull build`, the TypeScript pipeline) still passes
+ * without it.
+ *
  * Define HL_COSMO_PATH_NO_WRAP to compile a file against the raw libc pair. */
 #ifndef HULL_SHARED_COSMO_PATH_H
 #define HULL_SHARED_COSMO_PATH_H

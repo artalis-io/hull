@@ -836,7 +836,16 @@ static const char **build_shell_argv(const char *shell, const char *driver,
          * of busybox's $(...) pipe: out2=$(mktemper) came back empty and every
          * fat compile failed ("can't create : nonexistent directory"). 4.0.2
          * parents were not affected. Measured on Windows 11, both mktemper
-         * versions; upstream jart/cosmopolitan#1559. */
+         * versions.
+         * Upstream: jart/cosmopolitan#1559. Scope: a cosmo hull on a Windows
+         * host running the cosmocc driver through busybox (the only route to
+         * here, hl_tool_cosmo_shell); the two variables mean nothing to the
+         * native busybox, so unsetting them has no other effect. Remove when a
+         * cosmocc release (as the Makefile pins it) passes the issue's repro -
+         * a spawner built with that cosmocc, busybox sh -c, and a cosmo APE in
+         * $(...) captures the APE's output - and the Windows source build's
+         * "builds + runs an app" job and the cosmocc Windows E2E's `hull build`
+         * steps pass without the unset. */
         argv[i++] = "unset _COSMO_FDS_V2 _COSMO_FDS; "
                     "D=$(printf '%s' \"$1\" | tr '\\\\' /); mkdir -p \"$D\"; "
                     "export TMPDIR=\"$D\" TMP=\"$D\" TEMP=\"$D\"; shift; "

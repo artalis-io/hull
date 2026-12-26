@@ -24,9 +24,10 @@ release-artifact layout).
     reports failure. When that fails it runs cosmo's `closefrom()`, then the bounded loop it used
     before. cosmo's own fallback stops at the soft `RLIMIT_NOFILE`, which would let descriptors
     above it reach the child (audit 50).
-  - With cosmocc 5.1.0 on Windows, an assembly file given to the gcc driver fails: the driver
-    starts `as` and `as` dies with SIGSYS, giving no message and a random exit status. Run
-    directly, `as` works. On cosmo builds, WAMR's native-call stub is now preprocessed by the
+  - With cosmocc 5.0.0 and 5.1.0 on Windows, an x86_64 assembly file compiled through the
+    driver goes through `tlscc` and writes no valid object, exiting with an arbitrary status and
+    no message (jart/cosmopolitan#1560). gcc without `tlscc`, and `as` run directly, work. On
+    cosmo builds, WAMR's native-call stub is now preprocessed by the
     driver (`-E`) and assembled by calling `x86_64-linux-cosmo-as` / `aarch64-linux-cosmo-as`
     with the flags the drivers pass. It is the only assembly file Hull builds.
   - On Windows, 5.x makes `/` the system drive's root: `getcwd()` and `realpath()` of a relative
@@ -262,6 +263,56 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **The jart/cosmopolitan#1558 check** (`scripts/check_cosmo_tls_flags.sh`) has two halves.
+  - The gate on a linked hull (`image IMAGE REFERENCE`) checks IDENTITY. Every `__get_tls_*`
+    helper, and Hull's slow path, must match, instruction for instruction, a reference image
+    linked from `cosmo_tls_flags.c` (`tests/cosmo/tls_flags_reference.c`). Before, it only checked
+    that each helper's first instruction was `pushfq`.
+  - The upstream report finds the toolchain's helpers by symbol in `libcosmo.a` and analyses them
+    as shipped, independently of Hull's. It runs whether or not the gate passed.
+  - The analysis follows each helper's control flow and fails closed. It reports "unrecognised"
+    (never a pass, and "cannot establish", never "fixed", upstream) for any of these:
+    - an instruction it does not know, an indirect jump or call, or a relocated jump or call
+      (in an object file its target is not in the disassembly);
+    - a jump outside the function, or falling off the end;
+    - inside a `pushf` bracket, a push, pop or call, or a write to memory or `%rsp` (anything that
+      could change what `popf` loads);
+    - a helper the symbol table defines but the disassembly does not show.
+  - Identity is judged by exact addresses, never by objdump's nearest-label text.
+    - A call must reach the start of a compared function, or the slow path's weak
+      `__tls_foreign_slow`. A rip-relative operand must be exactly `__tls_foreign`, `__hostos` or
+      `__tls_index`. Anything else renders as unresolved and never matches.
+    - `tests/cosmo/check_tls_identity.sh` links three mutants of `cosmo_tls_flags.c` and requires
+      the gate to refuse each one: a call aimed one byte in, another data operand, and an extra
+      instruction.
+    - An independent review found that a call aimed one byte in passed as "exactly Hull's".
+  - Outside a bracket too, the analyser refuses a push or pop, a write to memory or `%rsp`, and a
+    relocation on anything but a rip-relative read. `push; ret` and a return-address overwrite were
+    judged "preserves".
+  - `xchg`, `xadd` and `cmpxchg`, which also write their source operand, are outside the accepted
+    set: `xaddq %rsp,%rax` moved the stack unseen.
+  - Mnemonics are matched whole, with an optional size suffix. A prefix match let the
+    `addr32 call` / `addr32 jmp` that objdump prints for a 0x67 prefix pass as `add`, so a call or
+    jump inside a pushf bracket was never followed and a clobbering helper was judged "preserves".
+    An unstripped prefix word is now unrecognised, as is `cmpxchg` (it matched `cmp`).
+  - Only the 64-bit `pushf` / `popf` open and close a bracket, since the depth counts 8-byte saves:
+    `pushfw; pushfq; ...; popfw; popfq` balanced the stack and wiped CF / ZF / SF. A `data16`
+    prefix is no longer dropped: AMD applies it to a near jump and truncates RIP.
+  - Only a plain `ret` is accepted (`ret $n` popped the caller's stack; `retw` jumped to a 16-bit
+    address), and a write to a segment register is refused (`%fs` / `%gs` move the TLS base).
+  - Absolute and segment-relative memory destinations count as memory writes, and every
+    `__get_tls_*` name is analysed, not only `__get_tls_r<reg>`.
+  - 29 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
+    its specific reason, including the shapes an independent review found it had accepted.
+  - `tests/cosmo/tls_flags_repro` is built twice in the cosmocc Windows E2E and run on Windows.
+    With Hull's helpers it must print `ok`; that is the override's regression test. With the
+    toolchain alone, its result is reported only when that build is shown to link upstream's
+    own helpers.
+  - Linux x86-64 runs the toolchain-only repro correctly (measured), so the behavioural check
+    runs on Windows.
+- Each of the four cosmocc 5.x workarounds (jart/cosmopolitan#1557, #1558, #1559, #1560) now
+  records its upstream issue, its scope and a removal criterion that needs positive evidence of
+  upstream correctness, beside the code. A table in CLAUDE.md lists all four.
 - **The TLA+ models are checked in CI (Q4).** `make check-tla` (the models clean, every
   reachability predicate reached, every mutant caught; TLC pinned and SHA-256 verified) ran only by
   hand. `.github/workflows/tla.yml` runs it on every change to `docs/design/tla/`, its script or the
