@@ -1315,6 +1315,22 @@ READABLE_STREAM_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_
 ifeq ($(HL_ENABLE_READABLE_STREAM),1)
   CFLAGS += -DHL_ENABLE_READABLE_STREAM
 endif
+HL_ENABLE_READABLE_TEE ?= 0
+READABLE_TEE_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_READABLE_TEE)))
+ifeq ($(HL_ENABLE_READABLE_TEE),1)
+  ifneq ($(HL_ENABLE_READABLE_STREAM),1)
+    $(error ReadableStream.tee requires ReadableStream)
+  endif
+  CFLAGS += -DHL_ENABLE_READABLE_TEE
+endif
+HL_ENABLE_READABLE_ASYNC_ITERATION ?= 0
+READABLE_ASYNC_ITERATION_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_READABLE_ASYNC_ITERATION)))
+ifeq ($(HL_ENABLE_READABLE_ASYNC_ITERATION),1)
+  ifneq ($(HL_ENABLE_READABLE_STREAM),1)
+    $(error ReadableStream async iteration requires ReadableStream)
+  endif
+  CFLAGS += -DHL_ENABLE_READABLE_ASYNC_ITERATION
+endif
 HL_ENABLE_WRITABLE_STREAM ?= 0
 WRITABLE_STREAM_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_WRITABLE_STREAM)))
 ifeq ($(HL_ENABLE_WRITABLE_STREAM),1)
@@ -1327,6 +1343,39 @@ HL_ENABLE_QUEUING_STRATEGIES ?= 0
 QUEUING_STRATEGIES_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_QUEUING_STRATEGIES)))
 ifeq ($(HL_ENABLE_QUEUING_STRATEGIES),1)
   CFLAGS += -DHL_ENABLE_QUEUING_STRATEGIES
+endif
+HL_ENABLE_STREAM_PIPE_TO ?= 0
+STREAM_PIPE_TO_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_STREAM_PIPE_TO)))
+ifeq ($(HL_ENABLE_STREAM_PIPE_TO),1)
+  ifneq ($(HL_ENABLE_READABLE_STREAM),1)
+    $(error ReadableStream.pipeTo requires ReadableStream)
+  endif
+  ifneq ($(HL_ENABLE_WRITABLE_STREAM),1)
+    $(error ReadableStream.pipeTo requires WritableStream)
+  endif
+  ifneq ($(HL_ENABLE_ABORT_SIGNAL),1)
+    $(error ReadableStream.pipeTo requires AbortSignal)
+  endif
+  CFLAGS += -DHL_ENABLE_STREAM_PIPE_TO
+endif
+HL_ENABLE_TRANSFORM_STREAM ?= 0
+TRANSFORM_STREAM_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_TRANSFORM_STREAM)))
+ifeq ($(HL_ENABLE_TRANSFORM_STREAM),1)
+  ifneq ($(HL_ENABLE_READABLE_STREAM),1)
+    $(error TransformStream requires ReadableStream)
+  endif
+  ifneq ($(HL_ENABLE_WRITABLE_STREAM),1)
+    $(error TransformStream requires WritableStream)
+  endif
+  CFLAGS += -DHL_ENABLE_TRANSFORM_STREAM
+endif
+HL_ENABLE_STREAM_PIPE_THROUGH ?= 0
+STREAM_PIPE_THROUGH_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_STREAM_PIPE_THROUGH)))
+ifeq ($(HL_ENABLE_STREAM_PIPE_THROUGH),1)
+  ifneq ($(HL_ENABLE_STREAM_PIPE_TO),1)
+    $(error ReadableStream.pipeThrough requires pipeTo)
+  endif
+  CFLAGS += -DHL_ENABLE_STREAM_PIPE_THROUGH
 endif
 
 # JS runtime sources
@@ -1953,11 +2002,26 @@ endif
 ifneq ($(READABLE_STREAM_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/readable-stream.d.ts,$(TYPES_FILES))
 endif
+ifneq ($(READABLE_TEE_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/readable-tee.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(READABLE_ASYNC_ITERATION_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/readable-async-iteration.d.ts,$(TYPES_FILES))
+endif
 ifneq ($(WRITABLE_STREAM_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/writable-stream.d.ts,$(TYPES_FILES))
 endif
 ifneq ($(QUEUING_STRATEGIES_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/queuing-strategies.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(STREAM_PIPE_TO_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/stream-pipe-to.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(TRANSFORM_STREAM_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/transform-stream.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(STREAM_PIPE_THROUGH_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/stream-pipe-through.d.ts,$(TYPES_FILES))
 endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
@@ -2446,8 +2510,13 @@ BUILD_FINGERPRINT := \
   DOM_EXCEPTION=$(HL_ENABLE_DOM_EXCEPTION)|\
   ABORT_SIGNAL=$(HL_ENABLE_ABORT_SIGNAL)|\
   READABLE_STREAM=$(HL_ENABLE_READABLE_STREAM)|\
+  READABLE_TEE=$(HL_ENABLE_READABLE_TEE)|\
+  READABLE_ASYNC_ITERATION=$(HL_ENABLE_READABLE_ASYNC_ITERATION)|\
   WRITABLE_STREAM=$(HL_ENABLE_WRITABLE_STREAM)|\
   QUEUING_STRATEGIES=$(HL_ENABLE_QUEUING_STRATEGIES)|\
+  STREAM_PIPE_TO=$(HL_ENABLE_STREAM_PIPE_TO)|\
+  TRANSFORM_STREAM=$(HL_ENABLE_TRANSFORM_STREAM)|\
+  STREAM_PIPE_THROUGH=$(HL_ENABLE_STREAM_PIPE_THROUGH)|\
   HTTP_SERVER=$(HL_ENABLE_HTTP_SERVER)|\
   HTTP_CLIENT=$(HL_ENABLE_HTTP_CLIENT)|\
   DB=$(HL_ENABLE_DB)|\
@@ -3348,6 +3417,16 @@ ifeq ($(QUEUING_STRATEGIES_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/queuing_strategies_boot.h
 $(BUILDDIR)/queuing_strategies_boot.h: $(SRCDIR)/hull/runtime/js/queuing_strategies.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char queuing_strategies_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(STREAM_PIPE_TO_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/stream_pipe_to_boot.h
+$(BUILDDIR)/stream_pipe_to_boot.h: $(SRCDIR)/hull/runtime/js/stream_pipe_to.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char stream_pipe_to_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(TRANSFORM_STREAM_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/transform_stream_boot.h
+$(BUILDDIR)/transform_stream_boot.h: $(SRCDIR)/hull/runtime/js/transform_stream.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char transform_stream_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 
 # JS runtime sources

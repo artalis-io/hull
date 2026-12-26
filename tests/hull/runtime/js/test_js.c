@@ -21445,6 +21445,72 @@ UTEST(js_readable_owner, pending_cancel_settles_after_abandonment)
     hl_js_run_jobs(&js);
     EXPECT_EQ(eval_int("Number(settled && !rejected && !oldRan && cancelCalls===1)"), 1);
 }
+
+UTEST(js_readable_owner, foreign_live_run_cannot_invoke_source)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    ASSERT_EQ(eval_int(
+        "globalThis.pulls=0; globalThis.cancels=0;"
+        "globalThis.stream=new ReadableStream({"
+        " pull(c){pulls++;c.enqueue('x')},"
+        " cancel(){cancels++}},{highWaterMark:0}); 1"), 1);
+    hl_js_run_jobs(&js);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.readerDenied=false;globalThis.cancelDenied=false;"
+        "try{stream.getReader()}catch(e){readerDenied=e instanceof Error}"
+        "stream.cancel('foreign').catch(e=>{cancelDenied=e instanceof Error});1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(readerDenied && cancelDenied && "
+                       "pulls===0 && cancels===0 && !stream.locked)"), 1);
+    hl_js_run_tag_enter(&js, owner);
+    ASSERT_EQ(eval_int(
+        "globalThis.value='';stream.getReader().read().then(r=>value=r.value);1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(value==='x' && pulls===1 && cancels===0)"), 1);
+}
+
+UTEST(js_readable_owner, foreign_live_run_cannot_use_retained_reader)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    ASSERT_EQ(eval_int(
+        "globalThis.pulls=0;globalThis.stream=new ReadableStream({"
+        " pull(c){pulls++;c.enqueue('x')}},{highWaterMark:0});"
+        "globalThis.reader=stream.getReader();1"), 1);
+    hl_js_run_jobs(&js);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.denied=false;"
+        "reader.read().catch(e=>{denied=e instanceof Error});1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(denied && pulls===0)"), 1);
+    hl_js_run_tag_enter(&js, owner);
+    ASSERT_EQ(eval_int(
+        "globalThis.value='';reader.read().then(r=>value=r.value);1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(value==='x' && pulls===1)"), 1);
+}
+
+UTEST(js_readable_owner, foreign_run_cleans_abandoned_source_without_callback)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.cancels=0;globalThis.stream=new ReadableStream({"
+        " cancel(){cancels++}},{highWaterMark:0});1"), 1);
+    hl_js_run_jobs(&js);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    hl_js_run_tag_abandon(&js, owner);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.cleaned=false;stream.cancel('cleanup').then(()=>{cleaned=true});1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(cleaned && cancels===0 && !stream.locked)"), 1);
+}
 #endif
 
 UTEST_MAIN();
