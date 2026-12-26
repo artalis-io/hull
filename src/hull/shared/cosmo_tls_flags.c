@@ -35,14 +35,19 @@
  * x86-64 (there the helper's flags do not reach the branch); macOS x86-64 not
  * measured. The override is linked on every host: it only adds the save and
  * restore.
- * Remove when BOTH of these say the toolchain is fixed, for the cosmocc the
- * Makefile pins (both run in CI on every cosmocc pin bump):
+ * Remove when BOTH of these give positive evidence that the toolchain is
+ * fixed, for the cosmocc the Makefile pins (both run in CI on every cosmocc pin
+ * bump):
  *  - `scripts/check_cosmo_tls_flags.sh upstream <toolchain>/libcosmo.a`
- *    reports that the toolchain's own helpers preserve EFLAGS (the cosmo CI
- *    job's "Upstream TLS helpers" step; it analyses upstream's archive members
- *    as shipped and never reads this file), and
+ *    shows that every one of the toolchain's own helpers preserves EFLAGS
+ *    (the cosmo CI job's "Upstream TLS helpers" step; it analyses upstream's
+ *    archive members as shipped and never reads this file). The analysis
+ *    fails closed: a helper it cannot judge is "unrecognised", which is not
+ *    a fix. And
  *  - the toolchain-only build of tests/cosmo/tls_flags_repro prints "ok" on
- *    Windows (cosmocc-windows-e2e.yml, "TLS helpers on Windows").
+ *    Windows (cosmocc-windows-e2e.yml, "TLS helpers on Windows"). On its own
+ *    this is only a failure no longer showing - the compiler may simply have
+ *    scheduled the code differently - so it never suffices alone.
  * Then delete this file, its Makefile lines (HL_COSMO_TLS_HELPERS and
  * COSMO_TLS_FLAGS_OBJ) and the image gate, keeping the upstream report.
  */

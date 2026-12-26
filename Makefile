@@ -3725,9 +3725,18 @@ $(BUILDDIR)/wamr_%.o: $(WAMR_DIR)/%.c | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(WAMR_CFLAGS) -c -o $@ $<
 # On cosmo, the invoker is preprocessed by the driver (-E) and assembled by
-# calling <arch>-linux-cosmo-as directly: with cosmocc 5.1.0 on Windows, the
-# gcc driver's own spawn of `as` dies with SIGSYS (no message, a random exit
-# status), while `as` run directly works. The flags are what the drivers pass.
+# calling <arch>-linux-cosmo-as directly. Upstream: jart/cosmopolitan#1560. With
+# cosmocc 5.0.0 and 5.1.0 on Windows, an x86_64 assembly file compiled through
+# the driver goes through tlscc and writes no valid object, exiting with an
+# arbitrary nonzero status and no message (0/10 under MSYS2; from PowerShell
+# tlscc wrote the object but returned a nonsense status). gcc without tlscc, -E,
+# and `as` run directly work. The flags are what the drivers pass. The stubs read
+# no TLS through %fs / %gs, so skipping tlscc loses no rewrite.
+# Scope: every cosmo build (both arches; aarch64 is not affected, and the direct
+# route is the same work). Remove when a cosmocc release (as the Makefile pins
+# it) passes #1560's repro on Windows - valid objects and exit 0 for
+# `x86_64-unknown-cosmo-cc -c t.s` and `-c t.S`, under MSYS2 and PowerShell -
+# and the Windows source build passes compiling this stub through the driver.
 COSMO_AS_FLAGS_x86_64  := --64
 COSMO_AS_FLAGS_aarch64 := -EL -mabi=lp64
 # cosmo_invoke ARCH SRC OBJ

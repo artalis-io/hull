@@ -24,9 +24,10 @@ release-artifact layout).
     reports failure. When that fails it runs cosmo's `closefrom()`, then the bounded loop it used
     before. cosmo's own fallback stops at the soft `RLIMIT_NOFILE`, which would let descriptors
     above it reach the child (audit 50).
-  - With cosmocc 5.1.0 on Windows, an assembly file given to the gcc driver fails: the driver
-    starts `as` and `as` dies with SIGSYS, giving no message and a random exit status. Run
-    directly, `as` works. On cosmo builds, WAMR's native-call stub is now preprocessed by the
+  - With cosmocc 5.0.0 and 5.1.0 on Windows, an x86_64 assembly file compiled through the
+    driver goes through `tlscc` and writes no valid object, exiting with an arbitrary status and
+    no message (jart/cosmopolitan#1560). gcc without `tlscc`, and `as` run directly, work. On
+    cosmo builds, WAMR's native-call stub is now preprocessed by the
     driver (`-E`) and assembled by calling `x86_64-linux-cosmo-as` / `aarch64-linux-cosmo-as`
     with the flags the drivers pass. It is the only assembly file Hull builds.
   - On Windows, 5.x makes `/` the system drive's root: `getcwd()` and `realpath()` of a relative
@@ -274,9 +275,14 @@ release-artifact layout).
     toolchain alone its result is reported as the upstream status.
   - Linux x86-64 runs the toolchain-only repro correctly (measured), so the behavioural check
     runs on Windows.
-- Each of the three cosmocc 5.x workarounds (jart/cosmopolitan#1557, #1558, #1559) now records
-  its upstream issue, its scope and its removal criterion beside the code. A table in
-  CLAUDE.md lists all three.
+- The analyser fails closed. An instruction it does not know, an indirect jump or call, a jump
+  outside the function, falling off the end, or a helper the symbol table defines but the
+  disassembly does not show is "unrecognised". That verdict is never a pass, and in the upstream
+  report it means "cannot establish", never "fixed". Four fixtures cover these cases, each checked
+  for its specific reason.
+- Each of the four cosmocc 5.x workarounds (jart/cosmopolitan#1557, #1558, #1559, #1560) now
+  records its upstream issue, its scope and a removal criterion that needs positive evidence of
+  upstream correctness, beside the code. A table in CLAUDE.md lists all four.
 - **The TLA+ models are checked in CI (Q4).** `make check-tla` (the models clean, every
   reachability predicate reached, every mutant caught; TLC pinned and SHA-256 verified) ran only by
   hand. `.github/workflows/tla.yml` runs it on every change to `docs/design/tla/`, its script or the
