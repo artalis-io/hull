@@ -51,6 +51,7 @@ on:
       - 'src/hull/shared/cosmo_tls_flags.c'
       - 'scripts/check_cosmo_tls_flags.sh'
       - 'tests/cosmo/tls_flags_repro/**'
+      - 'tests/cosmo/tls_flags_reference.c'
       - 'mk/fetch.mk'
       - 'tests/e2e_build_plugin_drive.c'
 
@@ -94,8 +95,9 @@ jobs:
       # jart/cosmopolitan#1558 on the host where it bites. The same repro twice:
       # with the toolchain alone (the upstream status: does cosmocc still
       # miscompile it?) and with Hull's flag-preserving helpers linked in (the
-      # regression test of the override). The toolchain-only image is checked
-      # to link upstream's own helpers, so its Windows result is about them.
+      # regression test of the override, gated here by identity with Hull's
+      # helpers). The toolchain-only image counts only if it links helpers that
+      # are not Hull's, so its Windows result is about upstream's.
       - name: Build the TLS flag repros (toolchain alone, and with Hull's override)
         run: |
           mkdir -p trepro
@@ -103,10 +105,20 @@ jobs:
           cosmocc -std=c11 -O2 -o trepro/tls_upstream.com $r/charge.c $r/main.c
           defs=; [ -x /opt/cosmo/bin/tlscc ] && defs=-DHL_COSMO_TLS_HELPERS
           cosmocc -std=c11 -O2 $defs -o trepro/tls_hull.com $r/charge.c $r/main.c src/hull/shared/cosmo_tls_flags.c
-          sh scripts/check_cosmo_tls_flags.sh image trepro/tls_hull.com.dbg
-          echo "--- toolchain-only image (expected to fail while #1558 is open):"
-          sh scripts/check_cosmo_tls_flags.sh image trepro/tls_upstream.com.dbg || true
-          rm -f trepro/*.dbg trepro/*.aarch64.elf
+          [ -n "$defs" ] && x86_64-unknown-cosmo-cc -O2 $defs -o trepro/ref.com tests/cosmo/tls_flags_reference.c src/hull/shared/cosmo_tls_flags.c
+          sh scripts/check_cosmo_tls_flags.sh image trepro/tls_hull.com.dbg trepro/ref.com.dbg
+          # The toolchain-only image counts as evidence about upstream only if
+          # it links helpers and they are NOT Hull's. The marker carries that
+          # to the Windows job, which reports a result only when it is there.
+          # (exit 1 = the helpers are not Hull's; 2 = the check could not run.)
+          up_rc=0; sh scripts/check_cosmo_tls_flags.sh image trepro/tls_upstream.com.dbg trepro/ref.com.dbg >/dev/null 2>&1 || up_rc=$?
+          if x86_64-linux-cosmo-nm trepro/tls_upstream.com.dbg | grep -q ' T __get_tls_r' && [ "$up_rc" -eq 1 ]; then
+            echo "toolchain-only repro links upstream's own TLS helpers" > trepro/upstream-helpers-linked
+            cat trepro/upstream-helpers-linked
+          else
+            echo "toolchain-only repro does not link upstream TLS helpers: its Windows result is no evidence"
+          fi
+          rm -f trepro/*.dbg trepro/*.aarch64.elf trepro/ref.com
       - uses: actions/upload-artifact@v4
         with:
           name: tls-flags-repro
@@ -201,6 +213,10 @@ jobs:
             MISCOMPILED) echo "FAIL the repro miscompiles WITH Hull's override (src/hull/shared/cosmo_tls_flags.c)"; exit 1 ;;
             *) echo "FAIL the override repro printed no verdict"; exit 1 ;;
           esac
+          if [ ! -f trepro/upstream-helpers-linked ]; then
+            echo "::warning::the toolchain-only #1558 repro does not link upstream's TLS helpers, so it says nothing about upstream"
+            exit 0
+          fi
           up_out=$(./trepro/tls_upstream.com 2>&1 || true); printf '%s\n' "$up_out"
           case "$(verdict "$up_out")" in
             MISCOMPILED) echo "upstream: jart/cosmopolitan#1558 still reproduces with the toolchain alone: keep the override" ;;

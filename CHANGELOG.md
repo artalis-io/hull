@@ -263,23 +263,29 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
-- **The jart/cosmopolitan#1558 check** (`scripts/check_cosmo_tls_flags.sh`):
-  - It now follows each `__get_tls_*` helper's control flow. On every path, nothing that writes
-    EFLAGS, and no call, may run outside a `pushf` / `popf` bracket. Before, it only checked that
-    the first instruction was `pushfq`.
-  - Its upstream report finds the toolchain's helpers by symbol in `libcosmo.a` and analyses
-    them as shipped. It runs whether or not the image gate passed.
-  - Fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser itself.
+- **The jart/cosmopolitan#1558 check** (`scripts/check_cosmo_tls_flags.sh`) has two halves.
+  - The gate on a linked hull (`image IMAGE REFERENCE`) checks IDENTITY. Every `__get_tls_*`
+    helper, and Hull's slow path, must match, instruction for instruction, a reference image
+    linked from `cosmo_tls_flags.c` (`tests/cosmo/tls_flags_reference.c`). Before, it only checked
+    that each helper's first instruction was `pushfq`.
+  - The upstream report finds the toolchain's helpers by symbol in `libcosmo.a` and analyses them
+    as shipped, independently of Hull's. It runs whether or not the gate passed.
+  - The analysis follows each helper's control flow and fails closed. It reports "unrecognised"
+    (never a pass, and "cannot establish", never "fixed", upstream) for any of these:
+    - an instruction it does not know, an indirect jump or call, or a relocated jump or call
+      (in an object file its target is not in the disassembly);
+    - a jump outside the function, or falling off the end;
+    - inside a `pushf` bracket, a push, pop or call, or a write to memory or `%rsp` (anything that
+      could change what `popf` loads);
+    - a helper the symbol table defines but the disassembly does not show.
+  - 16 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
+    its specific reason, including the shapes an independent review found it had accepted.
   - `tests/cosmo/tls_flags_repro` is built twice in the cosmocc Windows E2E and run on Windows.
     With Hull's helpers it must print `ok`; that is the override's regression test. With the
-    toolchain alone its result is reported as the upstream status.
+    toolchain alone, its result is reported only when that build is shown to link upstream's
+    own helpers.
   - Linux x86-64 runs the toolchain-only repro correctly (measured), so the behavioural check
     runs on Windows.
-- The analyser fails closed. An instruction it does not know, an indirect jump or call, a jump
-  outside the function, falling off the end, or a helper the symbol table defines but the
-  disassembly does not show is "unrecognised". That verdict is never a pass, and in the upstream
-  report it means "cannot establish", never "fixed". Four fixtures cover these cases, each checked
-  for its specific reason.
 - Each of the four cosmocc 5.x workarounds (jart/cosmopolitan#1557, #1558, #1559, #1560) now
   records its upstream issue, its scope and a removal criterion that needs positive evidence of
   upstream correctness, beside the code. A table in CLAUDE.md lists all four.

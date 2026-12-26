@@ -2583,16 +2583,23 @@ jobs:
         run: make CC=cosmocc
 
       # cosmocc 5.x's TLS helpers clobber EFLAGS (jart/cosmopolitan#1558). The
-      # gate: the linked hull and the platform archive apps link against carry
-      # Hull's flag-preserving helpers (src/hull/shared/cosmo_tls_flags.c),
-      # judged by a control-flow analysis of the helpers as linked. The
-      # analyser's own fixtures run first.
+      # gate: the linked hull's helpers are exactly Hull's flag-preserving ones
+      # (src/hull/shared/cosmo_tls_flags.c, compared with a reference image
+      # linked from them), and the platform archive apps link against carries
+      # them. The strict analyser's own fixtures run first.
       - name: TLS helper analyser self-test (cosmocc 5.x)
         run: sh scripts/check_cosmo_tls_flags.sh selftest tests/cosmo/tls_flags_fixtures
 
       - name: TLS helpers preserve EFLAGS (cosmocc 5.x)
         run: |
-          sh scripts/check_cosmo_tls_flags.sh image build/hull.com.dbg
+          # The reference: Hull's helpers linked on their own, every one kept.
+          # Only a toolchain with tlscc has helpers to compare; without it the
+          # image has none and the gate passes before reading the reference.
+          if [ -x /opt/cosmo/bin/tlscc ]; then
+            x86_64-unknown-cosmo-cc -O2 -DHL_COSMO_TLS_HELPERS -o build/tls_flags_ref.com \
+              tests/cosmo/tls_flags_reference.c src/hull/shared/cosmo_tls_flags.c
+          fi
+          sh scripts/check_cosmo_tls_flags.sh image build/hull.com.dbg build/tls_flags_ref.com.dbg
           if [ -x /opt/cosmo/bin/tlscc ]; then
             x86_64-linux-cosmo-nm build/libhull_platform.x86_64-cosmo.a | grep -q ' T __get_tls_rax$' \
               || { echo "platform archive lacks the TLS helper override" >&2; exit 1; }

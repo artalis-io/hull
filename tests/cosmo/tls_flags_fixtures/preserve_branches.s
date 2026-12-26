@@ -1,5 +1,5 @@
 # PRESERVES: every path from the pushfq to a ret restores the flags first, and
-# the flag-writing tests run inside the bracket (Hull's override has this shape).
+# the flag-writing tests run inside the bracket (the shape of Hull's fast path).
 	.text
 	.globl __get_tls_rax
 __get_tls_rax:
@@ -8,11 +8,11 @@ __get_tls_rax:
 	jne 1f
 	test $0xc,%eax
 	jne 2f
+	mov %fs:0x30,%rax
 	popfq
 	ret
-1:	call 3f
+1:	cmp $0,%eax
 	popfq
 	ret
 2:	popfq
 	ret
-3:	ret

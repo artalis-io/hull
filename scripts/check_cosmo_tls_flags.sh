@@ -10,39 +10,54 @@
 # (src/hull/shared/cosmo_tls_flags.c).
 #
 # Usage:
-#   check_cosmo_tls_flags.sh image IMAGE
-#       GATE. Every __get_tls_<reg> the linked IMAGE (the x86_64 ELF cosmocc
-#       leaves beside an APE, <out>.com.dbg, or an object) defines must
-#       preserve EFLAGS. An image with no helpers (cosmocc 4.0.2) passes.
+#   check_cosmo_tls_flags.sh image IMAGE REFERENCE
+#       GATE. IMAGE (the x86_64 ELF cosmocc leaves beside an APE,
+#       <out>.com.dbg) must link exactly Hull's helpers: every __get_tls_<reg>
+#       it defines, and hl_cosmo_get_tls_slow, must be instruction for
+#       instruction (addresses normalised) the same-named function in
+#       REFERENCE, an image linked from tests/cosmo/tls_flags_reference.c and
+#       cosmo_tls_flags.c. Identity, not analysis: Hull's slow path saves and
+#       calls inside its pushf bracket, which the strict analyser below rightly
+#       refuses to judge. An IMAGE with no helpers (cosmocc 4.0.2) passes.
 #   check_cosmo_tls_flags.sh upstream LIBCOSMO_A
 #       REPORT on the toolchain's OWN helpers, independently of Hull's: the
 #       archive members defining __get_tls_* are found by symbol and analysed
-#       as shipped; Hull's replacement is never read. Exit 0 with a verdict
-#       line ("still clobbers EFLAGS" / "preserve EFLAGS"), 2 when the helpers
-#       cannot be found or analysed.
+#       as shipped; Hull's replacement is never read. "fixed" (a NOTE) only
+#       when every helper is shown to preserve EFLAGS; "clobbers" when one is
+#       shown to; exit 2 ("cannot establish") when any is unrecognised.
 #   check_cosmo_tls_flags.sh selftest FIXTURE_DIR
-#       Assembles tests/cosmo/tls_flags_fixtures/*.s (preserve_* must pass,
-#       unknown_* must be judged unrecognised - the fail-closed cases -
-#       clobber_* must fail) and checks the analyser gets every one right.
+#       Assembles tests/cosmo/tls_flags_fixtures/*.s (preserve_* must be shown
+#       to preserve, clobber_* to clobber, unknown_* must be judged
+#       unrecognised for the reason on their `# EXPECT:` line) and checks every
+#       helper of every fixture is judged as expected.
 #
-# The analysis follows each helper's control flow from its entry - fall
-# through, both arms of a conditional jump, a jmp's target, stopping at ret -
-# tracking how many pushf are open at each instruction. A helper preserves
-# EFLAGS when, on every path, nothing that writes the flags (or a call, which
-# may) runs with no pushf open, and every ret is reached with none open. Two
-# paths reaching one instruction at different depths, or a jump out of the
-# function, count as clobbering. The verdict errs towards "clobbers", which
-# keeps the override.
+# The analysis (upstream, selftest) follows each helper's control flow from
+# its entry - fall through, both arms of a conditional jump, a jmp's target,
+# stopping at ret - tracking how many pushf are open at each instruction, and
+# FAILS CLOSED:
+#  - every instruction must be known: one that leaves EFLAGS alone (moves,
+#    lea, push / pop, nop, xchg, cmov / set / jcc, call / ret / jmp, endbr,
+#    sign extensions) or a known flag writer; anything else is unrecognised;
+#  - with no pushf open, a flag writer or a call clobbers;
+#  - with a pushf open, nothing may touch what popf will load: a push / pop,
+#    a call, a write to memory, or a write to %rsp is unrecognised (only test /
+#    cmp / bt may name memory, which they only read);
+#  - an indirect jmp / call, a jmp / jcc / call carrying a relocation (its
+#    target is not in this disassembly), a jump outside the function, falling
+#    off the end, popf with none open, ret with one open, two depths meeting at
+#    one instruction, an empty function, or a helper the symbol table defines
+#    that the disassembly does not show: unrecognised or clobbers, never
+#    preserves.
+# "unrecognised" is never evidence: not a pass, not a fix.
 #
 # The behavioural half of the upstream check is tests/cosmo/tls_flags_repro,
 # built with the toolchain alone and run on Windows by cosmocc-windows-e2e.yml.
+# Removal of the override needs BOTH positive signals: this script's
+# `upstream` mode shows every shipped helper preserving EFLAGS, AND the
+# toolchain-only repro prints ok on Windows (the repro alone is not enough).
+# See CLAUDE.md "cosmocc 5.x workarounds".
 #
-# Removal of the override: both upstream signals say fixed - this script's
-# `upstream` mode reports the toolchain's helpers preserve EFLAGS, AND the
-# toolchain-only repro passes on Windows. See CLAUDE.md "cosmocc 5.x
-# workarounds".
-#
-# OBJDUMP / NM / AR override the binutils (default: the x86_64-linux-cosmo-*
+# OBJDUMP / NM / AR / AS override the binutils (default: the x86_64-linux-cosmo-*
 # tools cosmocc ships). SPDX-License-Identifier: AGPL-3.0-or-later
 set -eu
 
@@ -50,19 +65,17 @@ od=${OBJDUMP:-x86_64-linux-cosmo-objdump}
 nm=${NM:-x86_64-linux-cosmo-nm}
 ar=${AR:-x86_64-linux-cosmo-ar}
 
-need() { command -v "$1" >/dev/null 2>&1 || { echo "check_cosmo_tls_flags: $1 not found (set OBJDUMP / NM / AR)" >&2; exit 2; }; }
+need() { command -v "$1" >/dev/null 2>&1 || { echo "check_cosmo_tls_flags: $1 not found (set OBJDUMP / NM / AR / AS)" >&2; exit 2; }; }
+
+HELPER_RE='^__get_tls_r[a-z0-9]+$'
+
+# defined FILE: the __get_tls_* helpers FILE defines (strong or weak).
+defined() { "$nm" "$1" 2>/dev/null | awk -v re="$HELPER_RE" '$(NF-1) ~ /^[TtWw]$/ && $NF ~ re { print $NF }' | sort -u; }
 
 # analyse FILE: one line per __get_tls_* function: "<name> preserves",
 # "<name> clobbers <reason>" or "<name> unrecognised <reason>".
-#
-# Fails closed: every instruction must be one the analyser KNOWS - either one
-# known to leave EFLAGS alone (moves, lea, push / pop, nop, xchg, cmov / set /
-# jcc, which only read them, call / ret / jmp, endbr, sign extensions) or a
-# known flag writer. Anything else, an indirect jmp / call, a jump to an
-# address that is not an instruction of the function, or an empty function is
-# "unrecognised": never a "preserves" verdict, whatever its position.
 analyse() {
-    "$od" -d --no-show-raw-insn "$1" | awk '
+    "$od" -dr --no-show-raw-insn "$1" | awk '
     function hexv(s,   i, c, v) { v = 0; s = tolower(s)
         for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1)); if (!c) return -1; v = v * 16 + c - 1 }
         return v }
@@ -70,49 +83,69 @@ analyse() {
         return m ~ /^(mov[bwlqd]?|movabs[bwlq]?|movz[bwlq][bwlq]|movzx|movs[bwlq][bwlq]|movsx|movsxd|movdq[au]|movap[sd]|movup[sd]|lea[wlq]?|push[wlq]?|pop[wlq]?|nop[wlq]?|xchg[bwlq]?|cmov[a-z]+|set[a-z]+|ret[wlqn]?|call[lq]?|jmp[lq]?|j[a-z]+|endbr(32|64)|cltq|cqto|cltd|cwtl|cbtw|cwtd|bswap[lq]?)$/ }
     function writes_flags(m) {
         return m ~ /^(test|cmp|add|sub|and|or|xor|inc|dec|neg|adc|sbb|sh[lr]|sa[lr]|ro[lr]|rc[lr]|bt|imul|mul|idiv|div|sahf|cmpxchg|xadd|lzcnt|tzcnt|popcnt|bs[fr]|clc|stc|cmc|cld|std|u?comis|aa[adms]|da[as]|scas|cmps|bextr|blsi|blsr|blsmsk|adcx|adox|ptest|vptest|kortest|ktest)/ }
+    function read_only(m) { return m ~ /^(test|cmp|bt)[bwlq]?$/ }
+    # The operands that are written: the last one (AT&T), both for xchg.
+    function dests(ops, m,   i, c, lvl, last, first, k) {
+        lvl = 0; k = 0; last = 1; first = ""
+        for (i = 1; i <= length(ops); i++) { c = substr(ops, i, 1)
+            if (c == "(") lvl++; else if (c == ")") lvl--
+            else if (c == "," && lvl == 0) { k++; if (k == 1) first = substr(ops, 1, i - 1); last = i + 1 } }
+        D1 = substr(ops, last); D2 = (m ~ /^xchg/ && k > 0) ? first : ""
+    }
+    function touches_frame(d) { return d ~ /\(/ || d ~ /^%(rsp|esp|sp|spl)$/ }
     function finish(   q, qh, d, i, m, why, nx, t) {
         if (fn == "") return
         why = ""; kind = "clobbers"
         if (n == 0) { print fn, "unrecognised no instructions"; fn = ""; return }
-        qh = 1; q = 1; Q[1] = 1; D[1] = 0
+        qh = 1; q = 1; Q[1] = 1; DEP[1] = 0
         while (qh <= q && why == "") {
-            i = Q[qh++]; d = D[i]
+            i = Q[qh++]; d = DEP[i]
             m = M[i]
             if (m ~ /^pushf[wlq]?$/) d++
             else if (m ~ /^popf[wlq]?$/) { d--; if (d < 0) why = "popf without pushf at " A[i] }
             else if (IND[i]) { why = "indirect " m " at " A[i]; kind = "unrecognised" }
-            else if (writes_flags(m)) { if (d == 0) why = m " at " A[i] " with no pushf open" }
-            else if (!no_flags(m)) { why = "instruction " m " at " A[i]; kind = "unrecognised" }
-            else if (d == 0 && m ~ /^call/) why = "call at " A[i] " with no pushf open"
+            else if (m ~ /^(j|call)/ && REL[i]) { why = "relocated " m " at " A[i] " (its target is not in this disassembly)"; kind = "unrecognised" }
+            else if (!writes_flags(m) && !no_flags(m)) { why = "instruction " m " at " A[i]; kind = "unrecognised" }
+            else if (d == 0) {
+                if (writes_flags(m)) why = m " at " A[i] " with no pushf open"
+                else if (m ~ /^call/) why = "call at " A[i] " with no pushf open"
+            } else {
+                dests(OPS[i], m)
+                if (m ~ /^(push|pop|call)/) { why = m " at " A[i] " inside a pushf bracket"; kind = "unrecognised" }
+                else if (!read_only(m) && m !~ /^(j|ret|nop|endbr)/ && (touches_frame(D1) || (D2 != "" && touches_frame(D2)))) {
+                    why = m " writing " (touches_frame(D1) ? D1 : D2) " at " A[i] " inside a pushf bracket"; kind = "unrecognised" }
+            }
             if (why != "") break
             if (m ~ /^ret/) { if (d != 0) why = "ret at " A[i] " with " d " pushf open"; continue }
-            nx = ""
             if (m ~ /^j/) {
                 t = T[i]
                 if (!(t in IDX)) { why = "jump to " (t < 0 ? "an unparsed target" : "an address outside the function") " at " A[i]; kind = "unrecognised"; break }
                 nx = IDX[t]
-                if (nx in D) { if (D[nx] != d) why = "depth conflict at " A[nx] } else { D[nx] = d; Q[++q] = nx }
+                if (nx in DEP) { if (DEP[nx] != d) { why = "depth conflict at " A[nx]; kind = "unrecognised" } } else { DEP[nx] = d; Q[++q] = nx }
                 if (m ~ /^jmp/) continue
             }
             if (why != "") break
             if (i + 1 > n) { why = "falls off the end after " A[i]; kind = "unrecognised"; break }
             nx = i + 1
-            if (nx in D) { if (D[nx] != d) why = "depth conflict at " A[nx] } else { D[nx] = d; Q[++q] = nx }
+            if (nx in DEP) { if (DEP[nx] != d) { why = "depth conflict at " A[nx]; kind = "unrecognised" } } else { DEP[nx] = d; Q[++q] = nx }
         }
         print fn, (why == "" ? "preserves" : kind " " why)
-        fn = ""; delete M; delete A; delete T; delete IDX; delete D; delete Q; delete IND; n = 0
+        fn = ""; delete M; delete A; delete T; delete IDX; delete DEP; delete Q; delete IND; delete REL; delete OPS; n = 0
     }
     /^[0-9a-f]+ <[^>]+>:$/ {
         finish(); name = $2; gsub(/[<>:]/, "", name)
         fn = (name ~ /^__get_tls_r[a-z0-9]+$/) ? name : ""
         n = 0; next }
+    # A relocation line belongs to the instruction before it.
+    fn != "" && /^[ \t]+[0-9a-f]+: R_/ { if (n > 0) REL[n] = 1; next }
     fn != "" && /^ *[0-9a-f]+:\t/ {
-        split($0, p, "\t"); a = p[1]; gsub(/[ :]/, "", a)
-        ins = p[length(p)]
+        np = split($0, p, "\t"); a = p[1]; gsub(/[ :]/, "", a)
+        ins = p[np]; sub(/[ \t]*#.*$/, "", ins)
         # Drop prefixes so the mnemonic is the instruction itself.
         while (ins ~ /^(lock|rep|repz|repnz|repe|repne|notrack|bnd|data16|cs|ds|ss|es|fs|gs) /) sub(/^[a-z0-9]+ /, "", ins)
-        split(ins, w, /[ \t]+/); m = w[1]
-        n++; M[n] = m; A[n] = a; IDX[hexv(a)] = n
+        nw = split(ins, w, /[ \t]+/); m = w[1]
+        ops = ins; sub(/^[^ \t]+[ \t]*/, "", ops)
+        n++; M[n] = m; A[n] = a; IDX[hexv(a)] = n; OPS[n] = ops; REL[n] = 0
         IND[n] = (m ~ /^(j|call)/ && w[2] ~ /^\*/) ? 1 : 0
         if (m ~ /^j/ && w[2] ~ /^[0-9a-f]+$/) T[n] = hexv(w[2]); else if (m ~ /^j/) T[n] = -1
         next }
@@ -120,8 +153,56 @@ analyse() {
     END { finish() }'
 }
 
-# defined FILE: the __get_tls_* helpers FILE defines, by symbol table.
-defined() { "$nm" "$1" 2>/dev/null | awk '$(NF-1) ~ /^[Tt]$/ && $NF ~ /^__get_tls_r[a-z0-9]+$/ { print $NF }' | sort -u; }
+# signatures FILE: "<function>\t<normalised instruction>" for every helper
+# (and Hull's slow path) in a LINKED image: addresses dropped, rip-relative
+# operands and call targets named by symbol, branch targets as the index of
+# the instruction they reach within the function. Functions are found by the
+# ADDRESS the symbol table gives them, not by objdump's label: objdump names an
+# address after one symbol only (Hull's slow path starts at the global
+# __privileged_start, so it is printed under that name).
+signatures() {
+    "$nm" "$1" 2>/dev/null | awk '$(NF-1) ~ /^[TtWw]$/ && $NF ~ /^(__get_tls_r[a-z0-9]+|hl_cosmo_get_tls_slow)$/ { print $1, $NF }' > "$tmp/map"
+    # The slow path calls the WEAK __tls_foreign_slow; in an image that does
+    # not link it (no dlopen) the call resolves to address 0. That is the same
+    # code, so a call to 0 reads as that symbol - only when it is undefined.
+    tfs=0; "$nm" "$1" 2>/dev/null | awk '$(NF-1) ~ /^[TtWw]$/ && $NF == "__tls_foreign_slow" { f = 1 } END { exit !f }' && tfs=1
+    "$od" -d --no-show-raw-insn "$1" | awk -v map="$tmp/map" -v tfs="$tfs" '
+    function hexv(s,   i, c, v) { v = 0; s = tolower(s)
+        for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1)); if (!c) return -1; v = v * 16 + c - 1 }
+        return v }
+    function flush(   i, t) {
+        if (fn == "") return
+        if (n == 0) print fn "\t<empty>"
+        for (i = 1; i <= n; i++) {
+            t = TXT[i]
+            if (TGT[i] != "") t = t " @" ((hexv(TGT[i]) in IDX) ? IDX[hexv(TGT[i])] : "outside")
+            print fn "\t" t
+        }
+        fn = ""; n = 0; delete TXT; delete TGT; delete IDX
+    }
+    BEGIN { while ((getline line < map) > 0) { split(line, f, " "); NAMEAT[hexv(f[1])] = f[2] } }
+    /^[0-9a-f]+ <[^>]+>:$/ {
+        flush(); at = hexv($1)
+        fn = (at in NAMEAT) ? NAMEAT[at] : ""
+        next }
+    fn != "" && /^ *[0-9a-f]+:\t/ {
+        np = split($0, p, "\t"); a = p[1]; gsub(/[ :]/, "", a)
+        ins = p[np]; sym = ""
+        if (match(ins, /# [0-9a-f]+ <[^>]+>/)) { sym = substr(ins, RSTART, RLENGTH); sub(/^# [0-9a-f]+ /, "", sym) }
+        sub(/[ \t]*#.*$/, "", ins)
+        if (sym != "") gsub(/-?0x[0-9a-f]+\(%rip\)/, sym "(%rip)", ins)
+        n++; IDX[hexv(a)] = n; TGT[n] = ""
+        nw = split(ins, w, /[ \t]+/)
+        if (w[1] ~ /^j/ && w[2] ~ /^[0-9a-f]+$/) { TGT[n] = w[2]; ins = w[1] }
+        else if (w[1] ~ /^call/ && w[2] ~ /^[0-9a-f]+$/) {
+            if (hexv(w[2]) == 0 && tfs == 0) ins = w[1] " <__tls_foreign_slow>"
+            else { s = ins; sub(/^[^<]*/, "", s); sub(/\+0x[0-9a-f]+>/, ">", s); ins = w[1] " " s } }
+        gsub(/[ \t]+/, " ", ins)
+        TXT[n] = ins
+        next }
+    /^$/ { flush() }
+    END { flush() }'
+}
 
 # A helper the symbol table defines but the disassembly did not show cannot be
 # judged, so it is unrecognised (fail closed).
@@ -135,32 +216,46 @@ with_coverage() { # FILE, analysis
 mode=${1:-}
 case $mode in
 image)
-    img=${2:?usage: check_cosmo_tls_flags.sh image IMAGE}
+    img=${2:?usage: check_cosmo_tls_flags.sh image IMAGE REFERENCE}
+    ref=${3:?usage: check_cosmo_tls_flags.sh image IMAGE REFERENCE}
     need "$od"; need "$nm"
     [ -f "$img" ] || { echo "check_cosmo_tls_flags: $img: no such file" >&2; exit 2; }
-    out=$(with_coverage "$img" "$(analyse "$img")")
-    if [ -z "$out" ]; then
+    helpers=$(defined "$img")
+    if [ -z "$helpers" ]; then
         echo "check_cosmo_tls_flags: $img defines no __get_tls_* helpers (pre-5.x toolchain): ok"
         exit 0
     fi
-    bad=$(printf '%s\n' "$out" | grep -v ' preserves$' || true)
-    count=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
+    [ -f "$ref" ] || { echo "check_cosmo_tls_flags: reference $ref: no such file" >&2; exit 2; }
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/tlsimg.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    signatures "$img" > "$tmp/img"
+    signatures "$ref" > "$tmp/ref"
+    bad=""
+    for f in $helpers hl_cosmo_get_tls_slow; do
+        grep "^$f	" "$tmp/img" > "$tmp/i" || true
+        grep "^$f	" "$tmp/ref" > "$tmp/r" || true
+        if [ ! -s "$tmp/r" ]; then bad="$bad
+  $f: not in the reference image (is REFERENCE linked from tls_flags_reference.c?)"
+        elif [ ! -s "$tmp/i" ]; then bad="$bad
+  $f: defined but not found in the disassembly"
+        elif ! cmp -s "$tmp/i" "$tmp/r"; then bad="$bad
+  $f: differs from Hull's helper: $(diff "$tmp/r" "$tmp/i" | grep '^[<>]' | head -2 | tr '\t\n' '  ')"
+        fi
+    done
     if [ -n "$bad" ]; then
-        echo "check_cosmo_tls_flags: FAIL: $img links TLS helpers not shown to preserve EFLAGS:" >&2
-        printf '%s\n' "$bad" | sed 's/^/  /' >&2
+        echo "check_cosmo_tls_flags: FAIL: $img does not link exactly Hull's flag-preserving TLS helpers:$bad" >&2
         echo "  (jart/cosmopolitan#1558; Hull's override is src/hull/shared/cosmo_tls_flags.c -" >&2
-        echo "   was it compiled with HL_COSMO_TLS_HELPERS and linked ahead of libcosmo?" >&2
-        echo "   An 'unrecognised' helper is one the analyser cannot judge, never a pass.)" >&2
+        echo "   was it compiled with HL_COSMO_TLS_HELPERS and linked ahead of libcosmo?)" >&2
         exit 1
     fi
-    echo "check_cosmo_tls_flags: $img: all $count __get_tls_* helpers shown to preserve EFLAGS: ok"
+    echo "check_cosmo_tls_flags: $img: all $(printf '%s\n' $helpers | wc -l | tr -d ' ') __get_tls_* helpers and the slow path are exactly Hull's: ok"
     ;;
 upstream)
     lib=${2:?usage: check_cosmo_tls_flags.sh upstream LIBCOSMO_A}
     need "$od"; need "$nm"; need "$ar"
     [ -f "$lib" ] || { echo "check_cosmo_tls_flags: $lib: no such file" >&2; exit 2; }
     # The members that DEFINE the helpers, by symbol: whatever upstream names them.
-    members=$("$nm" -A "$lib" 2>/dev/null | awk '$(NF-1) == "T" && $NF ~ /^__get_tls_r[a-z0-9]+$/ { split($1, p, ":"); print p[2] }' | sort -u)
+    members=$("$nm" -A "$lib" 2>/dev/null | awk -v re="$HELPER_RE" '$(NF-1) ~ /^[TW]$/ && $NF ~ re { split($1, p, ":"); print p[2] }' | sort -u)
     if [ -z "$members" ]; then
         if [ -x "$(dirname "$lib")/../../bin/tlscc" ]; then
             echo "check_cosmo_tls_flags: upstream: CANNOT ESTABLISH: $lib defines no __get_tls_* helper but the toolchain has tlscc" >&2
@@ -214,27 +309,33 @@ selftest)
         "$as" -o "$tmp/$b.o" "$s"
         v=$(with_coverage "$tmp/$b.o" "$(analyse "$tmp/$b.o")")
         ran=$((ran + 1))
-        case "$b:$v" in
-            preserve_*:*" preserves") printf '  ok    %-22s %s\n' "$b" "$v" ;;
-            clobber_*:*" clobbers "*) printf '  ok    %-22s %s\n' "$b" "$v" ;;
-            unknown_*:*" unrecognised "*)
-                # The reason must be the one the fixture is built for, so an
-                # unrelated "unrecognised" cannot pass it.
-                want=$(sed -n 's/^# EXPECT: //p' "$s")
-                if [ -n "$want" ] && printf '%s' "$v" | grep -q -- "$want"; then
-                    printf '  ok    %-22s %s\n' "$b" "$v"
-                else
-                    printf '  FAIL  %-22s %s (expected: %s)\n' "$b" "$v" "${want:-<no EXPECT line>}"; fails=$((fails + 1))
-                fi ;;
-            *) printf '  FAIL  %-22s %s\n' "$b" "${v:-<no helper found>}"; fails=$((fails + 1)) ;;
-        esac
+        want=$(sed -n 's/^# EXPECT: //p' "$s")
+        ok=1
+        [ -n "$v" ] || ok=0
+        # Every helper of the fixture must be judged as its name says.
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            case "$b" in
+                preserve_*) case "$line" in *" preserves") ;; *) ok=0 ;; esac ;;
+                clobber_*)  case "$line" in *" clobbers "*) ;; *) ok=0 ;; esac ;;
+                unknown_*)  case "$line" in *" unrecognised "*) [ -n "$want" ] && printf '%s' "$line" | grep -q -- "$want" || ok=0 ;; *) ok=0 ;; esac ;;
+                *) ok=0 ;;
+            esac
+        done <<EOF
+$v
+EOF
+        if [ "$ok" -eq 1 ]; then
+            printf '  ok    %-26s %s\n' "$b" "$(printf '%s' "$v" | tr '\n' ';')"
+        else
+            printf '  FAIL  %-26s %s%s\n' "$b" "${v:-<no helper found>}" "${want:+ (expected: $want)}"; fails=$((fails + 1))
+        fi
     done
     [ "$ran" -gt 0 ] || { echo "check_cosmo_tls_flags: selftest: no fixtures in $dir" >&2; exit 2; }
     [ "$fails" -eq 0 ] || { echo "check_cosmo_tls_flags: selftest: $fails of $ran fixtures misjudged" >&2; exit 1; }
     echo "check_cosmo_tls_flags: selftest: all $ran fixtures judged correctly"
     ;;
 *)
-    echo "usage: check_cosmo_tls_flags.sh image IMAGE | upstream LIBCOSMO_A | selftest FIXTURE_DIR" >&2
+    echo "usage: check_cosmo_tls_flags.sh image IMAGE REFERENCE | upstream LIBCOSMO_A | selftest FIXTURE_DIR" >&2
     exit 2
     ;;
 esac
