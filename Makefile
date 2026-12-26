@@ -97,6 +97,18 @@ CFLAGS  += -Werror=cast-qual
 ifdef COSMO
 CFLAGS  += -include include/hull/shared/cosmo_path.h
 endif
+# cosmocc 5.x rewrites x86_64 TLS loads into calls to libcosmo helpers that
+# clobber EFLAGS, so a branch GCC scheduled across one goes the wrong way
+# (jart/cosmopolitan#1558). src/hull/shared/cosmo_tls_flags.c defines
+# flag-preserving replacements; it is live only when the toolchain has tlscc
+# (5.x), and a 4.0.2 build compiles it empty. scripts/check_cosmo_tls_flags.sh
+# checks the linked binary.
+ifdef COSMO
+COSMO_TLSCC := $(wildcard $(dir $(shell command -v $(CC) 2>/dev/null))tlscc)
+ifneq ($(COSMO_TLSCC),)
+CFLAGS  += -DHL_COSMO_TLS_HELPERS
+endif
+endif
 LDFLAGS :=
 
 # Header-dependency tracking. -MMD writes a sibling .d file listing every
@@ -1259,6 +1271,14 @@ CAP_OBJS += $(TYPE_CHECK_OBJ)
 # platform gap 4). libc + termios; rides CAP_OBJS like host.
 STDIN_SECRET_OBJ := $(BUILDDIR)/stdin_secret.o
 CAP_OBJS += $(STDIN_SECRET_OBJ)
+# cosmo_tls_flags: the flag-preserving cosmocc 5.x TLS helpers (see the
+# HL_COSMO_TLS_HELPERS probe above). Cosmo only; rides CAP_OBJS so the platform
+# lib carries it and every app link resolves the helpers to it, never to
+# libcosmo's tlsasm.o.
+ifdef COSMO
+COSMO_TLS_FLAGS_OBJ := $(BUILDDIR)/cosmo_tls_flags.o
+CAP_OBJS += $(COSMO_TLS_FLAGS_OBJ)
+endif
 CAP_TOOL_OBJ := $(BUILDDIR)/cap_tool.o
 # cap/test.c is the in-process HTTP test harness - depends on KlRouter
 # and the rest of Keel's request/response machinery. Server-only.
@@ -3654,6 +3674,9 @@ $(TYPE_CHECK_OBJ): $(SRCDIR)/hull/shared/type_check.c $(INCDIR)/hull/shared/type
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 $(STDIN_SECRET_OBJ): $(SRCDIR)/hull/shared/stdin_secret.c $(INCDIR)/hull/shared/stdin_secret.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
+$(BUILDDIR)/cosmo_tls_flags.o: $(SRCDIR)/hull/shared/cosmo_tls_flags.c | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 $(GENERATION_OBJ): $(SRCDIR)/hull/shared/generation.c $(INCDIR)/hull/shared/generation.h $(INCDIR)/hull/vfs.h | $(BUILDDIR)

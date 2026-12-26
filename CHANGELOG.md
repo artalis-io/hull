@@ -40,6 +40,22 @@ release-artifact layout).
     which does not exist (4.0.2 mapped it to the Windows temp directory), so the build
     pipeline's generation file now goes under `$TMPDIR`, `$TEMP` or `$TMP` (a `C:/` value
     counts) before `/tmp`.
+  - On x86_64, 5.x rewrites every thread-local load into a call to a libcosmo helper
+    (`__get_tls_<reg>`) that changes the CPU flags, while GCC still treats the load as leaving
+    them alone. A branch the compiler scheduled across one went the wrong way
+    (jart/cosmopolitan#1558). In Hull this hit the fs charge and the JS binding dispatcher, so on
+    Windows every `fs.*` and `blob.*` call failed as over its instruction budget. Cosmo builds now
+    link `src/hull/shared/cosmo_tls_flags.c`: the same helpers, saving and restoring the flags,
+    which replace libcosmo's in the hull binary, the platform archives and every app linked
+    against them. The cosmo CI job checks the linked binary with
+    `scripts/check_cosmo_tls_flags.sh`, which also reports once the toolchain's own helpers are
+    safe and the override can go.
+  - On Windows, a 5.x program passes its descriptor table to a child in `_COSMO_FDS_V2`. The
+    bundled busybox is not a cosmo program and passes the variable on, so the cosmo programs the
+    cosmocc driver runs under busybox used hull's descriptors instead of their own. The driver's
+    `out2=$(mktemper)` came back empty, and every `hull build` failed with "can't create :
+    nonexistent directory". The busybox command that runs the driver now unsets `_COSMO_FDS_V2`
+    and `_COSMO_FDS` first.
   - The release's trimmed `hull-cosmocc` bundle also drops 5.x's new `lib/tinylinux/` variant.
     Its objects are symlinks into the dropped `optlinux/`, and the trim refuses a dangling link.
     The bundle is 421 MB, from 1372 MB extracted.

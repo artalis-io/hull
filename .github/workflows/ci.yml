@@ -2582,6 +2582,18 @@ jobs:
       - name: Build hull
         run: make CC=cosmocc
 
+      # cosmocc 5.x's TLS helpers clobber EFLAGS (jart/cosmopolitan#1558):
+      # the linked hull and the platform archive apps link against must
+      # carry Hull's flag-preserving ones (src/hull/shared/cosmo_tls_flags.c).
+      - name: TLS helpers preserve EFLAGS (cosmocc 5.x)
+        run: |
+          sh scripts/check_cosmo_tls_flags.sh build/hull.com.dbg \
+            /opt/cosmo/x86_64-linux-cosmo/lib/libcosmo.a
+          if [ -x /opt/cosmo/bin/tlscc ]; then
+            x86_64-linux-cosmo-nm build/libhull_platform.x86_64-cosmo.a | grep -q ' T __get_tls_rax$' \
+              || { echo "platform archive lacks the TLS helper override" >&2; exit 1; }
+          fi
+
       - name: Hardening summary (cosmocc)
         run: make CC=cosmocc hardening
 
