@@ -61,6 +61,13 @@ cd "$(dirname "$0")/.."
 
 MAKE="${MAKE:-make}"
 BASE_VARS="${KEEL_FLAGS_VARS:-}"
+# Hermetic: run as `make check-keel-flags`, this script inherits the outer
+# make's MAKEFLAGS and the alignment it exported for recursive makes
+# (HL_KEEL_ALLOC_*, mk/vendor/keel.mk). With those set every dry run below
+# reused the outer make's answer and never asked Keel, so the alignment query
+# - the thing the MAKEFLAGS=n leg tests - did not run at all.
+unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL \
+      HL_KEEL_ALLOC_FOR_CC HL_KEEL_ALLOC_VALUE HL_KEEL_ALLOC_INCDIR
 FAILED=0
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/keelflags.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
