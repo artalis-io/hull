@@ -2476,18 +2476,21 @@ exactly `cosmocc`, a parse-time hook runs `scripts/cosmo_fat_repair.sh` over
 deletes any orphan so the ordinary rules rebuild both halves. In steady state it
 is a no-op. Its blast radius is gated by `make check-cosmo-fat-repair`.
 
-**cosmocc 5.x workarounds.** Two toolchain bugs are worked around in Hull, each
-removable once upstream fixes it. (1) On x86_64 the driver's `tlscc` pass turns
-every thread-local load into a call to a libcosmo helper (`__get_tls_<reg>`)
-that clobbers EFLAGS, while GCC keeps flags live across the load
-(jart/cosmopolitan#1558): `src/hull/shared/cosmo_tls_flags.c` defines the same
-helpers with the flags saved (compiled live only when the toolchain has
-`tlscc`; it rides `CAP_OBJS`, so the platform archives carry it), and the cosmo
-CI job runs `scripts/check_cosmo_tls_flags.sh` on the linked hull, which also
-says when the toolchain's own helpers have become safe. (2) On Windows a 5.x
-parent's `_COSMO_FDS_V2` passes through the native busybox to the cosmo
-programs the driver runs, which then write to hull's stdout
-(jart/cosmopolitan#1559): `build_shell_argv` (`cap/tool.c`) unsets it first.
+**cosmocc 5.x workarounds.** Three toolchain bugs are worked around in Hull.
+Each is removable once a cosmocc release that the Makefile pins fixes it, and the
+removal criterion is written beside the code. Measured with cosmocc 5.1.0.
+
+| Upstream | Bug | Scope | Hull's workaround | How CI tells it is fixed | Remove when |
+|---|---|---|---|---|---|
+| jart/cosmopolitan#1557 | On Windows, `realpath()` / `getcwd()` answer drive-less (`/msys64/x`), and `realpath()` refuses `C:/x` | cosmo builds, Windows host at run time | `include/hull/shared/cosmo_path.h`, force-included under COSMO | Not automated: the issue's repro, built with `-DHL_COSMO_PATH_NO_WRAP` | The repro passes; then the cosmocc Windows E2E (blob.init, `hull build`, TypeScript) passes without the header |
+| jart/cosmopolitan#1558 | `tlscc`'s `__get_tls_<reg>` clobbers EFLAGS, which GCC keeps live across the TLS load (x86_64) | x86_64 half of a 5.x cosmo build. Miscompiles on Windows; Linux x86-64 measured correct; macOS x86-64 not measured | `src/hull/shared/cosmo_tls_flags.c` (live only when the toolchain has `tlscc`; rides `CAP_OBJS`, so the platform archives carry it). Gated by `scripts/check_cosmo_tls_flags.sh image` on the linked hull, and by the override repro on Windows | Two independent signals that never read Hull's replacement: `check_cosmo_tls_flags.sh upstream` (control-flow analysis of the toolchain's own `libcosmo.a` helpers, cosmo CI job), and `tests/cosmo/tls_flags_repro` built with the toolchain alone and run on Windows (cosmocc-windows-e2e.yml) | Both signals say fixed |
+| jart/cosmopolitan#1559 | A 5.x parent's `_COSMO_FDS_V2` passes through the native busybox to cosmo grandchildren, which then write to the parent's stdout | cosmo hull on Windows, running the cosmocc driver through busybox | `build_shell_argv` (`cap/tool.c`) unsets `_COSMO_FDS_V2` / `_COSMO_FDS` | Not automated: the issue's spawner repro | The repro passes; then the Windows source build's app job and the cosmocc Windows E2E pass without the unset |
+
+Not reported upstream (it needs a report first): on Windows, the gcc driver's
+`as` dies with SIGSYS. WAMR's stub, the one assembly file, is preprocessed and
+assembled by calling `x86_64-linux-cosmo-as` / `aarch64-linux-cosmo-as`
+directly. Adapting to 5.x API changes (the renamed archivers, `closefrom()`
+returning void, `/tmp` read as `C:\tmp`) is not a workaround and stays.
 
 **hull build with cosmo:**
 - `build.lua` detects `is_cosmo = cc:find("cosmocc")`

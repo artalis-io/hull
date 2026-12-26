@@ -24,12 +24,27 @@
  *
  * The bodies mirror cosmocc 5.1.0's tlsasm.o instruction for instruction
  * (pushfq / popfq added). They are written so tlscc's textual match
- * ("%fs:0, %<reg>") never sees them. Remove this file once a cosmocc
- * release fixes #1558; scripts/check_cosmo_tls_flags.sh detects both
- * the bug and the fix.
+ * ("%fs:0, %<reg>") never sees them.
  *
- * Only a cosmocc 5.x x86_64 compile defines HL_COSMO_TLS_HELPERS (the
- * Makefile probes the toolchain for tlscc); 4.0.2 has no such helpers.
+ * Upstream: jart/cosmopolitan#1558 (tlscc's __get_tls_<reg> clobbers EFLAGS).
+ * Scope: the x86_64 half of a cosmo build whose toolchain has tlscc (5.x).
+ * Only a cosmocc 5.x x86_64 compile defines HL_COSMO_TLS_HELPERS (the Makefile
+ * probes the toolchain for tlscc); 4.0.2 has no such helpers and this file
+ * compiles empty, as it does for aarch64. Measured 2026-12-26 with the repro
+ * in tests/cosmo/tls_flags_repro: miscompiled on Windows 11, correct on Linux
+ * x86-64 (there the helper's flags do not reach the branch); macOS x86-64 not
+ * measured. The override is linked on every host: it only adds the save and
+ * restore.
+ * Remove when BOTH of these say the toolchain is fixed, for the cosmocc the
+ * Makefile pins (both run in CI on every cosmocc pin bump):
+ *  - `scripts/check_cosmo_tls_flags.sh upstream <toolchain>/libcosmo.a`
+ *    reports that the toolchain's own helpers preserve EFLAGS (the cosmo CI
+ *    job's "Upstream TLS helpers" step; it analyses upstream's archive members
+ *    as shipped and never reads this file), and
+ *  - the toolchain-only build of tests/cosmo/tls_flags_repro prints "ok" on
+ *    Windows (cosmocc-windows-e2e.yml, "TLS helpers on Windows").
+ * Then delete this file, its Makefile lines (HL_COSMO_TLS_HELPERS and
+ * COSMO_TLS_FLAGS_OBJ) and the image gate, keeping the upstream report.
  */
 #if defined(__COSMOPOLITAN__) && defined(__x86_64__) && defined(HL_COSMO_TLS_HELPERS)
 

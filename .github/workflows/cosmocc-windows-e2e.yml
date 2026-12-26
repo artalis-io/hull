@@ -46,6 +46,12 @@ on:
       - 'stdlib/cli/lua/hull/buildctx/**'
       - 'tests/hull/test_child_channel.c'
       - 'tests/hull/test_build_plugin.c'
+      # jart/cosmopolitan#1558: the override, its checker, the repro, and the
+      # cosmocc pin (a bump must re-run the Windows behaviour check).
+      - 'src/hull/shared/cosmo_tls_flags.c'
+      - 'scripts/check_cosmo_tls_flags.sh'
+      - 'tests/cosmo/tls_flags_repro/**'
+      - 'mk/fetch.mk'
       - 'tests/e2e_build_plugin_drive.c'
 
 permissions:
@@ -85,6 +91,26 @@ jobs:
         with:
           name: hull-cosmo-chan-tests
           path: chan/
+      # jart/cosmopolitan#1558 on the host where it bites. The same repro twice:
+      # with the toolchain alone (the upstream status: does cosmocc still
+      # miscompile it?) and with Hull's flag-preserving helpers linked in (the
+      # regression test of the override). The toolchain-only image is checked
+      # to link upstream's own helpers, so its Windows result is about them.
+      - name: Build the TLS flag repros (toolchain alone, and with Hull's override)
+        run: |
+          mkdir -p trepro
+          r=tests/cosmo/tls_flags_repro
+          cosmocc -std=c11 -O2 -o trepro/tls_upstream.com $r/charge.c $r/main.c
+          defs=; [ -x /opt/cosmo/bin/tlscc ] && defs=-DHL_COSMO_TLS_HELPERS
+          cosmocc -std=c11 -O2 $defs -o trepro/tls_hull.com $r/charge.c $r/main.c src/hull/shared/cosmo_tls_flags.c
+          sh scripts/check_cosmo_tls_flags.sh image trepro/tls_hull.com.dbg
+          echo "--- toolchain-only image (expected to fail while #1558 is open):"
+          sh scripts/check_cosmo_tls_flags.sh image trepro/tls_upstream.com.dbg || true
+          rm -f trepro/*.dbg trepro/*.aarch64.elf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tls-flags-repro
+          path: trepro/
       # NOTE: a Linux-side "build the cosmo APE and run it here" isolation was
       # tried to classify the exit-256 (hull.json preload) bug, but this runner
       # environment corrupts the system ELF loader once cosmocc is installed
@@ -140,6 +166,10 @@ jobs:
         with:
           name: hull-cosmocc-tar
           path: btar
+      - uses: actions/download-artifact@v4
+        with:
+          name: tls-flags-repro
+          path: trepro
 
       - name: Install the bundle to %USERPROFILE%\.hull\tools\cosmocc
         shell: pwsh
@@ -153,6 +183,30 @@ jobs:
           Write-Host "cosmocc : $(Test-Path "$dest\bin\cosmocc")"
           Write-Host "busybox : $(Test-Path "$dest\bin\busybox.exe")"
           .\hull-cosmo.exe version
+
+      # jart/cosmopolitan#1558. The verdict is the printed line, never the exit
+      # status (a cosmo APE's status is unusable from a POSIX shell on Windows).
+      # With Hull's helpers the repro must be correct: that is the override's
+      # regression test. With the toolchain alone it is reported: MISCOMPILED
+      # means #1558 is still open; ok means upstream fixed it, and together
+      # with the cosmo CI job's upstream analysis the override can go.
+      - name: TLS helpers on Windows (jart/cosmopolitan#1558)
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          verdict() { printf '%s\n' "$1" | tail -1 | tr -d '\r'; }
+          hull_out=$(./trepro/tls_hull.com 2>&1 || true); printf '%s\n' "$hull_out"
+          case "$(verdict "$hull_out")" in
+            ok) echo "PASS Hull's TLS helpers keep the branch right on Windows" ;;
+            MISCOMPILED) echo "FAIL the repro miscompiles WITH Hull's override (src/hull/shared/cosmo_tls_flags.c)"; exit 1 ;;
+            *) echo "FAIL the override repro printed no verdict"; exit 1 ;;
+          esac
+          up_out=$(./trepro/tls_upstream.com 2>&1 || true); printf '%s\n' "$up_out"
+          case "$(verdict "$up_out")" in
+            MISCOMPILED) echo "upstream: jart/cosmopolitan#1558 still reproduces with the toolchain alone: keep the override" ;;
+            ok) echo "::notice::the toolchain alone no longer miscompiles the #1558 repro on Windows; if the cosmo CI job's upstream analysis agrees, cosmo_tls_flags.c can go" ;;
+            *) echo "::warning::the toolchain-only #1558 repro printed no verdict" ;;
+          esac
 
       - name: Lua and JS database-open errors exit cleanly
         shell: bash

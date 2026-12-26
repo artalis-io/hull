@@ -262,6 +262,21 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **The jart/cosmopolitan#1558 check** (`scripts/check_cosmo_tls_flags.sh`):
+  - It now follows each `__get_tls_*` helper's control flow. On every path, nothing that writes
+    EFLAGS, and no call, may run outside a `pushf` / `popf` bracket. Before, it only checked that
+    the first instruction was `pushfq`.
+  - Its upstream report finds the toolchain's helpers by symbol in `libcosmo.a` and analyses
+    them as shipped. It runs whether or not the image gate passed.
+  - Fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser itself.
+  - `tests/cosmo/tls_flags_repro` is built twice in the cosmocc Windows E2E and run on Windows.
+    With Hull's helpers it must print `ok`; that is the override's regression test. With the
+    toolchain alone its result is reported as the upstream status.
+  - Linux x86-64 runs the toolchain-only repro correctly (measured), so the behavioural check
+    runs on Windows.
+- Each of the three cosmocc 5.x workarounds (jart/cosmopolitan#1557, #1558, #1559) now records
+  its upstream issue, its scope and its removal criterion beside the code. A table in
+  CLAUDE.md lists all three.
 - **The TLA+ models are checked in CI (Q4).** `make check-tla` (the models clean, every
   reachability predicate reached, every mutant caught; TLC pinned and SHA-256 verified) ran only by
   hand. `.github/workflows/tla.yml` runs it on every change to `docs/design/tla/`, its script or the

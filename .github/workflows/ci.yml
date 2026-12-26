@@ -2582,16 +2582,34 @@ jobs:
       - name: Build hull
         run: make CC=cosmocc
 
-      # cosmocc 5.x's TLS helpers clobber EFLAGS (jart/cosmopolitan#1558):
-      # the linked hull and the platform archive apps link against must
-      # carry Hull's flag-preserving ones (src/hull/shared/cosmo_tls_flags.c).
+      # cosmocc 5.x's TLS helpers clobber EFLAGS (jart/cosmopolitan#1558). The
+      # gate: the linked hull and the platform archive apps link against carry
+      # Hull's flag-preserving helpers (src/hull/shared/cosmo_tls_flags.c),
+      # judged by a control-flow analysis of the helpers as linked. The
+      # analyser's own fixtures run first.
+      - name: TLS helper analyser self-test (cosmocc 5.x)
+        run: sh scripts/check_cosmo_tls_flags.sh selftest tests/cosmo/tls_flags_fixtures
+
       - name: TLS helpers preserve EFLAGS (cosmocc 5.x)
         run: |
-          sh scripts/check_cosmo_tls_flags.sh build/hull.com.dbg \
-            /opt/cosmo/x86_64-linux-cosmo/lib/libcosmo.a
+          sh scripts/check_cosmo_tls_flags.sh image build/hull.com.dbg
           if [ -x /opt/cosmo/bin/tlscc ]; then
             x86_64-linux-cosmo-nm build/libhull_platform.x86_64-cosmo.a | grep -q ' T __get_tls_rax$' \
               || { echo "platform archive lacks the TLS helper override" >&2; exit 1; }
+          fi
+
+      # Upstream status, from the toolchain's OWN helpers as shipped (Hull's
+      # replacement is never read). Reports, does not gate; runs even when the
+      # gate above failed. The behavioural half runs on Windows
+      # (cosmocc-windows-e2e.yml, tests/cosmo/tls_flags_repro).
+      - name: Upstream TLS helpers (jart/cosmopolitan#1558 status)
+        if: always()
+        run: |
+          out=$(sh scripts/check_cosmo_tls_flags.sh upstream /opt/cosmo/x86_64-linux-cosmo/lib/libcosmo.a) || {
+            echo "::warning::could not analyse the toolchain's TLS helpers (see the log)"; printf '%s\n' "$out"; exit 0; }
+          printf '%s\n' "$out"
+          if printf '%s' "$out" | grep -q 'upstream: NOTE:'; then
+            echo "::notice::cosmocc's own TLS helpers now preserve EFLAGS; check the Windows repro before removing cosmo_tls_flags.c"
           fi
 
       - name: Hardening summary (cosmocc)
