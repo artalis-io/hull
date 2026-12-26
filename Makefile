@@ -90,6 +90,25 @@ CFLAGS  += -Werror=unused-function -Werror=unused-variable
 # Vendored TUs compile with their own relaxed *_CFLAGS, so this is
 # Hull-source-only.
 CFLAGS  += -Werror=cast-qual
+# cosmocc 5.x answers getcwd() / realpath() on Windows in a drive-less
+# spelling (/msys64/x) the environment and the rest of Hull do not use
+# (/C/msys64/x), and realpath() refuses a C:/ path: this header gives every
+# Hull TU one drive-qualified spelling (no-op off Windows). See the header.
+ifdef COSMO
+CFLAGS  += -include include/hull/shared/cosmo_path.h
+endif
+# cosmocc 5.x rewrites x86_64 TLS loads into calls to libcosmo helpers that
+# clobber EFLAGS, so a branch GCC scheduled across one goes the wrong way
+# (jart/cosmopolitan#1558). src/hull/shared/cosmo_tls_flags.c defines
+# flag-preserving replacements; it is live only when the toolchain has tlscc
+# (5.x), and a 4.0.2 build compiles it empty. scripts/check_cosmo_tls_flags.sh
+# checks the linked binary.
+ifdef COSMO
+COSMO_TLSCC := $(wildcard $(dir $(shell command -v $(CC) 2>/dev/null))tlscc)
+ifneq ($(COSMO_TLSCC),)
+CFLAGS  += -DHL_COSMO_TLS_HELPERS
+endif
+endif
 LDFLAGS :=
 
 # Header-dependency tracking. -MMD writes a sibling .d file listing every
@@ -1252,6 +1271,14 @@ CAP_OBJS += $(TYPE_CHECK_OBJ)
 # platform gap 4). libc + termios; rides CAP_OBJS like host.
 STDIN_SECRET_OBJ := $(BUILDDIR)/stdin_secret.o
 CAP_OBJS += $(STDIN_SECRET_OBJ)
+# cosmo_tls_flags: the flag-preserving cosmocc 5.x TLS helpers (see the
+# HL_COSMO_TLS_HELPERS probe above). Cosmo only; rides CAP_OBJS so the platform
+# lib carries it and every app link resolves the helpers to it, never to
+# libcosmo's tlsasm.o.
+ifdef COSMO
+COSMO_TLS_FLAGS_OBJ := $(BUILDDIR)/cosmo_tls_flags.o
+CAP_OBJS += $(COSMO_TLS_FLAGS_OBJ)
+endif
 CAP_TOOL_OBJ := $(BUILDDIR)/cap_tool.o
 # cap/test.c is the in-process HTTP test harness - depends on KlRouter
 # and the rest of Keel's request/response machinery. Server-only.
@@ -3080,20 +3107,20 @@ platform-cosmo:
 	@rm -rf $(COSMO_STAGE) && mkdir -p $(COSMO_STAGE)
 	@echo "=== Building x86_64-cosmo platform ==="
 	$(MAKE) clean
-	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-unknown-cosmo-ar)
-	$(MAKE) platform CC=x86_64-unknown-cosmo-cc AR=x86_64-unknown-cosmo-ar
+	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-linux-cosmo-ar)
+	$(MAKE) platform CC=x86_64-unknown-cosmo-cc AR=x86_64-linux-cosmo-ar
 	cp $(BUILDDIR)/libhull_platform.a $(COSMO_STAGE)/libhull_platform.x86_64-cosmo.a
 	cp $(BUILDDIR)/platform_canary_hash $(COSMO_STAGE)/platform_canary_hash.x86_64-cosmo
 	@echo "=== Building aarch64-cosmo platform ==="
 	$(MAKE) clean
 	@# x86_64 on purpose, not a copy-paste slip: what is on disk here is what
 	@# the pass above built, and a clean must match the objects it removes.
-	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-unknown-cosmo-ar)
-	$(MAKE) platform CC=aarch64-unknown-cosmo-cc AR=aarch64-unknown-cosmo-ar
+	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-linux-cosmo-ar)
+	$(MAKE) platform CC=aarch64-unknown-cosmo-cc AR=aarch64-linux-cosmo-ar
 	cp $(BUILDDIR)/libhull_platform.a $(COSMO_STAGE)/libhull_platform.aarch64-cosmo.a
 	cp $(BUILDDIR)/platform_canary_hash $(COSMO_STAGE)/platform_canary_hash.aarch64-cosmo
 	$(MAKE) clean
-	$(call keel-clean,aarch64-unknown-cosmo-cc,aarch64-unknown-cosmo-ar)
+	$(call keel-clean,aarch64-unknown-cosmo-cc,aarch64-linux-cosmo-ar)
 	mkdir -p $(BUILDDIR)
 	cp $(COSMO_STAGE)/* $(BUILDDIR)/
 	echo "cosmocc" > $(BUILDDIR)/platform_cc
@@ -3649,6 +3676,9 @@ $(TYPE_CHECK_OBJ): $(SRCDIR)/hull/shared/type_check.c $(INCDIR)/hull/shared/type
 $(STDIN_SECRET_OBJ): $(SRCDIR)/hull/shared/stdin_secret.c $(INCDIR)/hull/shared/stdin_secret.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
+$(BUILDDIR)/cosmo_tls_flags.o: $(SRCDIR)/hull/shared/cosmo_tls_flags.c | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
 $(GENERATION_OBJ): $(SRCDIR)/hull/shared/generation.c $(INCDIR)/hull/shared/generation.h $(INCDIR)/hull/vfs.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
@@ -3694,11 +3724,25 @@ ifeq ($(HL_ENABLE_WASM),1)
 $(BUILDDIR)/wamr_%.o: $(WAMR_DIR)/%.c | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(WAMR_CFLAGS) -c -o $@ $<
+# On cosmo, the invoker is preprocessed by the driver (-E) and assembled by
+# calling <arch>-linux-cosmo-as directly: with cosmocc 5.1.0 on Windows, the
+# gcc driver's own spawn of `as` dies with SIGSYS (no message, a random exit
+# status), while `as` run directly works. The flags are what the drivers pass.
+COSMO_AS_FLAGS_x86_64  := --64
+COSMO_AS_FLAGS_aarch64 := -EL -mabi=lp64
+# cosmo_invoke ARCH SRC OBJ
+define cosmo_invoke
+	$(1)-unknown-cosmo-cc $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -MT $(3) -E -o $(basename $(3)).i $(2)
+	$(1)-linux-cosmo-as $(COSMO_AS_FLAGS_$(1)) -o $(3) $(basename $(3)).i
+endef
+WAMR_COSMO_ARCH := $(patsubst %-unknown-cosmo-cc,%,$(filter %-unknown-cosmo-cc,$(notdir $(CC))))
 $(WAMR_INVOKE_OBJ): $(WAMR_INVOKE_SRC) | $(BUILDDIR)
 ifeq ($(notdir $(CC)),cosmocc)
-	x86_64-unknown-cosmo-cc $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -c -o $@ $<
+	$(call cosmo_invoke,x86_64,$<,$@)
 	@mkdir -p $(BUILDDIR)/.aarch64
-	aarch64-unknown-cosmo-cc $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -c -o $(WAMR_INVOKE_OBJ_ARM64) $(WAMR_INVOKE_SRC_ARM64)
+	$(call cosmo_invoke,aarch64,$(WAMR_INVOKE_SRC_ARM64),$(WAMR_INVOKE_OBJ_ARM64))
+else ifneq ($(WAMR_COSMO_ARCH),)
+	$(call cosmo_invoke,$(WAMR_COSMO_ARCH),$<,$@)
 else
 	$(CC) $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -c -o $@ $<
 endif

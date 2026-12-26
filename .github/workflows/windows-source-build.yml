@@ -243,8 +243,8 @@ permissions:
 
 env:
   # Same pin as cosmocc-bbox-probe.yml / cosmocc-windows-e2e.yml. Keep in step.
-  COSMOCC_VERSION: 4.0.2
-  COSMOCC_SHA256: 85b8c37a406d862e656ad4ec14be9f6ce474c1b436b9615e91a55208aced3f44
+  COSMOCC_VERSION: 5.1.0
+  COSMOCC_SHA256: 5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69
   # busybox-w64: cosmocc's driver is a #!/bin/sh script that Windows cannot
   # execvp, so `hull build` reroutes it through busybox. Same pin as
   # release.yml's bundle producer.
@@ -506,7 +506,7 @@ jobs:
           # LAST - CLAUDE.md records it breaking on Keel's recursive .aarch64/
           # lookups.
           ar_name=""
-          for cand in ar x86_64-unknown-cosmo-ar aarch64-unknown-cosmo-ar cosmoar; do
+          for cand in ar x86_64-linux-cosmo-ar aarch64-linux-cosmo-ar cosmoar; do
             if p=$(command -v "$cand" 2>/dev/null); then
               ar_name=$cand; echo "  ar resolved: $cand -> $p"; break
             fi
@@ -1383,7 +1383,7 @@ jobs:
             */cosmo/bin/*) echo "FAIL make resolved to cosmocc's bundled APE make"; exit 1 ;;
           esac
           ar_name=""
-          for cand in ar x86_64-unknown-cosmo-ar aarch64-unknown-cosmo-ar cosmoar; do
+          for cand in ar x86_64-linux-cosmo-ar aarch64-linux-cosmo-ar cosmoar; do
             command -v "$cand" >/dev/null 2>&1 && { ar_name=$cand; break; }
           done
           [ -n "$ar_name" ] || { echo "FAIL no ar found"; exit 1; }

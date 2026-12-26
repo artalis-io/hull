@@ -136,10 +136,10 @@ cd hull
 
   # cosmocc, at the version and SHA-256 CI pins. Verify it: this is a compiler
   # toolchain fetched over the network.
-  curl -fsSLO https://cosmo.zip/pub/cosmocc/cosmocc-4.0.2.zip
-  echo "85b8c37a406d862e656ad4ec14be9f6ce474c1b436b9615e91a55208aced3f44  cosmocc-4.0.2.zip" \
+  curl -fsSLO https://cosmo.zip/pub/cosmocc/cosmocc-5.1.0.zip
+  echo "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69  cosmocc-5.1.0.zip" \
     | sha256sum -c
-  mkdir -p cosmo && tar -xpf cosmocc-4.0.2.zip -C cosmo
+  mkdir -p cosmo && tar -xpf cosmocc-5.1.0.zip -C cosmo
 
   # cosmo/bin LAST: it ships its own `make`, which must not shadow MSYS2's.
   export PATH="$PATH:$PWD/cosmo/bin"

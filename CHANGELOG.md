@@ -9,6 +9,56 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Changed
+- **Cosmopolitan builds use cosmocc 5.1.0** (from 4.0.2): GCC 16.2 and LLVM 23. This affects only
+  cosmo builds, in the Makefile (`make fetch-cosmocc`), the reproducible build container, the
+  release's `hull-cosmocc` bundle, and the Windows and probe workflows. Every pin is SHA-256
+  `5b315854...`, published by the GitHub release and served the same from cosmo.zip. These 5.x
+  changes reached Hull:
+  - The per-architecture archivers were renamed from `x86_64-unknown-cosmo-ar` /
+    `aarch64-unknown-cosmo-ar` to `x86_64-linux-cosmo-ar` / `aarch64-linux-cosmo-ar`. Hull's
+    `platform-cosmo` passes and the fat `libhull.a` use the new names. For a `CC=cosmocc` build,
+    Keel's fat-archive rule still names the old ones and Keel is vendored unchanged, so
+    `mk/vendor/keel.mk` puts two wrappers under the old names on that sub-make's PATH.
+  - `closefrom()` now returns `void` and is declared only under `_COSMO_SOURCE`. On a cosmo build,
+    the helper-process code (`shared/child_channel.c`) now calls `close_range()`, which still
+    reports failure. When that fails it runs cosmo's `closefrom()`, then the bounded loop it used
+    before. cosmo's own fallback stops at the soft `RLIMIT_NOFILE`, which would let descriptors
+    above it reach the child (audit 50).
+  - With cosmocc 5.1.0 on Windows, an assembly file given to the gcc driver fails: the driver
+    starts `as` and `as` dies with SIGSYS, giving no message and a random exit status. Run
+    directly, `as` works. On cosmo builds, WAMR's native-call stub is now preprocessed by the
+    driver (`-E`) and assembled by calling `x86_64-linux-cosmo-as` / `aarch64-linux-cosmo-as`
+    with the flags the drivers pass. It is the only assembly file Hull builds.
+  - On Windows, 5.x makes `/` the system drive's root: `getcwd()` and `realpath()` of a relative
+    path answer `/msys64/x`, where the environment (HOME, TEMP, PATH) and 4.0.2 say `/C/msys64/x`.
+    `realpath()` also refuses `C:/x` and reads `C:\x` as a relative name, though `open()` takes
+    both. Hull compares canonical paths in its tool and fs grants, so a Windows `hull build`
+    found no source next to `app.lua`, and the TypeScript pipeline could not make its temp
+    directory. Every cosmo-built file now force-includes `include/hull/shared/cosmo_path.h`:
+    inline `realpath()` / `getcwd()` wrappers that, on a Windows host only, take the DOS
+    spellings and answer the drive-qualified `/C/...` form. 5.x also reads `/tmp` as `C:\tmp`,
+    which does not exist (4.0.2 mapped it to the Windows temp directory), so the build
+    pipeline's generation file now goes under `$TMPDIR`, `$TEMP` or `$TMP` (a `C:/` value
+    counts) before `/tmp`.
+  - On x86_64, 5.x rewrites every thread-local load into a call to a libcosmo helper
+    (`__get_tls_<reg>`) that changes the CPU flags, while GCC still treats the load as leaving
+    them alone. A branch the compiler scheduled across one went the wrong way
+    (jart/cosmopolitan#1558). In Hull this hit the fs charge and the JS binding dispatcher, so on
+    Windows every `fs.*` and `blob.*` call failed as over its instruction budget. Cosmo builds now
+    link `src/hull/shared/cosmo_tls_flags.c`: the same helpers, saving and restoring the flags,
+    which replace libcosmo's in the hull binary, the platform archives and every app linked
+    against them. The cosmo CI job checks the linked binary with
+    `scripts/check_cosmo_tls_flags.sh`, which also reports once the toolchain's own helpers are
+    safe and the override can go.
+  - On Windows, a 5.x program passes its descriptor table to a child in `_COSMO_FDS_V2`. The
+    bundled busybox is not a cosmo program and passes the variable on, so the cosmo programs the
+    cosmocc driver runs under busybox used hull's descriptors instead of their own. The driver's
+    `out2=$(mktemper)` came back empty, and every `hull build` failed with "can't create :
+    nonexistent directory". The busybox command that runs the driver now unsets `_COSMO_FDS_V2`
+    and `_COSMO_FDS` first (jart/cosmopolitan#1559).
+  - The release's trimmed `hull-cosmocc` bundle also drops 5.x's new `lib/tinylinux/` variant.
+    Its objects are symlinks into the dropped `optlinux/`, and the trim refuses a dangling link.
+    The bundle is 421 MB, from 1372 MB extracted.
 - **Keel is pinned to main snapshot `4de163fa`** (from `82cc487d`), a signed commit the Keel
   maintainer qualified for Hull. It carries the fixes that were on Keel main but not on the old pin,
   among them the body-copy use-after-free fixed in Keel 3.6.5 (GHSA-569v) and the driving-frame

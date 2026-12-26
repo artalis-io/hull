@@ -2458,7 +2458,11 @@ make CC=cosmocc
 - Keel's Makefile detects the cosmo toolchain via `ifneq ($(findstring cosmo,$(CC)),)`
 - Sets `COSMO=1`: forces poll backend, omits `-fstack-protector-strong`
 - Sets `COSMO_FAT=1` only when `CC=cosmocc`: creates `.aarch64/libkeel.a` counterpart
-- Uses plain `ar` (not `cosmoar`. Cosmoar fails with recursive `.aarch64/` lookups)
+- Archives with the single-arch cosmo `ar`, never `cosmoar` (it fails with recursive `.aarch64/`
+  lookups). cosmocc 5.0 renamed those archivers to `x86_64-linux-cosmo-ar` /
+  `aarch64-linux-cosmo-ar`; Hull passes the new names as `AR` for the single-arch passes, and
+  for a `CC=cosmocc` build `mk/vendor/keel.mk` puts `build/keel-cosmo-ar/` on the sub-make's
+  PATH, two wrappers under the old `-unknown-cosmo-ar` names that Keel's fat rule still uses
 
 **Interrupted fat builds repair themselves.** Only the x86_64 half of each pair
 (`foo.o`, `libkeel.a`) is ever named as a make target - nothing names the
@@ -2471,6 +2475,19 @@ exactly `cosmocc`, a parse-time hook runs `scripts/cosmo_fat_repair.sh` over
 `build/libhull_platform.a` is deliberately single-arch even under cosmocc) and
 deletes any orphan so the ordinary rules rebuild both halves. In steady state it
 is a no-op. Its blast radius is gated by `make check-cosmo-fat-repair`.
+
+**cosmocc 5.x workarounds.** Two toolchain bugs are worked around in Hull, each
+removable once upstream fixes it. (1) On x86_64 the driver's `tlscc` pass turns
+every thread-local load into a call to a libcosmo helper (`__get_tls_<reg>`)
+that clobbers EFLAGS, while GCC keeps flags live across the load
+(jart/cosmopolitan#1558): `src/hull/shared/cosmo_tls_flags.c` defines the same
+helpers with the flags saved (compiled live only when the toolchain has
+`tlscc`; it rides `CAP_OBJS`, so the platform archives carry it), and the cosmo
+CI job runs `scripts/check_cosmo_tls_flags.sh` on the linked hull, which also
+says when the toolchain's own helpers have become safe. (2) On Windows a 5.x
+parent's `_COSMO_FDS_V2` passes through the native busybox to the cosmo
+programs the driver runs, which then write to hull's stdout
+(jart/cosmopolitan#1559): `build_shell_argv` (`cap/tool.c`) unsets it first.
 
 **hull build with cosmo:**
 - `build.lua` detects `is_cosmo = cc:find("cosmocc")`
@@ -2488,7 +2505,7 @@ make CC=cosmocc EMBED_PLATFORM=cosmo  # embeds both arch archives
 ### CI Configuration
 
 The Cosmo CI job in `.github/workflows/ci.yml`:
-1. Installs cosmocc 4.0.2 with `make fetch-cosmocc` (`mk/fetch.mk`): `cosmo.zip`, falling back to the
+1. Installs cosmocc 5.1.0 with `make fetch-cosmocc` (`mk/fetch.mk`): `cosmo.zip`, falling back to the
    upstream GitHub release, the zip's SHA-256 pinned either way. The Windows workflows fetch the same
    pinned zip from the GitHub release first, `cosmo.zip` second (#850); the hermetic job bakes it into its image.
 2. `make platform-cosmo`. Builds both arch platform archives
