@@ -26,6 +26,11 @@ set -eu
 cd "$(dirname "$0")/.."
 
 GATE="sh tests/check_keel_flag_propagation.sh"
+# Probes C and D change the environment the gate sees, so start from none of
+# the outer make's (the gate clears them too; this keeps the probes honest
+# even if it ever stops).
+unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL \
+      HL_KEEL_ALLOC_FOR_CC HL_KEEL_ALLOC_VALUE HL_KEEL_ALLOC_INCDIR
 HULL_MK="mk/vendor/keel.mk"
 KEEL_MK="vendor/keel/Makefile"
 FAILED=0

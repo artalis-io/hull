@@ -27,6 +27,8 @@ set -eu
 cd "$(dirname "$0")/.."
 
 MAKE="${MAKE:-make}"
+# Hermetic, as check_keel_flag_propagation.sh: no outer make's flags.
+unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL
 FAILED=0
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/ccprobe.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
