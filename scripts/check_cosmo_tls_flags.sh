@@ -67,7 +67,7 @@ ar=${AR:-x86_64-linux-cosmo-ar}
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "check_cosmo_tls_flags: $1 not found (set OBJDUMP / NM / AR / AS)" >&2; exit 2; }; }
 
-HELPER_RE='^__get_tls_r[a-z0-9]+$'
+HELPER_RE='^__get_tls_[A-Za-z0-9_]+$'
 
 # defined FILE: the __get_tls_* helpers FILE defines (strong or weak).
 defined() { "$nm" "$1" 2>/dev/null | awk -v re="$HELPER_RE" 'NF >= 3 && $(NF-1) !~ /^[Uu]$/ && $NF ~ re { print $NF }' | sort -u; }
@@ -80,9 +80,9 @@ analyse() {
         for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1)); if (!c) return -1; v = v * 16 + c - 1 }
         return v }
     function no_flags(m) {
-        return m ~ /^(mov[bwlqd]?|movabs[bwlq]?|movz[bwlq][bwlq]|movzx|movs[bwlq][bwlq]|movsx|movsxd|movdq[au]|movap[sd]|movup[sd]|lea[wlq]?|push[wlq]?|pop[wlq]?|nop[wlq]?|xchg[bwlq]?|cmov[a-z]+|set[a-z]+|ret[wlqn]?|call[lq]?|jmp[lq]?|j[a-z]+|endbr(32|64)|cltq|cqto|cltd|cwtl|cbtw|cwtd|bswap[lq]?)$/ }
+        return m ~ /^(mov[bwlqd]?|movabs[bwlq]?|movz[bwlq][bwlq]|movzx|movs[bwlq][bwlq]|movsx|movsxd|movdq[au]|movap[sd]|movup[sd]|lea[wlq]?|push[wlq]?|pop[wlq]?|nop[wlq]?|cmov[a-z]+|set[a-z]+|ret[wlqn]?|call[lq]?|jmp[lq]?|j[a-z]+|endbr(32|64)|cltq|cqto|cltd|cwtl|cbtw|cwtd|bswap[lq]?)$/ }
     function writes_flags(m) {
-        return m ~ /^(test|cmp|add|sub|and|or|xor|inc|dec|neg|adc|sbb|sh[lr]|sa[lr]|ro[lr]|rc[lr]|bt|imul|mul|idiv|div|sahf|cmpxchg|xadd|lzcnt|tzcnt|popcnt|bs[fr]|clc|stc|cmc|cld|std|u?comis|aa[adms]|da[as]|scas|cmps|bextr|blsi|blsr|blsmsk|adcx|adox|ptest|vptest|kortest|ktest)/ }
+        return m ~ /^(test|cmp|add|sub|and|or|xor|inc|dec|neg|adc|sbb|sh[lr]|sa[lr]|ro[lr]|rc[lr]|bt|imul|mul|idiv|div|sahf|lzcnt|tzcnt|popcnt|bs[fr]|clc|stc|cmc|cld|std|u?comis|aa[adms]|da[as]|scas|cmps|bextr|blsi|blsr|blsmsk|adcx|adox|ptest|vptest|kortest|ktest)/ }
     function read_only(m) { return m ~ /^(test|cmp|bt)[bwlq]?$/ }
     # The operands that are written: the last one (AT&T), both for xchg.
     function dests(ops, m,   i, c, lvl, last, first, k) {
@@ -92,7 +92,11 @@ analyse() {
             else if (c == "," && lvl == 0) { k++; if (k == 1) first = substr(ops, 1, i - 1); last = i + 1 } }
         D1 = substr(ops, last); D2 = (m ~ /^xchg/ && k > 0) ? first : ""
     }
-    function touches_frame(d) { return d ~ /\(/ || d ~ /^%(rsp|esp|sp|spl)$/ }
+    # A memory destination in any spelling (base / index, absolute, segment
+    # relative) or %rsp. xchg / xadd / cmpxchg, which also write their source,
+    # are not in the accepted set at all (an independent review used
+    # `xaddq %rsp,%rax` to move the stack unseen).
+    function touches_frame(d) { return d ~ /\(/ || d ~ /^%(rsp|esp|sp|spl)$/ || d ~ /^(%[a-z]s:)?-?(0x)?[0-9a-f]+$/ || d ~ /^%[a-z]s:/ }
     function finish(   q, qh, d, i, m, why, nx, t) {
         if (fn == "") return
         why = ""; kind = "clobbers"
@@ -143,7 +147,7 @@ analyse() {
     }
     /^[0-9a-f]+ <[^>]+>:$/ {
         finish(); name = $2; gsub(/[<>:]/, "", name)
-        fn = (name ~ /^__get_tls_r[a-z0-9]+$/) ? name : ""
+        fn = (name ~ /^__get_tls_[A-Za-z0-9_]+$/) ? name : ""
         n = 0; next }
     # A relocation line belongs to the instruction before it.
     fn != "" && /^[ \t]+[0-9a-f]+: R_/ { if (n > 0) REL[n] = 1; next }
@@ -177,7 +181,7 @@ signatures() {
     # "<name+off>" text names the nearest symbol, which is not evidence of
     # anything (a call to hl_cosmo_get_tls_slow+1 printed as
     # <__privileged_start+0x1>).
-    "$nm" "$1" 2>/dev/null | awk 'NF >= 3 && $(NF-1) !~ /^[Uu]$/ && $NF ~ /^(__get_tls_r[a-z0-9]+|hl_cosmo_get_tls_slow)$/ { print "F", $1, $NF }
+    "$nm" "$1" 2>/dev/null | awk 'NF >= 3 && $(NF-1) !~ /^[Uu]$/ && $NF ~ /^(__get_tls_[A-Za-z0-9_]+|hl_cosmo_get_tls_slow)$/ { print "F", $1, $NF }
         NF >= 3 && $(NF-1) !~ /^[Uu]$/ && $NF ~ /^(__tls_foreign|__hostos|__tls_index|__tls_foreign_slow)$/ { print "D", $1, $NF }' > "$tmp/map"
     "$od" -d --no-show-raw-insn "$1" | awk -v map="$tmp/map" '
     function hexv(s,   i, c, v) { v = 0; s = tolower(s)

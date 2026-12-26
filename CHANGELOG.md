@@ -289,7 +289,11 @@ release-artifact layout).
   - Outside a bracket too, the analyser refuses a push or pop, a write to memory or `%rsp`, and a
     relocation on anything but a rip-relative read. `push; ret` and a return-address overwrite were
     judged "preserves".
-  - 19 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
+  - `xchg`, `xadd` and `cmpxchg`, which also write their source operand, are outside the accepted
+    set: `xaddq %rsp,%rax` moved the stack unseen.
+  - Absolute and segment-relative memory destinations count as memory writes, and every
+    `__get_tls_*` name is analysed, not only `__get_tls_r<reg>`.
+  - 21 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
     its specific reason, including the shapes an independent review found it had accepted.
   - `tests/cosmo/tls_flags_repro` is built twice in the cosmocc Windows E2E and run on Windows.
     With Hull's helpers it must print `ok`; that is the override's regression test. With the
