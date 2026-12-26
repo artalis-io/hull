@@ -202,10 +202,18 @@ check_config "HL_OPT=-O0"       "HL_OPT=-O0 HL_ENABLE_LTO=0 HL_ENABLE_CFI=0" ' -
 #    -flto) and stays EMPTY when the compiler can do neither, so on such a
 #    toolchain there is no flag to propagate and asserting one tests the probe
 #    rather than propagation. Mirror the probe, not the flag name.
+# Does the configuration's compiler take FLAGS? Judged by the object it writes,
+# as the Makefile's hl_cc_accepts does: cosmocc under MSYS2 exits 0 whatever
+# happens and compiles nothing from stdin.
+cc_accepts() {
+    ( cd "$TMP" && printf 'int main(void){return 0;}\n' > p.c && rm -f p.o && \
+      # shellcheck disable=SC2086
+      "$probe_cc" -Werror $1 -c -o p.o p.c >/dev/null 2>&1 && test -s p.o )
+}
+
 lto_probe=no
 for lto_f in -flto=thin -flto; do
-    if printf 'int main(void){return 0;}\n' | \
-       "$probe_cc" -Werror "$lto_f" -x c -c -o /dev/null - 2>/dev/null; then
+    if cc_accepts "$lto_f"; then
         lto_probe=yes
         break
     fi
@@ -223,8 +231,7 @@ check_config "HL_OPT=-O0 + LTO" "HL_OPT=-O0 HL_ENABLE_LTO=1 HL_ENABLE_CFI=0" ' -
 # 5. CFI, only where the toolchain can actually do it. Hull's own probe refuses
 #    -fsanitize=cfi-icall on anything but clang, and degrades to LTO-only with a
 #    warning; asserting CFI flags on gcc would test the probe, not propagation.
-cfi_probe=$(printf 'int main(void){return 0;}\n' | \
-    "$probe_cc" -Werror -flto -fsanitize=cfi-icall -x c -c -o /dev/null - 2>/dev/null && echo yes || echo no)
+cfi_probe=$(cc_accepts "-flto -fsanitize=cfi-icall" && echo yes || echo no)
 if [ "$cfi_probe" = yes ]; then
     check_config "HL_ENABLE_CFI=1" "HL_OPT=-O2 HL_ENABLE_CFI=1" ' -fsanitize=cfi-icall' ''
     check_config "HL_ENABLE_CFI=1" "HL_OPT=-O2 HL_ENABLE_CFI=1" ' -fsplit-lto-unit' ''

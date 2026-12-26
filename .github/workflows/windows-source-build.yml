@@ -409,27 +409,30 @@ jobs:
           # again it should say so here, in one line, instead of wedging for 45
           # minutes on a -O2 TU.
           echo "--- Keel receives the opt level directly ---"
-          # Keel v3.0.0 builds objects under build/<backend>/, so the -o target is
-          # build/<backend>/src/*.o and build/<backend>/vendor/llhttp/*.o; the
-          # pre-v3.0.0 src/*.o shape is still accepted. Hull compiles FLAT to
-          # build/*.o, so the extra directory level is what separates them.
-          # The `|| true` matters: under `set -euo pipefail` a grep matching
-          # nothing kills the assignment, and this probe died silently at exactly
-          # that point after the upgrade - printing its header and exiting 1
-          # without ever reaching the FAIL message that explains what to do.
-          keel_opt=$("$MAKE_BIN" -n HL_OPT=-O0 vendor/keel/libkeel.a 2>/dev/null \
-                     | grep -E -- ' -c -o (build/[^/]+/)?src/' \
-                     | grep -oE ' -O[0-9]' | sort -u | tr -d ' ' | tr '\n' ' ' || true)
-          keel_vendor_opt=$("$MAKE_BIN" -n HL_OPT=-O0 vendor/keel/libkeel.a 2>/dev/null \
-                     | grep -E -- ' -c -o (build/[^/]+/)?vendor/' \
-                     | grep -oE ' -O[0-9]' | sort -u | tr -d ' ' | tr '\n' ' ' || true)
-          echo "  keel core TUs   : ${keel_opt:-<none>}"
-          echo "  keel vendored   : ${keel_vendor_opt:-<none>}"
-          if [ "$(echo $keel_opt)" = "-O0" ] && [ "$(echo $keel_vendor_opt)" = "-O0" ]; then
-            echo "  ok: HL_OPT=-O0 reaches Keel, no shim needed"
-          else
-            echo "FAIL HL_OPT=-O0 does not reach Keel (core='$keel_opt' vendored='$keel_vendor_opt')."
-            echo "     That is the hull#461 regression; the build would wedge on a -O2 TU."
+          # The dry run uses the toolchain this job builds with (CC=cosmocc and
+          # the AR chosen above, HL_ENABLE_WASM=1), through the same gate
+          # `make lint` runs (tests/check_keel_flag_propagation.sh): every Keel
+          # TU group - core, llhttp, the TLS / codec adapters - must carry the
+          # level, Keel's core and adapters and Hull's Keel-including TUs one
+          # KL_ALLOC_ALIGNMENT, and a make that fails is reported with its own
+          # error. Until 2026-12 this step ran `make -n` with the DEFAULT CC,
+          # which does not exist on this runner; since Keel 4de163fa (#1327)
+          # Keel refuses at parse time to classify an allocator for a compiler
+          # it cannot run, so the dry run exited 2 with no compile line and the
+          # step failed every night with stderr discarded. The same dry run
+          # also showed GNU make 4.4's MAKEFLAGS export emptying Hull's own
+          # alignment query (mk/vendor/keel.mk).
+          # AR is exported to GITHUB_ENV by the build-tool step below; this step
+          # runs first, so pick it the same way.
+          probe_ar=""
+          for cand in ar x86_64-linux-cosmo-ar aarch64-linux-cosmo-ar cosmoar; do
+            command -v "$cand" >/dev/null 2>&1 && { probe_ar=$cand; break; }
+          done
+          [ -n "$probe_ar" ] || { echo "FAIL no ar found for the Keel flag probe"; exit 1; }
+          if ! KEEL_FLAGS_VARS="CC=cosmocc AR=$probe_ar HL_ENABLE_WASM=1" MAKE="$MAKE_BIN" \
+               sh tests/check_keel_flag_propagation.sh; then
+            echo "FAIL HL_OPT does not reach every Keel TU with this job's toolchain (see above)."
+            echo "     -O0 not reaching Keel is the hull#461 regression; the build would wedge on a -O2 TU."
             exit 1
           fi
 

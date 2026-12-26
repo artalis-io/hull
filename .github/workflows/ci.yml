@@ -3236,6 +3236,12 @@ jobs:
       - name: Keel flag-propagation self-test (negative)
         run: make check-keel-flags-selftest
 
+      # Hull's LTO / CFI flag probes judge the object the compiler writes, not
+      # its status: cosmocc under MSYS2 exits 0 for anything, so a status-only
+      # probe enabled -flto there and broke Keel's allocator classification.
+      - name: Compiler-flag probe gate (artifact, not status)
+        run: make check-cc-probe
+
       - name: Site-consistency gate (version + install tabs)
         run: make check-site-consistency
 

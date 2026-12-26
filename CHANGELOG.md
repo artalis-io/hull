@@ -84,6 +84,27 @@ release-artifact layout).
   to the raised limit before its answer; on macOS, a failed registration of the interrupt pipe followed by
   a signal makes the loop spin until exit (Keel's failed-add correction is next on its main).
 ### Fixed
+- **Build flags reach Keel under GNU make 4.4 dry runs and on Windows LTO / CFI requests.**
+  - The Windows source build's toolchain probe had failed every night since the Keel `4de163fa`
+    pin (#1327). It ran `make -n` with the default `CC`, which the runner does not have. Keel
+    now stops at parse time when it cannot classify a compiler's allocator, so the dry run exited
+    2 with no compile line, and the step discarded stderr. The probe now runs the shared
+    `check-keel-flags` gate with the job's own `CC=cosmocc AR=...`. That gate reports make's
+    error when make fails.
+  - The same dry run showed a real defect. GNU make 4.4 exports `MAKEFLAGS` to `$(shell)`, so the
+    parse-time Keel alignment query in `mk/vendor/keel.mk` inherited the outer `-n` (also `-t` /
+    `-q`) and the outer command-line variables. Under `make -n` the query was dry-run, Hull
+    read no `KL_ALLOC_ALIGNMENT`, and every Hull TU that includes Keel lost the alignment
+    flags. The query now runs with `MAKEFLAGS`, `GNUMAKEFLAGS` and `MFLAGS` cleared. GNU make
+    4.3 and Apple's 3.81 were not affected.
+  - Hull's LTO and CFI probes trusted the compiler's exit status on a program read from
+    stdin. On Windows, cosmocc under MSYS2 exits 0 and compiles nothing from stdin, so
+    `-flto=thin` was found "supported". `HL_ENABLE_LTO=1` and `HL_ENABLE_CFI=1` then stopped the
+    build at parse time in Keel's allocator classification, where every other host degrades
+    to no LTO with a warning. The probes (`hl_cc_accepts`) now compile a file and accept a
+    flag only when the object was written.
+  - Real builds on Linux, macOS and Windows, and cosmo builds on Linux and macOS, were not
+    affected.
 - **`hull build` no longer runs out of memory on a few MiB of embedded files.** A build through
   the C compiler (any `--with` feature such as `postgres` or `mysql`, a cosmo build, or
   `--compiler`) wrote the app registry's C source by formatting every embedded byte as `0x..`
@@ -262,6 +283,22 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- `check-keel-flags` changes:
+  - It reports a make that fails with make's own error, instead of reporting no compile lines.
+  - It checks Keel's TLS and codec adapters (`integrations/`) alongside the core and llhttp.
+  - It checks that Keel's core and adapters and Hull's Keel-including TUs carry one
+    `-DKL_ALLOC_ALIGNMENT`.
+  - It runs every configuration a second time with `MAKEFLAGS=n` exported, which reproduces
+    GNU make 4.4 on any make.
+  - It takes `KEEL_FLAGS_VARS` for a caller's toolchain.
+- The `check-keel-flags` self-test gains four negative probes:
+  - the alignment query inheriting `MAKEFLAGS`;
+  - a configuration make cannot parse;
+  - llhttp at `-O2`;
+  - the adapters alone at `-O2`.
+- New `check-cc-probe` (in `make lint`) uses two fake compilers to check that Hull's flag probes
+  accept no flag from a compiler that exits 0 and writes nothing, and every flag from one that
+  writes the object.
 - **The TLA+ models are checked in CI (Q4).** `make check-tla` (the models clean, every
   reachability predicate reached, every mutant caught; TLC pinned and SHA-256 verified) ran only by
   hand. `.github/workflows/tla.yml` runs it on every change to `docs/design/tla/`, its script or the
