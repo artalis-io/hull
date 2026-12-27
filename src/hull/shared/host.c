@@ -806,7 +806,8 @@ int hl_proc_id_self(HlProcId *out)
 HlProcState hl_proc_id_check(const HlProcId *id)
 {
     if (!id || id->pid > INT_MAX || id->native_pid < 0) return HL_PROC_UNKNOWN;
-    if (id->pid <= 0) return HL_PROC_DEAD;            /* names no process */
+    /* A non-positive pid is a malformed record, not a process shown absent. */
+    if (id->pid <= 0) return HL_PROC_UNKNOWN;
 #if defined(__COSMOPOLITAN__)
     int windows = IsWindows();
 #else

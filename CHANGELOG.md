@@ -145,7 +145,8 @@ release-artifact layout).
   the kernel's id and its creation time - Windows `GetProcessTimes`, Linux `/proc` start ticks,
   macOS `sysctl`) and three outcomes: alive, dead, unknown. Unknown never authorises cleanup. The
   `hull dev --agent` session record (`$HOME/.hull/dev-sessions/<pid>`) and the `hull tools
-  install` staging names carry the identity; a reused pid reads dead, not alive.
+  install` staging names carry the identity; where a start time is recorded, a reused pid reads
+  dead, not alive.
   - An id that exists but has no start time to compare reads unknown, never alive: a record
     written by an earlier version, and every record on a host with no start-time source (native
     BSDs, a cosmo APE on macOS or a BSD, where `kill(pid, 0)` had decided). So an older `hull dev`

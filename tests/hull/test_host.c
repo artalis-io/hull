@@ -787,8 +787,8 @@ UTEST(host, pid_alive_tells_a_running_process_from_a_gone_one)
     EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&self));
 
     HlProcId none = { 0, 0, 0 }, neg = { -5, 0, 0 };
-    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&none));
-    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&neg));
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&none));   /* malformed */
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&neg));
 
     /* Normal termination: alive while it runs, dead once reaped. */
     HlProcId kid;
