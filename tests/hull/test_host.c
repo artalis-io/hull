@@ -898,7 +898,8 @@ UTEST(host, proc_id_without_procfs_is_not_dead)
  * read exactly leaves the start unread - unknown, never dead. Modelled with a
  * fake /proc holding this process's stat and a self/timens_offsets. */
 #if defined(__linux__) || defined(__COSMOPOLITAN__)
-static int fake_proc_write(const char *root, const char *off)
+static int fake_proc_write_st(const char *root, const char *off,
+                              unsigned long long start)
 {
     char d[HL_TEST_PATH_MAX], f[HL_TEST_PATH_MAX];
     snprintf(d, sizeof d, "%s/%ld", root, (long)getpid());
@@ -908,7 +909,7 @@ static int fake_proc_write(const char *root, const char *off)
     if (!fp) return -1;
     fprintf(fp, "%ld (a) b) S", (long)getpid());
     for (int i = 4; i < 22; i++) fprintf(fp, " 0");
-    fprintf(fp, " 50000 0 0\n");
+    fprintf(fp, " %llu 0 0\n", start);
     fclose(fp);
     snprintf(d, sizeof d, "%s/self", root);
     if (mkdir(d, 0700) != 0 && errno != EEXIST) return -1;
@@ -918,6 +919,11 @@ static int fake_proc_write(const char *root, const char *off)
     fputs(off, fp);
     fclose(fp);
     return 0;
+}
+
+static int fake_proc_write(const char *root, const char *off)
+{
+    return fake_proc_write_st(root, off, 50000);
 }
 #endif
 
@@ -960,6 +966,29 @@ UTEST(host, proc_id_start_time_is_time_namespace_independent)
     }
     ASSERT_EQ(0, fake_proc_write(root, "garbage\n"));
     EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&raw));
+    /* A process older than its reader's namespace's boot (offset -3 s, the
+     * process 1 s old): the kernel's u64 sum wrapped. Unknown, not reused. */
+    unsigned long long tick_ns = 1000000000ULL / (unsigned long long)tck;
+    unsigned long long wrapped = (~0ULL - 2000000000ULL) / tick_ns;
+    ASSERT_EQ(0, fake_proc_write_st(root, "monotonic 0 0\nboottime -3 0\n", wrapped));
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&raw));
+    HlProcId small = { me, me, 100 };
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&small));
+    /* An unshare(CLONE_NEWTIME) not yet followed by a fork: the offsets file
+     * names the children's namespace, not this one. Unknown. */
+    char nsd[HL_TEST_PATH_MAX], l1[HL_TEST_PATH_MAX], l2[HL_TEST_PATH_MAX];
+    snprintf(nsd, sizeof nsd, "%s/self/ns", root);
+    ASSERT_EQ(0, mkdir(nsd, 0700));
+    snprintf(l1, sizeof l1, "%s/time", nsd);
+    snprintf(l2, sizeof l2, "%s/time_for_children", nsd);
+    ASSERT_EQ(0, symlink("time:[4026531834]", l1));
+    ASSERT_EQ(0, symlink("time:[4026532999]", l2));
+    ASSERT_EQ(0, fake_proc_write(root, "monotonic 0 0\nboottime 3 0\n"));
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&shifted));
+    ASSERT_EQ(0, unlink(l2));
+    ASSERT_EQ(0, symlink("time:[4026531834]", l2));        /* same: applies */
+    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&shifted));
+    unlink(l1); unlink(l2); rmdir(nsd);
     hl_host_test_proc_root(NULL);
     char f[HL_TEST_PATH_MAX];
     snprintf(f, sizeof f, "%s/self/timens_offsets", root); unlink(f);
@@ -1150,13 +1179,15 @@ UTEST(host, dev_session_prune_removes_only_confirmed_dead_records)
     EXPECT_TRUE(dev_rec_exists(dir, live.pid));
     EXPECT_TRUE(dev_rec_exists(dir, 1));
     EXPECT_FALSE(dev_rec_exists(dir, gone1.pid));
-    /* A legacy record carries no Win32 id, so Windows never probes it. */
-    EXPECT_EQ(win, dev_rec_exists(dir, gone2.pid));
+    /* A legacy record carries no Win32 id, so Windows never probes it.
+     * (Off Windows, only if no other process took gone2's pid since.) */
+    int gone2_free = win || (kill((pid_t)gone2.pid, 0) != 0 && errno == ESRCH);
+    if (gone2_free) EXPECT_EQ(win, dev_rec_exists(dir, gone2.pid));
     /* A record of this pid with another start time names another instance:
      * dead where there is a start-time source; a legacy one stays. */
     EXPECT_EQ(self.start == 0, dev_rec_exists(dir, self.pid));
     EXPECT_TRUE(dev_rec_exists(dir, (long)INT_MAX));
-    EXPECT_EQ(1 + !win + (self.start != 0), removed);
+    if (gone2_free) EXPECT_EQ(1 + !win + (self.start != 0), removed);
     /* The caller's own record is never considered. */
     ASSERT_EQ(0, dev_rec_write(dir, gone1.pid, &gone1));
     EXPECT_EQ(0, hl_dev_session_prune_dir(dir, gone1.pid));

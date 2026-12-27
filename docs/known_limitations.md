@@ -49,10 +49,12 @@ across hosts (an NFS home), or bind-mounted into containers that have their
 own pid namespace, a live record from another environment can read as dead
 and be removed, and `hull agent` there stops verifying its session. Linux
 start times count from boot, so a pid reused after a reboot with the same start
-tick could read alive. Linux time namespaces are not a problem: a reader takes
-its own time-namespace boottime offset off every start time it reads, so a record
-compares the same from any time namespace sharing the pid namespace (an offset it
-cannot read exactly reads unknown). Shared runtime state across such environments is not
+tick could read alive. Linux time namespaces sharing the pid namespace are
+handled: a reader takes its own time-namespace boottime offset off every start
+time it reads, so a record compares the same from each of them. A start it cannot
+place reads unknown: an offset it cannot read exactly, a namespace switch still
+pending (`unshare(CLONE_NEWTIME)` before the fork), or a process older than the
+reader's namespace's boot, whose start the kernel reports wrapped. Shared runtime state across such environments is not
 supported; give each host or container its own `$HOME` (or at least its own
 `$HOME/.hull`). Tracked in #1380: persisted process identity across hosts, boots and
 pid namespaces.

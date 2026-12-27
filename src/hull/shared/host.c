@@ -693,6 +693,16 @@ static int proc_boottime_offset_ticks(const char *root, long long *ticks)
 {
     char path[PATH_MAX], buf[256];
     *ticks = 0;
+    /* timens_offsets describes the namespace this process's CHILDREN get.
+     * After an unshare(CLONE_NEWTIME) not yet followed by a fork (or, before
+     * Linux 6.0, by an exec) that is not the one its stat values are shifted
+     * by: the two links differ, and the offset does not apply. */
+    char l1[128], l2[128];
+    snprintf(path, sizeof path, "%s/self/ns/time", root);
+    ssize_t n1 = readlink(path, l1, sizeof l1 - 1);
+    snprintf(path, sizeof path, "%s/self/ns/time_for_children", root);
+    ssize_t n2 = readlink(path, l2, sizeof l2 - 1);
+    if (n1 > 0 && n2 > 0 && (n1 != n2 || memcmp(l1, l2, (size_t)n1) != 0)) return -1;
     snprintf(path, sizeof path, "%s/self/timens_offsets", root);
     FILE *f = fopen(path, "r");
     if (!f) return errno == ENOENT ? 0 : -1;
@@ -754,8 +764,16 @@ static int proc_probe_procfs(long pid, HlProcProbe *p)
      * also reads Z, so dead; Hull's recorded processes never do that. */
     p->active = (state == 'Z' || state == 'X' || state == 'x') ? 0 : 1;
     long long off = 0;
+    /* A process that started before its reader's namespace "booted" (a
+     * negative boottime offset larger than its age) is reported wrapped:
+     * the kernel adds the s64 offset to a u64 start and the sum wraps, to a
+     * value no real uptime reaches (2^63 ns is ~292 years) and that cannot
+     * be taken back to the tick. Such a start is not read: unknown. */
+    long tck = sysconf(_SC_CLK_TCK);
     const long long lim = 1LL << 62;                      /* st - off cannot wrap */
-    if (proc_boottime_offset_ticks(root, &off) == 0 && st < (unsigned long long)lim &&
+    if (tck > 0 && tck <= 1000000000L &&
+        st <= (1ULL << 63) / (unsigned long long)(1000000000L / tck) &&
+        proc_boottime_offset_ticks(root, &off) == 0 && st < (unsigned long long)lim &&
         off > -lim && off < lim && (long long)st - off > 0)
         p->start = (unsigned long long)((long long)st - off);
     return 0;                       /* start 0 = not read: unknown, not dead */

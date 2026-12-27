@@ -202,8 +202,9 @@ void hl_host_canon_drive(char *path);
  *    Linux /proc start ticks, macOS start microseconds). 0 = not recorded.
  *    Linux start ticks are taken with the reader's own time-namespace
  *    boottime offset removed, so they compare the same from every time
- *    namespace; an offset that cannot be read exactly leaves the start
- *    unread (unknown).
+ *    namespace sharing the pid namespace; a start that cannot be placed
+ *    (an offset not read exactly, a namespace switch still pending, a
+ *    value the kernel wrapped) is left unread (unknown).
  * The outcomes (hl_proc_id_check):
  *  - ALIVE: the id names a running process whose creation time equals the
  *    recorded one. Needs a recorded start time, so a legacy record (written
