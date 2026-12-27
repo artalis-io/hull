@@ -58,4 +58,22 @@ const char *hl_dsn_file_path(const char *dsn);
  * too long). @p out holds PATH_MAX bytes. */
 int hl_path_resolve_partial(const char *path, char *out);
 
+/**
+ * @brief The open(2) flag that asks the RUNNING kernel not to update a file's
+ *        access time on read, or 0 where no kernel facility with that meaning
+ *        is requested.
+ *
+ * Linux `O_NOATIME` only, and only on a Linux kernel: a native Linux build, or
+ * a Cosmopolitan APE whose host is Linux (`IsLinux()`). Everywhere else 0, so
+ * the open is a plain one. Under cosmocc 5.x the flag is defined on every host
+ * and Windows refuses it with EINVAL (#1375); under 4.0.2 it was 0. On a host
+ * where this is 0, whether a read moves the access time is the filesystem's
+ * own policy (on Windows, the volume's last-access setting), not something
+ * Hull asked for - see docs/blob.md "Access time and track_access".
+ *
+ * A non-zero flag still needs the EPERM fallback: Linux refuses O_NOATIME on a
+ * file the caller does not own unless it has CAP_FOWNER.
+ */
+int hl_fs_open_noatime_flag(void);
+
 #endif /* HL_SHARED_FS_UTIL_H */

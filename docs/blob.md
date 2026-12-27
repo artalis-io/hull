@@ -115,8 +115,38 @@ requires it; the storage interface beneath doesn't change.
   rename works without `EXDEV`.
 - **No metadata files.** Size + atime come from filesystem `stat`;
   hash is in the filename. LRU policy uses filesystem `mtime`/`atime`,
-  updated on read via a single `utimes(2)` (opt-out per-call via
-  `track_access = false`).
+  updated on read via a single `futimes(2)` on the open descriptor
+  (opt-out per-call via `track_access = false`).
+
+### Access time and `track_access`
+
+`track_access = true` (the default) sets the blob's access and
+modification times to now when the reader is opened, with `futimes(2)` on
+the descriptor: the LRU signal. `track_access = false`
+promises that **Hull** does not update it, and on a host that has a way to
+say so, asks the kernel not to either:
+
+| Host | What a `track_access = false` read requests | Can a read still move the access time? |
+|---|---|---|
+| Linux (native, or a cosmo APE on a Linux kernel built with cosmocc 5.x; 4.0.2 defined the flag as 0, so its APEs request nothing) | `O_NOATIME` (falls back to a plain open on `EPERM`: Linux allows the flag only to the file's owner or `CAP_FOWNER`) | No on a local filesystem, except on that `EPERM` fallback, where the mount's own atime policy (`relatime`, `strictatime`) applies. The flag is a request: Linux documents that it may not be effective on every filesystem (NFS, where the server keeps the access time; some FUSE and network filesystems) |
+| macOS, the BSDs | a plain open (no such flag) | only if the mount updates atime on read |
+| Windows (cosmo APE) | a plain open | only if the volume updates last-access times on a read through a descriptor. Hull cannot ask it not to. Measured in the #1375 qualification, which is not a guarantee for other volumes or settings: no, on a Windows 11 volume with `DisableLastAccess = 2` (system managed, enabled) and on the GitHub Windows runner with `3` (disabled) |
+
+The flag comes from one capability, `hl_fs_open_noatime_flag()`
+(`shared/fs_util.h`). It is never requested from a kernel that does not
+implement it: cosmocc 5.x defines `O_NOATIME` on every host, and Windows
+refuses it with `EINVAL`, which failed every `track_access = false` read
+there, the sealed code caches included (#1375).
+
+Where the host updates access times on read and has no flag for it, Hull
+does not restore the old value after the read, so `track_access = false`
+cannot be guaranteed there. `hl_cap_blob.track_access_false_preserves_atime`
+skips on such a host and says why.
+
+Under Cosmopolitan on Windows, a path `stat()` itself updates the NTFS
+last-access time where the volume records it. `blob.stat`, `blob.exists`
+and the cleanup walk use one, so calling them moves the value an
+atime-ordered cleanup sorts by. That is tracked separately (#1376).
 
 ## API surface
 
@@ -155,7 +185,7 @@ w:abort()                                        -- removes tmp file
 
 -- Reads
 local bytes = blob.get(id)                       -- nil if missing
-local bytes = blob.get(id, { track_access = false })   -- skip the utimes() call
+local bytes = blob.get(id, { track_access = false })   -- skip the futimes() call
 local r     = blob.reader(id)                    -- nil if missing
 while true do
     local chunk = r:read(65536)
@@ -796,7 +826,7 @@ THEN removes the row.
 templates. No sidecar map needed - the cache lookup IS the blob ID
 derived from the source SHA, so just `blob.get(sha256(source))`.
 
-Hot path: pass `{ track_access = false }` to avoid the `utimes`
+Hot path: pass `{ track_access = false }` to avoid the `futimes`
 syscall on every hot stdlib lookup.
 
 ### 5. LLM artifact cache - **new consumer (latent, v0.1.11+)**
