@@ -24,6 +24,7 @@
 #include "utest.h"
 #include "hull/shared/host.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -926,6 +927,22 @@ UTEST(host, proc_id_token_round_trips_and_refuses_junk)
         "1-2-999999999999999999999" };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
         EXPECT_EQ(-1, hl_proc_id_parse(bad[i], strlen(bad[i]), &back));
+}
+
+/* Off Windows a native id past INT_MAX is not a pid_t: probing it would
+ * probe a negative pid (kill(-N, 0) names a process group). Unknown, never
+ * dead, so a planted token cannot be swept as gone. */
+UTEST(host, proc_id_native_id_past_int_max_is_unknown)
+{
+#if defined(__COSMOPOLITAN__)
+    if (IsWindows()) UTEST_SKIP("a Win32 id is 32-bit unsigned");
+#endif
+    HlProcId self, id;
+    ASSERT_EQ(0, hl_proc_id_self(&self));
+    ASSERT_EQ(0, hl_proc_id_parse("5-4294967295-1", 14, &id));
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&id));
+    id = self; id.native_pid = (long)INT_MAX + 1;
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&id));
 }
 
 /* The dev-session record: nonce + identity, and the nonce-only form that came

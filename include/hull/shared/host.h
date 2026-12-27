@@ -203,6 +203,10 @@ void hl_host_canon_drive(char *path);
  * every record with start 0; there the pid is the identity and kill(pid, 0)
  * decides (degraded: a reused pid reads alive, which keeps a record and
  * deletes none). Never on Windows.
+ * Every outcome is about THIS host and pid namespace: a record carries no host
+ * or boot identity, so the records Hull keeps under $HOME (dev sessions, tools
+ * staging) assume one host per $HOME. With a $HOME shared across hosts or pid
+ * namespaces, another host's live record can read as dead here.
  */
 typedef struct HlProcId {
     long pid;

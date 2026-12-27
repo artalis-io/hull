@@ -38,6 +38,8 @@
 #include <libc/nt/process.h>            /* OpenProcess */
 #include <libc/nt/runtime.h>            /* CloseHandle, GetLastError */
 #include <libc/nt/struct/filetime.h>    /* GetProcessTimes */
+#include <libc/nt/synchronization.h>    /* WaitForSingleObject */
+#include <libc/nt/enum/wait.h>          /* kNtWaitTimeout */
 #endif
 #if defined(__APPLE__) && !defined(__COSMOPOLITAN__)
 #include <sys/sysctl.h>   /* KERN_PROC_PID: a process's start time */
@@ -644,7 +646,16 @@ static void proc_probe_win32(long native, HlProcProbe *p)
 {
     p->exists = -1; p->start = 0; p->active = -1;
     if (native <= 0 || native > (long)UINT32_MAX) return;
-    int64_t h = OpenProcess(kNtProcessQueryLimitedInformation, 0, (uint32_t)native);
+    /* SYNCHRONIZE lets the handle be waited on: an exit code of 259
+     * (STILL_ACTIVE) is also a code a process can exit with. Where only the
+     * query right is granted, 259 says nothing. */
+    int sync = 1;
+    int64_t h = OpenProcess(kNtProcessQueryLimitedInformation | kNtProcessSynchronize,
+                            0, (uint32_t)native);
+    if (!h && GetLastError() != kNtErrorInvalidParameter) {
+        sync = 0;
+        h = OpenProcess(kNtProcessQueryLimitedInformation, 0, (uint32_t)native);
+    }
     if (!h) {
         /* ERROR_INVALID_PARAMETER: no process has this id. Anything else
          * (ACCESS_DENIED for a protected process) says nothing. */
@@ -654,8 +665,14 @@ static void proc_probe_win32(long native, HlProcProbe *p)
     p->exists = 1;
     struct NtFileTime cr, ex, k, u;
     if (GetProcessTimes(h, &cr, &ex, &k, &u)) p->start = proc_filetime(&cr);
-    uint32_t code = 0;
-    if (GetExitCodeProcess(h, &code)) p->active = code == kNtStillActive ? 1 : 0;
+    if (sync) {
+        uint32_t w = WaitForSingleObject(h, 0);
+        if (w == 0) p->active = 0;                    /* WAIT_OBJECT_0: exited */
+        else if (w == kNtWaitTimeout) p->active = 1;
+    } else {
+        uint32_t code = 0;
+        if (GetExitCodeProcess(h, &code) && code != kNtStillActive) p->active = 0;
+    }
     CloseHandle(h);
 }
 #endif
@@ -796,6 +813,9 @@ HlProcState hl_proc_id_check(const HlProcId *id)
 #else
     int windows = 0;
 #endif
+    /* Off Windows the native id is a pid_t: a larger one would probe a
+     * negative pid (a process group, for kill). */
+    if (!windows && id->native_pid > INT_MAX) return HL_PROC_UNKNOWN;
     /* A host with no start-time source writes every record with start 0:
      * there the identity IS the pid, and kill(pid, 0) decides, as before
      * #1375 - a reused pid reads alive (keeps a record, never deletes one).
