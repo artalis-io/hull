@@ -542,7 +542,8 @@ that's a bug:
    checks module name for `hull:` prefix. Stdlib bypasses transparently;
    user code is rejected.
 3. **Path traversal blocked**. `hl_cap_fs_validate()` rejects absolute paths,
-   `..` components, and symlink escapes via `realpath()` ancestor check.
+   `..` components, and symlinks that are dangling or resolve outside the
+   root (a per-component `lstat` walk).
    Plus kernel `unveil` on Linux/Cosmo.
 4. **Host allowlist enforced**. `hl_cap_http_request()` validates target
    host against manifest's `hosts` array.

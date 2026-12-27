@@ -229,25 +229,28 @@ Reject SQL referencing the internal `_hull_*` namespace. Used by `hl_cap_db_quer
 
 ### Filesystem (`cap/fs.h`)
 
-#### `hl_cap_fs_validate(cfg, path, mode)`
+#### `hl_cap_fs_validate(cfg, path, err_msg)`
 
-Reject a path that would escape the manifest's declared allowlist.
+Containment check of an app-relative path against its root (the app directory, or the state directory for an `@state/` path).
 
-| Param  | Type                 | Description |
-|--------|----------------------|-------------|
-| `cfg`  | `const HlFsConfig *` | Allowlist of `fs.read` / `fs.write` patterns. |
-| `path` | `const char *`       | Relative path to validate (no leading `/`, no `..` components). |
-| `mode` | `HlFsMode`           | `HL_FS_READ` or `HL_FS_WRITE`. |
+| Param     | Type                 | Description |
+|-----------|----------------------|-------------|
+| `cfg`     | `const HlFsConfig *` | The root(s): `base_dir` and, when declared, `state_dir`. It carries no `fs.read` / `fs.write` allowlist; that is the fs policy's and the kernel sandbox's. |
+| `path`    | `const char *`       | Relative path to validate. |
+| `err_msg` | `const char **`      | Set to a reason code on refusal. |
 
-**Returns:** `int` - `0` if the path is allowed under `mode`, `-1` otherwise (with `errno` set on filesystem failures).
+**Returns:** `int` - `0` if the path is admitted, `-1` otherwise.
 
-**Rejection rules:**
-- Absolute paths (starts with `/` or `\`).
-- Any `..` component.
-- Embedded NUL.
-- Symlink targets that resolve outside the app dir (via `realpath` ancestor check).
+**Rejection rules** (the `err_msg` code in brackets):
+- A NULL config, path or `base_dir` (`invalid_args`); an empty path (`empty_path`); an `@state/` path with no state directory, or another reserved `@` root (`hl_cap_fs_root_for`'s code).
+- On Windows only: the forms `hl_host_path_unsafe_on_windows` refuses (`invalid_path`).
+- On every host: an absolute path (`absolute_path`); any `..` component (`path_traversal`); a first component `.hull` in any letter case (`reserved_path`).
+- A root that cannot be resolved, a path longer than `PATH_MAX` once joined to it, or a path with no existing ancestor under it (`validate_failed`); a path whose existing part resolves outside the root (`realpath` ancestor check, `symlink_escape`).
+- Walking each existing component with `lstat`: a symbolic link that is dangling, resolves outside the root, or cannot be resolved (`symlink_escape`), and a component whose `lstat` fails other than ENOENT / ENOTDIR (`validate_failed`). A component that does not exist yet, or sits under a non-directory (ENOENT / ENOTDIR), ends the walk, accepted. The walk is charged to the calling run (`budget_exhausted`).
 
-**Notes:** every `hl_cap_fs_*` mutating function calls this first. Linux/Cosmo additionally `unveil`s the same allowlist so a kernel-level deny applies even if validation is bypassed.
+It is a check at one moment: the caller opens the path later, so a link planted in between is not seen.
+
+**Notes:** two callers, `blob.init` (the store root) and `db.open` (a file DSN), each of which makes its own link check before opening by absolute path. The fs capability's operations (`hl_cap_fs_read` / `_write` / ...) do not call it: they resolve through `fs_resolve` under the compiled `fs.read` / `fs.write` policy. The kernel sandbox (unveil / Landlock / Seatbelt) grants the manifest's paths independently.
 
 ---
 

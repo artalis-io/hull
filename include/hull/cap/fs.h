@@ -3,9 +3,13 @@
  * @brief Filesystem capability with path validation.
  *
  * All filesystem access from Lua/JS runtimes goes through these
- * functions. Three layers of defense:
- *   1. @ref hl_cap_fs_validate - path-traversal + symlink-escape check.
- *   2. Manifest allowlist (caller-supplied via #HlFsConfig).
+ * functions. Layers of defense:
+ *   1. The fs.* operations resolve through `fs_resolve` under the compiled
+ *      manifest policy (#HlFsConfig): the allowlist and the walk that keeps
+ *      a path inside its grant.
+ *   2. @ref hl_cap_fs_validate - a one-shot traversal / symlink check for
+ *      the callers that open by absolute path (blob.init, db.open); it
+ *      applies no allowlist.
  *   3. Kernel sandbox `unveil` (Linux/Cosmo) or Seatbelt profile (macOS),
  *      applied separately by `sandbox.c`.
  *
@@ -89,6 +93,16 @@ int hl_cap_fs_root_for(const HlFsConfig *cfg, const char *path,
                        const char **root, size_t *root_len,
                        const char **rest, const char **err);
 
+/* Containment check of an app-relative path against its root (the app or
+ * state directory): refuses an empty or absolute path, a `..` component, a
+ * first component `.hull`, the Windows forms hl_host_path_unsafe_on_windows
+ * names, and (walking each existing component with lstat) a symbolic link
+ * that is dangling, resolves outside the root or cannot be resolved, or a
+ * component whose lstat fails. A component that does not exist yet, or sits
+ * under a non-directory, ends the walk, accepted. A check at one moment: the
+ * caller opens later. Used by blob.init and db.open, not by the fs.* calls
+ * (those resolve through fs_resolve). Returns 0 when admitted, -1 with
+ * *err_msg set otherwise. docs/api/c.md lists the codes. */
 int hl_cap_fs_validate(const HlFsConfig *cfg, const char *path,
                        const char **err_msg);
 
