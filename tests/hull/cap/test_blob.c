@@ -742,7 +742,9 @@ UTEST(hl_fs_noatime, requested_only_on_a_linux_kernel)
     int f = hl_fs_open_noatime_flag();
 #if defined(__COSMOPOLITAN__)
 #  if defined(O_NOATIME)
-    if (IsLinux()) EXPECT_EQ(O_NOATIME, f);   /* 0 under cosmocc 4.0.2 */
+    /* Linux's value, not the symbol the implementation returns: cosmocc 5.x
+     * defines it as 01000000; 4.0.2 defined it as 0, requesting nothing. */
+    if (IsLinux()) EXPECT_EQ(O_NOATIME != 0 ? 01000000 : 0, f);
     else           EXPECT_EQ(0, f);
 #  else
     EXPECT_EQ(0, f);

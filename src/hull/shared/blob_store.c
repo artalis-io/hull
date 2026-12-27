@@ -775,9 +775,11 @@ int hl_blob_store_reader_open(HlBlobStore *s, const char *id, int track_access,
      * returns failure, caller falls back to fresh compile.
      *
      * O_NOATIME (track_access=0 path only): suppress kernel atime
-     * updates so the caller's track_access contract is honored
-     * even on filesystems mounted with strictatime, or with
-     * relatime when atime happens to be older than ctime/mtime.
+     * updates so the caller's track_access contract is honored on
+     * a local filesystem mounted with strictatime, or with relatime
+     * when atime happens to be older than ctime/mtime. It is a
+     * request: Linux documents it as not effective on every
+     * filesystem (NFS, where the server keeps atime; some FUSE).
      * Without it, the open() itself bumps atime before we get a
      * chance to apply the policy. Requested only where the running
      * kernel honours it (hl_fs_open_noatime_flag: Linux, native or a
