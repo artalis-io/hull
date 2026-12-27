@@ -241,14 +241,15 @@ Containment check of an app-relative path against its root (the app directory, o
 
 **Returns:** `int` - `0` if the path is admitted, `-1` otherwise.
 
-**Rejection rules:**
-- Absolute paths and any `..` component; on Windows also the forms `hl_host_path_unsafe_on_windows` refuses.
-- A path whose existing part resolves outside the root (`realpath` ancestor check).
-- Walking each existing component with `lstat`: a symbolic link that is dangling, or resolves outside the root, and a component that cannot be inspected. A component that does not exist yet ends the walk, accepted.
+**Rejection rules** (the `err_msg` code in brackets):
+- An empty path (`empty_path`); an `@state/` path with no state directory, or another reserved `@` root (`hl_cap_fs_root_for`'s code).
+- On Windows the forms `hl_host_path_unsafe_on_windows` refuses (`invalid_path`); an absolute path (`absolute_path`); any `..` component (`path_traversal`); a first component `.hull` in any letter case (`reserved_path`).
+- A root that cannot be resolved, or a path with no existing ancestor under it (`validate_failed`); a path whose existing part resolves outside the root (`realpath` ancestor check, `symlink_escape`).
+- Walking each existing component with `lstat`: a symbolic link that is dangling, resolves outside the root, or cannot be resolved (`symlink_escape`), and a component whose `lstat` fails other than ENOENT / ENOTDIR (`validate_failed`). A component that does not exist yet, or sits under a non-directory (ENOENT / ENOTDIR), ends the walk, accepted. The walk is charged to the calling run (`budget_exhausted`).
 
 It is a check at one moment: the caller opens the path later, so a link planted in between is not seen.
 
-**Notes:** every `hl_cap_fs_*` mutating function calls this first. Linux/Cosmo additionally `unveil`s the same allowlist so a kernel-level deny applies even if validation is bypassed.
+**Notes:** two callers, `blob.init` (the store root) and `db.open` (a file DSN), each of which makes its own link check before opening by absolute path. The fs capability's operations (`hl_cap_fs_read` / `_write` / ...) do not call it: they resolve through `fs_resolve` under the compiled `fs.read` / `fs.write` policy. The kernel sandbox (unveil / Landlock / Seatbelt) grants the manifest's paths independently.
 
 ---
 

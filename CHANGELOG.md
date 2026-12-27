@@ -141,7 +141,7 @@ release-artifact layout).
   JavaScript frontend answers that TypeScript needs it.
 
 ### Security
-- **`hl_cap_fs_validate` refuses a dangling symbolic link whose target is outside the root.**
+- **`hl_cap_fs_validate` refuses every dangling symbolic link, and any link resolving outside the root.**
   `realpath()` of a dangling link fails, and the ancestor check stepped past it, so an in-root
   link to a missing outside path passed. The validator now walks each existing component with
   `lstat` and refuses a link that is dangling or resolves outside the root, and a component it

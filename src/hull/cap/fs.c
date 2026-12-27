@@ -58,8 +58,8 @@ static int validate_inside(const char *real, const char *base, size_t base_len)
  * root, else "symlink_escape". A link whose target does not exist is refused
  * even when the target would lie inside the root: there is nothing to
  * resolve, and the target made later is not checked here. A component that
- * does not exist (a file about to be created) ends the walk, accepted:
- * nothing below it exists either. Every lstat / realpath is charged before
+ * does not exist (a file about to be created), or sits under a non-directory
+ * (ENOTDIR), ends the walk, accepted: nothing below it exists either. Every lstat / realpath is charged before
  * it runs. */
 static int validate_components(const char *base, size_t base_len,
                                const char *path, const char **err_msg)

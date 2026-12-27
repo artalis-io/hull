@@ -89,12 +89,16 @@ int hl_cap_fs_root_for(const HlFsConfig *cfg, const char *path,
                        const char **root, size_t *root_len,
                        const char **rest, const char **err);
 
-/* Containment check of an app-relative path against its root: refuses an
- * absolute path, a `..` component, and (walking each existing component with
- * lstat) a symbolic link that is dangling or resolves outside the root, or a
- * component that cannot be inspected. A component that does not exist yet ends
- * the walk, accepted. A check at one moment: the caller opens later. Returns 0
- * when admitted, -1 with *err_msg set otherwise. */
+/* Containment check of an app-relative path against its root (the app or
+ * state directory): refuses an empty or absolute path, a `..` component, a
+ * first component `.hull`, the Windows forms hl_host_path_unsafe_on_windows
+ * names, and (walking each existing component with lstat) a symbolic link
+ * that is dangling, resolves outside the root or cannot be resolved, or a
+ * component whose lstat fails. A component that does not exist yet, or sits
+ * under a non-directory, ends the walk, accepted. A check at one moment: the
+ * caller opens later. Used by blob.init and db.open, not by the fs.* calls
+ * (those resolve through fs_resolve). Returns 0 when admitted, -1 with
+ * *err_msg set otherwise. docs/api/c.md lists the codes. */
 int hl_cap_fs_validate(const HlFsConfig *cfg, const char *path,
                        const char **err_msg);
 
