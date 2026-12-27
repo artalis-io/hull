@@ -90,8 +90,14 @@ static int validate_components(const char *base, size_t base_len,
             return -1;
         }
         struct stat st;
-        if (lstat(cand, &st) != 0)
-            return 0;   /* not there, or under a non-directory: nothing below */
+        if (lstat(cand, &st) != 0) {
+            /* Not there, or under a non-directory: nothing below exists
+             * either. Any other failure (EACCES, ELOOP, EIO) leaves the
+             * component uninspected - it may be a link - so it is refused. */
+            if (errno == ENOENT || errno == ENOTDIR) return 0;
+            if (err_msg) *err_msg = "validate_failed";
+            return -1;
+        }
         if (S_ISLNK(st.st_mode)) {
             if (hl_fs_charge(HL_WORK_FS_SYMLINK_UNITS +
                              validate_realpath_units(cand))) {
