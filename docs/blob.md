@@ -115,8 +115,8 @@ requires it; the storage interface beneath doesn't change.
   rename works without `EXDEV`.
 - **No metadata files.** Size + atime come from filesystem `stat`;
   hash is in the filename. LRU policy uses filesystem `mtime`/`atime`,
-  updated on read via a single `utimes(2)` (opt-out per-call via
-  `track_access = false`).
+  updated on read via a single `futimes(2)` on the open descriptor
+  (opt-out per-call via `track_access = false`).
 
 ### Access time and `track_access`
 
