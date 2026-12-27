@@ -43,6 +43,83 @@ static uint64_t validate_realpath_units(const char *path)
     return comps * HL_WORK_FS_LOOKUP_UNITS;
 }
 
+/* Is the canonical path @p real @p base itself or below it? */
+static int validate_inside(const char *real, const char *base, size_t base_len)
+{
+    return strncmp(real, base, base_len) == 0 &&
+           (real[base_len] == '/' || real[base_len] == '\0');
+}
+
+/* The component walk of hl_cap_fs_validate. @p base is the canonical root
+ * (length @p base_len), @p path the relative path already checked lexically.
+ * Each existing component is lstat'ed: a symlink must resolve (realpath, so
+ * relative targets are read against the link's directory, and a chain or a
+ * loop past the kernel's SYMLOOP_MAX fails) to an existing path inside the
+ * root, else "symlink_escape". A link whose target does not exist is refused
+ * even when the target would lie inside the root: there is nothing to
+ * resolve, and the target made later is not checked here. A component that
+ * does not exist (a file about to be created) ends the walk, accepted:
+ * nothing below it exists either. Every lstat / realpath is charged before
+ * it runs. */
+static int validate_components(const char *base, size_t base_len,
+                               const char *path, const char **err_msg)
+{
+    char cur[PATH_MAX];
+    if (base_len >= sizeof(cur)) {
+        if (err_msg) *err_msg = "validate_failed";
+        return -1;
+    }
+    memcpy(cur, base, base_len + 1);
+
+    const char *q = path;
+    while (*q) {
+        size_t n = strcspn(q, "/");
+        if (n == 0 || (n == 1 && q[0] == '.')) {   /* "" or "." */
+            q += n;
+            if (*q == '/') q++;
+            continue;
+        }
+        char cand[PATH_MAX];
+        int w = snprintf(cand, sizeof(cand), "%s/%.*s", cur, (int)n, q);
+        if (w < 0 || (size_t)w >= sizeof(cand)) {
+            if (err_msg) *err_msg = "validate_failed";
+            return -1;
+        }
+        if (hl_fs_charge(HL_WORK_FS_LOOKUP_UNITS)) {
+            if (err_msg) *err_msg = "budget_exhausted";
+            return -1;
+        }
+        struct stat st;
+        if (lstat(cand, &st) != 0) {
+            /* Not there, or under a non-directory: nothing below exists
+             * either. Any other failure (EACCES, ELOOP, EIO) leaves the
+             * component uninspected - it may be a link - so it is refused. */
+            if (errno == ENOENT || errno == ENOTDIR) return 0;
+            if (err_msg) *err_msg = "validate_failed";
+            return -1;
+        }
+        if (S_ISLNK(st.st_mode)) {
+            if (hl_fs_charge(HL_WORK_FS_SYMLINK_UNITS +
+                             validate_realpath_units(cand))) {
+                if (err_msg) *err_msg = "budget_exhausted";
+                return -1;
+            }
+            char real[PATH_MAX];
+            if (realpath(cand, real) == NULL ||
+                !validate_inside(real, base, base_len)) {
+                if (err_msg) *err_msg = "symlink_escape";
+                return -1;
+            }
+            memcpy(cur, real, strlen(real) + 1);
+        } else {
+            memcpy(cur, cand, (size_t)w + 1);
+        }
+        q += n;
+        if (*q == '/') q++;
+    }
+    return 0;
+}
+
 int hl_cap_fs_root_for(const HlFsConfig *cfg, const char *path,
                        const char **root, size_t *root_len,
                        const char **rest, const char **err)
@@ -206,7 +283,12 @@ int hl_cap_fs_validate(const HlFsConfig *cfg, const char *path,
         return -1;
     }
 
-    return 0;
+    /* The deepest-ancestor check above sees only what realpath can resolve:
+     * a symbolic link below the root whose target does not exist made
+     * realpath fail, the walk stepped past it, and the link was accepted
+     * whatever it named ("plink -> /nonexistent/x"). So every component is
+     * looked at in turn, from the resolved root down. */
+    return validate_components(resolved_base, base_len, path, err_msg);
 }
 
 #ifndef HL_FS_PATH_MAX
