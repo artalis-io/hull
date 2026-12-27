@@ -21286,4 +21286,231 @@ UTEST(js_db_open_udf, cap_refusal_is_busy)
 
 #endif /* HL_ENABLE_DB && HL_ENABLE_SQLITE */
 
+#ifdef HL_ENABLE_READABLE_STREAM
+/* Private stream, controller and reader state must be collectible even
+ * though those objects refer to one another. A WeakMap value that refers
+ * back to its key is retained by this QuickJS build, so exercise the
+ * complete source lifecycle after dropping all application references. */
+UTEST(js_readable_owner, unreachable_stream_cycles_are_collected)
+{
+    init_js();
+    EXPECT_EQ(eval_int("ReadableStreamDefaultController.length"), 0);
+    EXPECT_EQ(eval_int("(()=>{try{new ReadableStreamDefaultController();"
+                       "return 0}catch(e){return e instanceof TypeError}})()"), 1);
+    JSMemoryUsage before = {0}, after = {0};
+    JS_RunGC(js.rt);
+    JS_ComputeMemoryUsage(js.rt, &before);
+    ASSERT_EQ(eval_int(
+        "(()=>{for(let i=0;i<1000;i++){"
+        "new ReadableStream({}, {highWaterMark:0}).getReader();"
+        "}})(); 1"), 1);
+    hl_js_run_jobs(&js);
+    JS_RunGC(js.rt);
+    JS_RunGC(js.rt);
+    JS_ComputeMemoryUsage(js.rt, &after);
+    EXPECT_LE(after.obj_count - before.obj_count, 32);
+}
+
+/* A retained terminal stream must release its no-longer-callable source.
+ * A close with queued data is the positive control: the source remains until
+ * the last chunk is read and the stream actually closes. */
+UTEST(js_readable_owner, terminal_stream_releases_source_algorithms)
+{
+    init_js();
+    JSMemoryUsage before = {0}, pending = {0}, after = {0};
+    JS_RunGC(js.rt);
+    JS_ComputeMemoryUsage(js.rt, &before);
+    ASSERT_EQ(eval_int(
+        "(()=>{const source={payload:Array.from({length:1000},()=>({})),"
+        "start(c){c.enqueue('x');c.close()}};"
+        "globalThis.heldStream=new ReadableStream(source,{highWaterMark:0})})(),1"), 1);
+    hl_js_run_jobs(&js);
+    JS_RunGC(js.rt);
+    JS_ComputeMemoryUsage(js.rt, &pending);
+    EXPECT_GE(pending.obj_count - before.obj_count, 900);
+    ASSERT_EQ(eval_int("heldStream.getReader().read();1"), 1);
+    hl_js_run_jobs(&js);
+    JS_RunGC(js.rt);
+    JS_RunGC(js.rt);
+    JS_ComputeMemoryUsage(js.rt, &after);
+    EXPECT_LE(after.obj_count - before.obj_count, 64);
+
+    const char *terminal[] = {
+        "(()=>{const source={payload:Array.from({length:1000},()=>({})),"
+        "start(c){c.close()}};globalThis.heldStream=new ReadableStream(source)})(),1",
+        "(()=>{const source={payload:Array.from({length:1000},()=>({})),"
+        "start(c){c.error(new Error('expected'))}};"
+        "globalThis.heldStream=new ReadableStream(source)})(),1",
+        "(()=>{const source={payload:Array.from({length:1000},()=>({})),"
+        "cancel(){}};globalThis.heldStream=new ReadableStream(source);"
+        "heldStream.cancel('done')})(),1"
+    };
+    for (size_t i = 0; i < sizeof terminal / sizeof terminal[0]; i++) {
+        ASSERT_EQ(eval_int(terminal[i]), 1);
+        hl_js_run_jobs(&js);
+        JS_RunGC(js.rt);
+        JS_RunGC(js.rt);
+        JS_ComputeMemoryUsage(js.rt, &after);
+        EXPECT_LE(after.obj_count - before.obj_count, 64);
+    }
+}
+
+UTEST(js_readable_owner, close_settles_reader_closed_before_pending_reads)
+{
+    init_js();
+    ASSERT_EQ(eval_int(
+        "globalThis.order=[];let controller;"
+        "const stream=new ReadableStream({start(c){controller=c}},"
+        "{highWaterMark:0});const reader=stream.getReader();"
+        "reader.closed.then(()=>order.push('closed'));"
+        "reader.read().then(r=>order.push(r.done?'read':'chunk'));"
+        "controller.close();1"), 1);
+    hl_js_run_jobs(&js);
+    char *result = eval_str("order.join(',')");
+    ASSERT_NE(result, NULL);
+    EXPECT_STREQ(result, "closed,read");
+    free(result);
+}
+
+/* Internal stream settlement must survive abandonment, while the source's
+ * application reaction retains its original run ownership. The observer
+ * belongs to a later run and must receive a terminal rejection. */
+UTEST(js_readable_owner, pending_pull_settles_after_abandonment)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.pulls=0; globalThis.resolvePull=null;"
+        "globalThis.stream=new ReadableStream({pull(){pulls++;"
+        " return new Promise(r=>{resolvePull=r})}},{highWaterMark:1});"
+        "globalThis.reader=stream.getReader();"
+        "globalThis.pending=reader.read(); 1"), 1);
+    hl_js_run_jobs(&js);
+    ASSERT_EQ(eval_int("pulls"), 1);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    hl_js_run_tag_abandon(&js, owner);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.settled=false; globalThis.rejected=false;"
+        "pending.then(()=>{settled=true},()=>{settled=true;rejected=true});"
+        "resolvePull(); 1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(settled && rejected && pulls===1)"), 1);
+}
+
+UTEST(js_readable_owner, pending_start_settles_after_abandonment)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.pulls=0; globalThis.resolveStart=null;"
+        "globalThis.stream=new ReadableStream({"
+        " start(){return new Promise(r=>{resolveStart=r})},"
+        " pull(){pulls++}},{highWaterMark:0});"
+        "globalThis.reader=stream.getReader();"
+        "globalThis.pending=reader.read(); 1"), 1);
+    hl_js_run_jobs(&js);
+    ASSERT_EQ(eval_int("pulls"), 0);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    hl_js_run_tag_abandon(&js, owner);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.settled=false; globalThis.rejected=false;"
+        "pending.then(()=>{settled=true},()=>{settled=true;rejected=true});"
+        "resolveStart(); 1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(settled && rejected && pulls===0)"), 1);
+}
+
+UTEST(js_readable_owner, pending_cancel_settles_after_abandonment)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.cancelCalls=0; globalThis.resolveCancel=null;"
+        "globalThis.stream=new ReadableStream({cancel(){cancelCalls++;"
+        " return new Promise(r=>{resolveCancel=r})}},{highWaterMark:0});"
+        "globalThis.cancelResult=stream.cancel('release');"
+        "globalThis.oldRan=false; cancelResult.then(()=>{oldRan=true}); 1"), 1);
+    hl_js_run_jobs(&js);
+    ASSERT_EQ(eval_int("cancelCalls"), 1);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    hl_js_run_tag_abandon(&js, owner);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.settled=false; globalThis.rejected=false;"
+        "cancelResult.then(()=>{settled=true},"
+        "()=>{settled=true;rejected=true});"
+        "resolveCancel(); 1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(settled && !rejected && !oldRan && cancelCalls===1)"), 1);
+}
+
+UTEST(js_readable_owner, foreign_live_run_cannot_invoke_source)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    ASSERT_EQ(eval_int(
+        "globalThis.pulls=0; globalThis.cancels=0;"
+        "globalThis.stream=new ReadableStream({"
+        " pull(c){pulls++;c.enqueue('x')},"
+        " cancel(){cancels++}},{highWaterMark:0}); 1"), 1);
+    hl_js_run_jobs(&js);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.readerDenied=false;globalThis.cancelDenied=false;"
+        "try{stream.getReader()}catch(e){readerDenied=e instanceof Error}"
+        "stream.cancel('foreign').catch(e=>{cancelDenied=e instanceof Error});1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(readerDenied && cancelDenied && "
+                       "pulls===0 && cancels===0 && !stream.locked)"), 1);
+    hl_js_run_tag_enter(&js, owner);
+    ASSERT_EQ(eval_int(
+        "globalThis.value='';stream.getReader().read().then(r=>value=r.value);1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(value==='x' && pulls===1 && cancels===0)"), 1);
+}
+
+UTEST(js_readable_owner, foreign_live_run_cannot_use_retained_reader)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    ASSERT_EQ(eval_int(
+        "globalThis.pulls=0;globalThis.stream=new ReadableStream({"
+        " pull(c){pulls++;c.enqueue('x')}},{highWaterMark:0});"
+        "globalThis.reader=stream.getReader();1"), 1);
+    hl_js_run_jobs(&js);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.denied=false;"
+        "reader.read().catch(e=>{denied=e instanceof Error});1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(denied && pulls===0)"), 1);
+    hl_js_run_tag_enter(&js, owner);
+    ASSERT_EQ(eval_int(
+        "globalThis.value='';reader.read().then(r=>value=r.value);1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(value==='x' && pulls===1)"), 1);
+}
+
+UTEST(js_readable_owner, foreign_run_cleans_abandoned_source_without_callback)
+{
+    init_js();
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.cancels=0;globalThis.stream=new ReadableStream({"
+        " cancel(){cancels++}},{highWaterMark:0});1"), 1);
+    hl_js_run_jobs(&js);
+    uint64_t owner = JS_GetJobTag(js.rt);
+    hl_js_run_tag_abandon(&js, owner);
+    hl_js_run_tag_new(&js);
+    ASSERT_EQ(eval_int(
+        "globalThis.cleaned=false;stream.cancel('cleanup').then(()=>{cleaned=true});1"), 1);
+    hl_js_run_jobs(&js);
+    EXPECT_EQ(eval_int("Number(cleaned && cancels===0 && !stream.locked)"), 1);
+}
+#endif
+
 UTEST_MAIN();
