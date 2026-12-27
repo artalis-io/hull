@@ -77,6 +77,11 @@ detect_case "a real build runs the hook"                 gone probe
 detect_case "-n does not"                                kept -n probe
 detect_case "-Bn does not"                               kept -Bn probe
 detect_case "-n with a variable does not"                kept -n FOO=bar probe
+# -q (question) and -t (touch) build nothing either; check-cc-probe's inner
+# `make -q` purged a developer's build before they counted.
+detect_case "-q does not"                                kept -q probe
+detect_case "-t does not"                                kept -t probe
+detect_case "-sq does not"                               kept -sq probe
 # The trap for a naive `findstring n`: a long option that contains an 'n' but
 # is not -n. This must still be treated as a real build.
 detect_case "--no-print-directory is not a dry run"      gone --no-print-directory probe
