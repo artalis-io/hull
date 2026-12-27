@@ -3,9 +3,13 @@
  * @brief Filesystem capability with path validation.
  *
  * All filesystem access from Lua/JS runtimes goes through these
- * functions. Three layers of defense:
- *   1. @ref hl_cap_fs_validate - path-traversal + symlink-escape check.
- *   2. Manifest allowlist (caller-supplied via #HlFsConfig).
+ * functions. Layers of defense:
+ *   1. The fs.* operations resolve through `fs_resolve` under the compiled
+ *      manifest policy (#HlFsConfig): the allowlist and the walk that keeps
+ *      a path inside its grant.
+ *   2. @ref hl_cap_fs_validate - a one-shot traversal / symlink check for
+ *      the callers that open by absolute path (blob.init, db.open); it
+ *      applies no allowlist.
  *   3. Kernel sandbox `unveil` (Linux/Cosmo) or Seatbelt profile (macOS),
  *      applied separately by `sandbox.c`.
  *

@@ -754,7 +754,7 @@ Seatbelt's other rules and the C-level capability layer apply as
 described above.
 
 **Active C-level defenses (defense-in-depth):**
-- `hl_cap_fs_validate()` rejects path traversal (absolute paths, `..`, symlink escapes via realpath)
+- `hl_cap_fs_validate()` rejects path traversal (absolute paths, `..`, and any dangling symbolic link or one resolving outside the root, found by walking each component with `lstat`), for the callers that open by absolute path
 - `hl_cap_env_get()` enforces allowlist
 - `hl_cap_db_query()` uses parameterized binding
 - `hl_cap_http_request()` validates host allowlist

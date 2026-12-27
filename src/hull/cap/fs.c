@@ -307,8 +307,9 @@ int hl_cap_fs_validate(const HlFsConfig *cfg, const char *path,
  * matching grant -> "permission" (fail closed).
  *
  * SCOPE: read/write/mmap/stat/list route through the policy, and so do
- * exists (via stat) and delete (the WRITE set). Only a direct
- * hl_cap_fs_validate consumer still checks lexically against base_dir. */
+ * exists (via stat) and delete (the WRITE set). A direct
+ * hl_cap_fs_validate consumer (blob.init, db.open) gets its one-shot
+ * component walk against base_dir instead, and no allowlist. */
 /* The authorization for `path` in `mode`: the selected grant's held anchor fd,
  * the residual under it (written into `scratch`), and the grant's symlink
  * policy. Returns 0, or -1 with *err_msg set. */

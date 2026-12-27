@@ -272,8 +272,8 @@ skips the syscall.
 
 ## Sandbox interaction
 
-`blob.init({dir})` validates `dir` via `hl_cap_fs_validate()` against
-`manifest.fs.write`. The macOS seatbelt sandbox pre-creates declared
+`blob.init({dir})` checks `dir` with `hl_cap_fs_validate()` (traversal,
+symbolic links) and against `manifest.fs.write`. The macOS seatbelt sandbox pre-creates declared
 write directories at apply time (so realpath can canonicalize them),
 which means blob's first `mkdir_p` of the root works under the
 sandbox without any hand-mkdir from user code.
