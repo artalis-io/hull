@@ -840,8 +840,12 @@ UTEST(host, proc_id_legacy_record_is_never_alive)
     EXPECT_EQ(0, legacy.native_pid);
     EXPECT_EQ(0ULL, legacy.start);
 
-    HlProcId self_legacy = { (long)getpid(), 0, 0 };
-    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&self_legacy));
+    HlProcId self_legacy = { (long)getpid(), 0, 0 }, me;
+    ASSERT_EQ(0, hl_proc_id_self(&me));
+    /* Where a start-time source exists a start-less record is insufficient;
+     * where none exists (native BSDs, cosmo on macOS / a BSD) the pid is the
+     * identity and kill(pid, 0) decides. */
+    EXPECT_EQ(me.start != 0 ? HL_PROC_UNKNOWN : HL_PROC_ALIVE, hl_proc_id_check(&self_legacy));
 
     HlProcId kid;
     int rel = -1;
@@ -859,6 +863,34 @@ UTEST(host, proc_id_legacy_record_is_never_alive)
 
 /* The decision table, platform-neutral: an inaccessible process (it exists,
  * nothing more can be read) is unknown, never alive or dead. */
+/* A Linux host with no /proc mounted: every stat file reads ENOENT. That is
+ * never "dead" unless kill(pid, 0) agrees (ESRCH), so a live process is not
+ * read as gone and nothing is cleaned up for it. */
+UTEST(host, proc_id_without_procfs_is_not_dead)
+{
+#if defined(__linux__) || defined(__COSMOPOLITAN__)
+    HlProcId self, kid;
+    ASSERT_EQ(0, hl_proc_id_self(&self));
+    if (self.start == 0) UTEST_SKIP("no /proc start-time source here");
+    int rel = -1;
+    pid_t c = spawn_identified(&kid, &rel, 0);
+    ASSERT_GT(c, 0);
+    char empty[HL_TEST_PATH_MAX];
+    ASSERT_TRUE(hl_test_mkdtemp(empty, sizeof empty, "hull_noproc") != NULL);
+    hl_host_test_proc_root(empty);
+    EXPECT_NE(HL_PROC_DEAD, hl_proc_id_check(&self));
+    EXPECT_NE(HL_PROC_DEAD, hl_proc_id_check(&kid));     /* alive, uninspectable */
+    close(rel);
+    int st = 0;
+    ASSERT_EQ(c, waitpid(c, &st, 0));
+    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&kid));     /* ESRCH: gone */
+    hl_host_test_proc_root(NULL);
+    rmdir(empty);
+#else
+    UTEST_SKIP("no procfs probe on this host");
+#endif
+}
+
 UTEST(host, proc_id_decision_table)
 {
     HlProcId rec = { 100, 200, 555 };

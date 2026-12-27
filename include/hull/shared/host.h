@@ -44,6 +44,9 @@ int hl_host_is_windows(void);
  * such symbol.
  */
 void hl_host_test_force_windows(int v);
+/* Test builds only: read process stat files under @p root instead of /proc
+ * (NULL = /proc), to model a host with no /proc mounted. */
+void hl_host_test_proc_root(const char *root);
 
 /**
  * @brief Would the Windows OS read @p path (an app-supplied path relative to
@@ -194,9 +197,12 @@ void hl_host_canon_drive(char *path);
  *  - @c native_pid: the kernel's id (the Win32 id on Windows, else pid);
  *  - @c start: the kernel's creation time for that id (Windows FILETIME,
  *    Linux /proc start ticks, macOS start microseconds). 0 = not recorded.
- * A record without a start time (every record written before this, or a
- * host with no source for it) is "insufficient": it can be shown dead,
- * never alive.
+ * A record without a start time, written before this on a host that has a
+ * start-time source, is "insufficient": it can be shown dead, never alive.
+ * A host with NO source (native BSDs, a cosmo APE on macOS or a BSD) writes
+ * every record with start 0; there the pid is the identity and kill(pid, 0)
+ * decides (degraded: a reused pid reads alive, which keeps a record and
+ * deletes none). Never on Windows.
  */
 typedef struct HlProcId {
     long pid;

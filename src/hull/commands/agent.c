@@ -766,7 +766,8 @@ static int json_document_valid(const char *buf, size_t len)
 
 /* If a LIVE dev session has published a discovery generation for `app_dir`, stream it to
  * stdout and return 0. "Live" (D9): both .hull/discovery.json and .hull/dev.json exist,
- * their session_pid values match, that supervisor PID is still alive (kill(pid,0)), AND
+ * their session_pid values match, that supervisor is confirmed alive by its recorded process
+ * identity (hl_proc_id_check, #1375), AND
  * the discovery document parses as complete valid JSON. Any mismatch / dead session /
  * missing file / malformed-or-truncated document -> -1 (caller falls back to standalone).
  * This rejects a stale/cross-reload sidecar and a corrupt/partial one. */

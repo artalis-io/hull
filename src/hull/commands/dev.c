@@ -144,9 +144,13 @@ static void dev_session_prune(void)
         if (errno || !end || *end || pid <= 0 || pid > INT_MAX) continue;
         if (pid == (long)getpid()) continue;
         char rec[HL_DEV_SESSION_RECORD_MAX + 1];
-        int fd = openat(dirfd(d), nm, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        /* Non-blocking and regular files only: a FIFO planted here would
+         * hang `hull dev --agent` at start (as hl_agent_read_sidecar refuses). */
+        int fd = openat(dirfd(d), nm, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
         if (fd < 0) continue;
-        ssize_t rl = read(fd, rec, sizeof rec);
+        struct stat rst;
+        ssize_t rl = -1;
+        if (fstat(fd, &rst) == 0 && S_ISREG(rst.st_mode)) rl = read(fd, rec, sizeof rec);
         close(fd);
         char nn[HL_DEV_SESSION_NONCE_LEN + 1];
         HlProcId id;

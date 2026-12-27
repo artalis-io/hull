@@ -154,7 +154,8 @@ int hl_tools_install_path(const char *name, char *out, size_t out_sz);
  *        `<base>.old.<id>`) whose installing process is CONFIRMED gone?
  *
  * `<id>` is the installer's process-identity token (hl_proc_id_format).
- * 1 only for a confirmed-dead owner other than this process. 0 for
+ * 1 only for a confirmed-dead owner that is not this process (a name with
+ * this pid but another start time was an earlier process's). 0 for
  * anything else: a live or uninspectable owner, a bare-pid name written
  * before #1375 (its owner can be shown dead on POSIX, never on Windows,
  * where a bare pid may be a Cosmopolitan or a Win32 id), or a name that is
