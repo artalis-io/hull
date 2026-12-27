@@ -48,8 +48,10 @@ Every result was identical across the three runs.
   each, no progress for 1h45m, `-j8`; this run: `vendor/log.c`, 5 CPU s,
   killed by the watchdog, `-j4`). The same objects compile in ~10 s alone,
   both from an ssh session and from a WMI-launched one. 5.1.0 did not wedge
-  in its one parallel build. Two samples do not show the defect is fixed in
-  5.1.0, and it is not claimed to be.
+  in its one parallel build. This matches the known 4.0.2 `cc1` wedge, #462
+  (about 12% of large-TU compiles on Windows, a crash inside cosmo's malloc
+  that cannot report itself; `.github/scripts/make-watched.sh`). Two samples
+  do not show the defect is fixed in 5.1.0, and it is not claimed to be.
 
 ## 2. O_NOATIME (8 of the 12)
 
@@ -245,44 +247,97 @@ closes pid reuse. Non-Windows hosts keep `kill(pid, 0)`. The four callers
 change only their record format, through one helper, and old records are read
 as unknown (fail closed).
 
-The stale-signal-file `kill(pid, 0)` result is a candidate upstream defect.
-`repro/process_identity.c` reproduces it standalone; the report is not filed
-yet.
+The stale-signal-file `kill(pid, 0)` result is reported upstream as
+jart/cosmopolitan#1562, with the standalone reproducer
+`repro/stale_pid_upstream.c` (`evidence/stale_pid_upstream.out`). The report
+states only what was observed.
 
 ## 5. Hosted-runner-only failures
 
 Hosted run `51943732533` (`windows-2025-vs2026`, image 20261213.340.1,
-Windows Server 2025 10.0.26100, workspace on `D:`). Evidence:
-`evidence/hosted-runner-logs.tar.xz` (failed-step log and every `unit-*.log`).
-Hosted main (`51952825005`) stops at the toolchain probe that #1373 fixes,
-so the hosted test results come from the #1373 branch, which is identical in
-`src/`.
+Windows Server 2025 10.0.26100). Evidence: `evidence/hosted-runner-logs.tar.xz`
+(the failed-step log and every `unit-*.log`). Hosted main (`51952825005`) stops
+at the toolchain probe that #1373 fixes, so the hosted test results come from
+the #1373 branch, whose `src/` is identical.
 
-| Test | Hosted | Edge | Status |
+| Test | Hosted | Edge (single volume) | Status |
 |---|---|---|---|
 | `hl_cap_blob.track_access_false_preserves_atime` | fail (O_NOATIME open) | skip | explained by §2 |
-| `host.path_covers_home_sub` | `hl_host_path_covers_home("/", ".hull")` = 0 | pass | open |
-| `hl_cap_db.database_file_reads_are_refused` | one `hit_b` = 0 | pass | open |
+| `host.path_covers_home_sub` | `hl_host_path_covers_home("/", ".hull")` = 0 | pass | **explained: second volume, pre-existing** |
+| `hl_cap_db.database_file_reads_are_refused` | `read_blob('/*')` not refused | pass | **explained: second volume, pre-existing** |
 
-The two open items both involve resolving `/`, a home directory, or a glob
-rooted at them. The likely common factor is a second volume: the hosted
-workspace and temp are on `D:`, while edge has only `C:`. 5.1.0 also spells
-system-drive paths differently (`repro/root_resolution.c`: cwd `/probe/na` on
-`C:` under 5.1.0, `/C/probe/na` under 4.0.2). A `subst` drive on edge did not
-reproduce it. The next step is a diagnostic on a host with a real second
-volume: the hosted runner, or a VHD-attached volume on edge.
+### 5.1 Diagnostic job on the hosted runner
 
-Reachability: `hl_host_path_too_broad` checks `rp == "/"` and bare drive
-roots before it calls `hl_host_path_covers_home`, so `HULL_CACHE_DIR=/` is
-still refused. That is not yet shown for every caller of
-`hl_host_path_covers_home`, and the item stays open until the root cause is
-known.
+Branch `diag/windows-hosted-volume`, run `52030661073`. It changes no `src/`:
+the two tests carry DIAG prints, and the job adds probes
+(`.github/diag/`). Evidence: `evidence/hosted-diagnostic/`.
+
+- **Layout** (`layout.txt`): two NTFS volumes. `C:` is the system drive and
+  holds `USERPROFILE` and `TEMP`. `D:` holds the workspace (`D:\a\hull\hull`)
+  and `RUNNER_TEMP`. Under the MSYS2 shell the tests run in, `HOME` and `TMP`
+  are on `D:` (`/D/a/_temp/msys64/...`). `DisableLastAccess = 3` (system
+  managed, last-access updates disabled).
+- **Resolution** (`resolution.txt`): in Hull's 5.1.0 build, `realpath("/")`
+  answers `/C`, the system drive's root. That is the 5.x model, spelled
+  drive-qualified by Hull's own `cosmo_path.h` wrapper (#1372). So `/` does
+  not cover a path on `D:`:
+  - `hl_host_path_covers_home("/", ".hull")` is 0 when the home is on `D:`;
+  - the DuckDB file-reach predicate does not refuse `read_blob('/*')` when the
+    database directory is on `D:`.
+- **What it depends on:** four runs on the same runner, with the working
+  directory and HOME/TMP each on `C:` or `D:`. Both tests pass whenever
+  HOME/TMP are on `C:` and fail whenever they are on `D:`, wherever the
+  working directory is.
+
+### 5.2 Reproduction on edge with a real second volume
+
+A 2 GiB VHDX attached as `V:` (NTFS; `harness/attach_second_volume.ps1`) and
+`harness/second_volume_run.sh`. Evidence: `evidence/edge-second-volume.out`.
+
+| Toolchain | HOME/TMP on `C:` | HOME/TMP on `V:` |
+|---|---|---|
+| cosmocc 4.0.2 | both pass | both fail as on the hosted runner |
+| cosmocc 5.1.0 | both pass | both fail as on the hosted runner |
+
+**Classification:** a pre-existing Hull assumption that the root `/` is an
+ancestor of every path. It is toolchain-independent, not a cosmocc 5.1.0
+regression, and seen only with the home or temp on a non-system volume. The
+earlier hosted runs never reached this step (#1375 summary).
+
+**Reachability:** every production caller (`fs_policy.c`, `cache_dir.c`,
+`sandbox.c`, `sandbox_tool.c`, `serve.c`, `exec_broker.c`, `exec_child.c`)
+refuses `/` and a bare drive root itself, through `strcmp(…, "/")` or
+`hl_host_path_too_broad`, whose bare-drive rule catches `/C`. So
+`HULL_CACHE_DIR=/`, a `/` grant and a `/` app directory are still refused
+with the home on another volume. The DuckDB predicate is not reachable on
+Windows: DuckDB is native-only and no cosmo build contains it. No reachable
+violation.
+
+**Proposed correction boundary (not implemented):** one shared host rule,
+"a filesystem root covers every path". On Windows that includes the lexical
+`/` and a bare drive's root. It is used by `host_rp_covers`
+(`shared/host.c`) and by the DuckDB glob-reach check
+(`hl_cap_db_sql_reaches_db_files`, `cap/db_common.c`), so the two predicates agree with the callers'
+own refusals. One PR, separate from the cosmocc migration items; both tests
+stay as written.
+
+### 5.3 Access time on the hosted runner
+
+`evidence/hosted-diagnostic/atime.txt`: with last-access updates disabled
+(`DisableLastAccess = 3`), no access (path `stat`, descriptor read, the blob
+reader's flags) moves the Windows last-access time on `C:` or `D:`. The
+runner therefore cannot show the stat side effect (#1376). It also cannot
+qualify a host where reads move the access time.
 
 ## 6. Status
 
 | Item | Status |
 |---|---|
 | Confirmed security-contract violation reachable through Hull | none found |
-| Shared validator contract (§3.2) | violated, pre-existing; own PR proposed |
-| Revert of cosmocc 5.1.0 | not indicated by the evidence so far |
+| Shared validator contract (§3.2) | violated, pre-existing; fixed on `fix/fs-validate-dangling-symlink` |
+| O_NOATIME (§2) | fixed on `fix/blob-noatime-capability` |
+| Process identity (§4) | fixed on `fix/process-identity`; upstream jart/cosmopolitan#1562 |
+| `stat()` access-time side effect | tracked separately, #1376 |
+| Hosted-only failures (§5) | explained: pre-existing second-volume dependency; correction proposed, not implemented |
+| Revert of cosmocc 5.1.0 | not indicated by the evidence |
 | Windows qualification gate | red |

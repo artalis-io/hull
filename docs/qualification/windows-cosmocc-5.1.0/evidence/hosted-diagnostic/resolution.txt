@@ -1,0 +1,150 @@
+######## A workspace(D:)+D:temp+runner HOME: cwd=/d/a/hull/hull TMP=/tmp HOME=/home/runneradmin
+root_resolution: cwd=/D/a/hull/hull
+  root       /                                    -> /
+  root-dot   /.                                   -> /
+  cwd        .                                    -> /D/a/hull/hull
+  tmp        /tmp                                 -> FAIL
+  C          /C                                   -> /C
+  D          /D                                   -> /D
+  c          /c                                   -> /c
+  d          /d                                   -> /d
+  HOME       /D/a/_temp/msys64/home/runneradmin   -> /D/a/_temp/msys64/home/runneradmin
+  USERPROF   /C/Users/runneradmin                 -> /C/Users/runneradmin
+  TMP        /D/a/_temp/msys64/tmp                -> /D/a/_temp/msys64/tmp
+  TEMP       /D/a/_temp/msys64/tmp                -> /D/a/_temp/msys64/tmp
+DIAG host: cwd=/D/a/hull/hull is_windows=1
+DIAG host: root           /                                        normalize=/ realpath=/C
+DIAG host: root-dot       /.                                       normalize=/. realpath=/C
+DIAG host: cwd            .                                        normalize=. realpath=/D/a/hull/hull
+DIAG host: HOME           /D/a/_temp/msys64/home/runneradmin       normalize=/D/a/_temp/msys64/home/runneradmin realpath=/D/a/_temp/msys64/home/runneradmin
+DIAG host: USERPROFILE    /C/Users/runneradmin                     normalize=/C/Users/runneradmin realpath=/C/Users/runneradmin
+DIAG host: TMP            /D/a/_temp/msys64/tmp                    normalize=/D/a/_temp/msys64/tmp realpath=/D/a/_temp/msys64/tmp
+DIAG host: TEMP           /D/a/_temp/msys64/tmp                    normalize=/D/a/_temp/msys64/tmp realpath=/D/a/_temp/msys64/tmp
+DIAG host: /C             /C                                       normalize=/C realpath=/C
+DIAG host: /D             /D                                       normalize=/D realpath=/D
+DIAG host: /tmp           /tmp                                     normalize=/tmp realpath=FAIL
+DIAG host: host_home      /D/a/_temp/msys64/home/runneradmin       normalize=/D/a/_temp/msys64/home/runneradmin realpath=/D/a/_temp/msys64/home/runneradmin
+DIAG host: covers_home('/', .hull)=0 covers_home('/', NULL)=0 too_broad('/')=1
+DIAG host: broad-HOME     /D/a/_temp/msys64/tmp/hull_broad_exxags  normalize=/D/a/_temp/msys64/tmp/hull_broad_exxags realpath=/D/a/_temp/msys64/tmp/hull_broad_exxags
+DIAG host: broad: covers_home('/', .hull)=0 covers_home(dir, .hull)=1 too_broad('/')=1
+[       OK ] diag.root_home_resolution (2178300ns)
+tests/hull/test_host.c:898: Failure
+  Expected : (hl_host_path_covers_home("/", ".hull")) == (1)
+    Actual : 0 vs 1
+[  FAILED  ] host.path_covers_home_sub (3514200ns)
+[  FAILED  ] host.path_covers_home_sub
+DIAG db: real=/D/a/_temp/msys64/tmp/hull_duckfile_er829a protect=/D/a/_temp/msys64/tmp/hull_duckfile_er829a/db/app.duckdb cwd=/D/a/hull/hull HOME=/D/a/_temp/msys64/home/runneradmin
+DIAG db: hit_b[23] NOT refused (got 0): SELECT * FROM read_blob('/*')
+tests/hull/cap/test_db.c:1955: Failure
+  Expected : (1) == (got)
+    Actual : 1 vs 0
+[  FAILED  ] hl_cap_db.database_file_reads_are_refused (61617000ns)
+[  FAILED  ] hl_cap_db.database_file_reads_are_refused
+######## B workspace(D:)+C:temp+C:home: cwd=/d/a/hull/hull TMP=C:\diagws\tmp HOME=C:\diagws\home
+root_resolution: cwd=/D/a/hull/hull
+  root       /                                    -> /
+  root-dot   /.                                   -> /
+  cwd        .                                    -> /D/a/hull/hull
+  tmp        /tmp                                 -> FAIL
+  C          /C                                   -> /C
+  D          /D                                   -> /D
+  c          /c                                   -> /c
+  d          /d                                   -> /d
+  HOME       /C/diagws/home                       -> /C/diagws/home
+  USERPROF   /C/Users/runneradmin                 -> /C/Users/runneradmin
+  TMP        /C/diagws/tmp                        -> /C/diagws/tmp
+  TEMP       /C/diagws/tmp                        -> /C/diagws/tmp
+DIAG host: cwd=/D/a/hull/hull is_windows=1
+DIAG host: root           /                                        normalize=/ realpath=/C
+DIAG host: root-dot       /.                                       normalize=/. realpath=/C
+DIAG host: cwd            .                                        normalize=. realpath=/D/a/hull/hull
+DIAG host: HOME           /C/diagws/home                           normalize=/C/diagws/home realpath=/C/diagws/home
+DIAG host: USERPROFILE    /C/Users/runneradmin                     normalize=/C/Users/runneradmin realpath=/C/Users/runneradmin
+DIAG host: TMP            /C/diagws/tmp                            normalize=/C/diagws/tmp realpath=/C/diagws/tmp
+DIAG host: TEMP           /C/diagws/tmp                            normalize=/C/diagws/tmp realpath=/C/diagws/tmp
+DIAG host: /C             /C                                       normalize=/C realpath=/C
+DIAG host: /D             /D                                       normalize=/D realpath=/D
+DIAG host: /tmp           /tmp                                     normalize=/tmp realpath=FAIL
+DIAG host: host_home      /C/diagws/home                           normalize=/C/diagws/home realpath=/C/diagws/home
+DIAG host: covers_home('/', .hull)=1 covers_home('/', NULL)=1 too_broad('/')=1
+DIAG host: broad-HOME     /C/diagws/tmp/hull_broad_72gaim          normalize=/C/diagws/tmp/hull_broad_72gaim realpath=/C/diagws/tmp/hull_broad_72gaim
+DIAG host: broad: covers_home('/', .hull)=1 covers_home(dir, .hull)=1 too_broad('/')=1
+[       OK ] diag.root_home_resolution (3658200ns)
+[       OK ] host.path_covers_home_sub (5502000ns)
+DIAG db: real=/C/diagws/tmp/hull_duckfile_53ztrp protect=/C/diagws/tmp/hull_duckfile_53ztrp/db/app.duckdb cwd=/D/a/hull/hull HOME=/C/diagws/home
+[       OK ] hl_cap_db.database_file_reads_are_refused (12789100ns)
+######## C C:+C:temp+C:home: cwd=/c/diagws TMP=C:\diagws\tmp HOME=C:\diagws\home
+root_resolution: cwd=/diagws
+  root       /                                    -> /
+  root-dot   /.                                   -> /
+  cwd        .                                    -> /diagws
+  tmp        /tmp                                 -> FAIL
+  C          /C                                   -> /C
+  D          /D                                   -> /D
+  c          /c                                   -> /c
+  d          /d                                   -> /d
+  HOME       /C/diagws/home                       -> /C/diagws/home
+  USERPROF   /C/Users/runneradmin                 -> /C/Users/runneradmin
+  TMP        /C/diagws/tmp                        -> /C/diagws/tmp
+  TEMP       /C/diagws/tmp                        -> /C/diagws/tmp
+DIAG host: cwd=/C/diagws is_windows=1
+DIAG host: root           /                                        normalize=/ realpath=/C
+DIAG host: root-dot       /.                                       normalize=/. realpath=/C
+DIAG host: cwd            .                                        normalize=. realpath=/C/diagws
+DIAG host: HOME           /C/diagws/home                           normalize=/C/diagws/home realpath=/C/diagws/home
+DIAG host: USERPROFILE    /C/Users/runneradmin                     normalize=/C/Users/runneradmin realpath=/C/Users/runneradmin
+DIAG host: TMP            /C/diagws/tmp                            normalize=/C/diagws/tmp realpath=/C/diagws/tmp
+DIAG host: TEMP           /C/diagws/tmp                            normalize=/C/diagws/tmp realpath=/C/diagws/tmp
+DIAG host: /C             /C                                       normalize=/C realpath=/C
+DIAG host: /D             /D                                       normalize=/D realpath=/D
+DIAG host: /tmp           /tmp                                     normalize=/tmp realpath=FAIL
+DIAG host: host_home      /C/diagws/home                           normalize=/C/diagws/home realpath=/C/diagws/home
+DIAG host: covers_home('/', .hull)=1 covers_home('/', NULL)=1 too_broad('/')=1
+DIAG host: broad-HOME     /C/diagws/tmp/hull_broad_w8xx15          normalize=/C/diagws/tmp/hull_broad_w8xx15 realpath=/C/diagws/tmp/hull_broad_w8xx15
+DIAG host: broad: covers_home('/', .hull)=1 covers_home(dir, .hull)=1 too_broad('/')=1
+[       OK ] diag.root_home_resolution (4360400ns)
+[       OK ] host.path_covers_home_sub (6907900ns)
+DIAG db: real=/C/diagws/tmp/hull_duckfile_yhca1t protect=/C/diagws/tmp/hull_duckfile_yhca1t/db/app.duckdb cwd=/C/diagws HOME=/C/diagws/home
+[       OK ] hl_cap_db.database_file_reads_are_refused (14316600ns)
+######## D C:+D:temp+runner HOME: cwd=/c/diagws TMP=/tmp HOME=/home/runneradmin
+root_resolution: cwd=/diagws
+  root       /                                    -> /
+  root-dot   /.                                   -> /
+  cwd        .                                    -> /diagws
+  tmp        /tmp                                 -> FAIL
+  C          /C                                   -> /C
+  D          /D                                   -> /D
+  c          /c                                   -> /c
+  d          /d                                   -> /d
+  HOME       /D/a/_temp/msys64/home/runneradmin   -> /D/a/_temp/msys64/home/runneradmin
+  USERPROF   /C/Users/runneradmin                 -> /C/Users/runneradmin
+  TMP        /D/a/_temp/msys64/tmp                -> /D/a/_temp/msys64/tmp
+  TEMP       /D/a/_temp/msys64/tmp                -> /D/a/_temp/msys64/tmp
+DIAG host: cwd=/C/diagws is_windows=1
+DIAG host: root           /                                        normalize=/ realpath=/C
+DIAG host: root-dot       /.                                       normalize=/. realpath=/C
+DIAG host: cwd            .                                        normalize=. realpath=/C/diagws
+DIAG host: HOME           /D/a/_temp/msys64/home/runneradmin       normalize=/D/a/_temp/msys64/home/runneradmin realpath=/D/a/_temp/msys64/home/runneradmin
+DIAG host: USERPROFILE    /C/Users/runneradmin                     normalize=/C/Users/runneradmin realpath=/C/Users/runneradmin
+DIAG host: TMP            /D/a/_temp/msys64/tmp                    normalize=/D/a/_temp/msys64/tmp realpath=/D/a/_temp/msys64/tmp
+DIAG host: TEMP           /D/a/_temp/msys64/tmp                    normalize=/D/a/_temp/msys64/tmp realpath=/D/a/_temp/msys64/tmp
+DIAG host: /C             /C                                       normalize=/C realpath=/C
+DIAG host: /D             /D                                       normalize=/D realpath=/D
+DIAG host: /tmp           /tmp                                     normalize=/tmp realpath=FAIL
+DIAG host: host_home      /D/a/_temp/msys64/home/runneradmin       normalize=/D/a/_temp/msys64/home/runneradmin realpath=/D/a/_temp/msys64/home/runneradmin
+DIAG host: covers_home('/', .hull)=0 covers_home('/', NULL)=0 too_broad('/')=1
+DIAG host: broad-HOME     /D/a/_temp/msys64/tmp/hull_broad_p2pyhe  normalize=/D/a/_temp/msys64/tmp/hull_broad_p2pyhe realpath=/D/a/_temp/msys64/tmp/hull_broad_p2pyhe
+DIAG host: broad: covers_home('/', .hull)=0 covers_home(dir, .hull)=1 too_broad('/')=1
+[       OK ] diag.root_home_resolution (2772500ns)
+tests/hull/test_host.c:898: Failure
+  Expected : (hl_host_path_covers_home("/", ".hull")) == (1)
+    Actual : 0 vs 1
+[  FAILED  ] host.path_covers_home_sub (3360500ns)
+[  FAILED  ] host.path_covers_home_sub
+DIAG db: real=/D/a/_temp/msys64/tmp/hull_duckfile_qhbp2d protect=/D/a/_temp/msys64/tmp/hull_duckfile_qhbp2d/db/app.duckdb cwd=/C/diagws HOME=/D/a/_temp/msys64/home/runneradmin
+DIAG db: hit_b[23] NOT refused (got 0): SELECT * FROM read_blob('/*')
+tests/hull/cap/test_db.c:1955: Failure
+  Expected : (1) == (got)
+    Actual : 1 vs 0
+[  FAILED  ] hl_cap_db.database_file_reads_are_refused (16271000ns)
+[  FAILED  ] hl_cap_db.database_file_reads_are_refused

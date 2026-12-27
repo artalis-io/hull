@@ -1,0 +1,8 @@
+child getpid()=343096 GetCurrentProcessId()=33196
+-- while running
+kill(343096, 0) = 0 errno=0; /C/ProgramData/cosmo/sig/167/343096.pid exists
+-- taskkill /F /PID 33196 (its Win32 id)
+SUCCESS: The process with PID 33196 has been terminated.
+-- after it was terminated
+kill(343096, 0) = 0 errno=0; /C/ProgramData/cosmo/sig/167/343096.pid exists
+Win32 processes with that id: 0

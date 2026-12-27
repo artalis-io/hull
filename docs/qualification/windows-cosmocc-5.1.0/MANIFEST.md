@@ -31,10 +31,10 @@ only.
 |---|---|---|
 | OS | Windows 10.0.26300.10253 | Windows Server 2025 Datacenter 10.0.26100 |
 | Image | - | `windows-2025-vs2026` 20261213.340.1 |
-| Volumes | one NTFS volume, `C:` | workspace and temp on `D:` |
-| `fsutil behavior query disablelastaccess` | `2` (system managed) | not captured (see the diagnostic job) |
+| Volumes | one NTFS volume, `C:` (plus `V:` for §5.2) | NTFS `C:` (system, USERPROFILE, TEMP) and `D:` (workspace, RUNNER_TEMP, MSYS2 HOME/TMP) |
+| `fsutil behavior query disablelastaccess` | `2` (system managed, enabled) | `3` (system managed, disabled) |
 | Shell / make | MSYS2 (`msys2-runtime 3.6.10-3`), UCRT64, GNU Make 4.4.1 | MSYS2, as in `windows-source-build.yml` |
-| Runs | baseline 2026-12-26/27; repro probes 2026-12-27 | run `51943732533` (tests), `51952825005` (main) |
+| Runs | baseline 2026-12-26/27; repro probes and the `V:` second-volume reproduction (2 GiB VHDX, NTFS) 2026-12-27 | run `51943732533` (tests), `51952825005` (main), diagnostic `52030661073` (`diag/windows-hosted-volume` at `823f1aa7a`) |
 
 ## Evidence files
 
@@ -56,6 +56,14 @@ only.
 | `harness/hangkill.ps1` | `4755cfe750230ebb3ada81de3bc87e42c12611e2fc502c3124e2a4dd4def476f` |
 | `harness/one_target.sh` | `fb7e1be2f1a4e8c7cc2a2955a0f41f4e83817a2c5e42fedd6b6f347a92c18037` |
 | `harness/run_security_probes.sh` | `27b3851fb77cbad7841c07b2944b2384e049f734b0de5c206205c795ff5aec06` |
+| `evidence/hosted-diagnostic/layout.txt` | `ec45c12eb275924853dfe727a221d385ac826c44e8235cb43997ec2a995a86c2` |
+| `evidence/hosted-diagnostic/resolution.txt` | `f811c67de928ff966c4ba595cd739652698baa1564b5c12de4855e38a38a2320` |
+| `evidence/hosted-diagnostic/atime.txt` | `301b451a674879133d3fbe328ea3f4a226b92c16f6b9434b3b6c618da53479ad` |
+| `evidence/edge-second-volume.out` | `40c99f65dfdce0b6208713f973d8b9d13c598b38008b6f2c34975c182cbeb1c3` |
+| `evidence/stale_pid_upstream.out` | `09b8affef37331dbfa247c644431575f14bee870e65f3a58c5cf0da086db33a8` |
+| `repro/stale_pid_upstream.c` | `a9ef1d04ae7804efb126269cf3d5d80204ae4d6c649798560ce7f1f20bbc0168` |
+| `harness/attach_second_volume.ps1` | `8b61c96a1ea3d590644bd9725020e76002e118170995f83726f1b4c481a4d19f` |
+| `harness/second_volume_run.sh` | `655a83cdeeb6260c7f2324d25d4cf15b710fe495920a2f79885bbdde467c4944` |
 
 `edge-baseline-logs.tar.xz` holds `bl3/baseline.out`, `bl3/c402/*` and
 `bl3/c510/*` (build logs, `hangs.log`, three logs per suite).

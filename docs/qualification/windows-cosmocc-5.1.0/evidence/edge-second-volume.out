@@ -1,0 +1,24 @@
+== c402 HOME/TMP on C:
+[       OK ] host.path_covers_home_sub 
+[       OK ] hl_cap_db.database_file_reads_are_refused 
+== c402 HOME/TMP on V:
+  Expected : (hl_host_path_covers_home("/", ".hull")) == (1)
+    Actual : 0 vs 1
+[  FAILED  ] host.path_covers_home_sub 
+[  FAILED  ] host.path_covers_home_sub
+  Expected : (1) == (hl_cap_db_sql_reaches_db_files(hit_b[i], 0, protect))
+    Actual : 1 vs 0
+[  FAILED  ] hl_cap_db.database_file_reads_are_refused 
+[  FAILED  ] hl_cap_db.database_file_reads_are_refused
+== c510 HOME/TMP on C:
+[       OK ] host.path_covers_home_sub 
+[       OK ] hl_cap_db.database_file_reads_are_refused 
+== c510 HOME/TMP on V:
+  Expected : (hl_host_path_covers_home("/", ".hull")) == (1)
+    Actual : 0 vs 1
+[  FAILED  ] host.path_covers_home_sub 
+[  FAILED  ] host.path_covers_home_sub
+  Expected : (1) == (hl_cap_db_sql_reaches_db_files(hit_b[i], 0, protect))
+    Actual : 1 vs 0
+[  FAILED  ] hl_cap_db.database_file_reads_are_refused 
+[  FAILED  ] hl_cap_db.database_file_reads_are_refused
