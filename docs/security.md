@@ -215,10 +215,11 @@ This is the primary threat model. Hull exists to make it possible to trust apps 
 **Attack: Path traversal to read /etc/passwd**
 
 - **Prevention:** `hl_cap_fs_validate()` rejects:
-  - Absolute paths (starts with `/`)
-  - `..` components
+  - An empty path, absolute paths (starts with `/`), and on Windows the forms `hl_host_path_unsafe_on_windows` refuses
+  - `..` components, and a first component `.hull` in any letter case (reserved)
   - Any path that resolves outside the app's base directory via `realpath()` ancestor check
-  - Symlink escapes (realpath resolves symlinks before checking)
+  - Symlink escapes: each existing component is `lstat`ed from the root, and a symbolic link must resolve to an existing path inside it. A dangling link is refused even when its target would lie inside (the target made later would not be checked), and so is a component whose `lstat` fails other than ENOENT / ENOTDIR (EACCES, EIO, ...); a link whose target cannot be resolved (a loop, an unreadable directory) is refused as an escape. A component that does not exist yet, or sits under a non-directory (ENOENT / ENOTDIR), ends the walk, accepted.
+  - Limit: the check runs once, before the caller opens the path, so a link planted between the check and the open is not seen. Its two callers (`blob.init`, `db.open`) open by absolute path and each makes its own link check first, also before the open; the window is not closed for them. The fs capability's own operations (`fs.read` / `fs.write` / ...) do not use this function: they resolve descriptor-relative through `fs_resolve`, which checks each step as it opens it.
 - Kernel unveil() also blocks access to undeclared paths.
 
 **Attack: Inject native code at runtime via JIT, dlopen, or mmap(W|X)**

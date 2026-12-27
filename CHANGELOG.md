@@ -142,6 +142,12 @@ release-artifact layout).
   JavaScript frontend answers that TypeScript needs it.
 
 ### Security
+- **`hl_cap_fs_validate` refuses every dangling symbolic link, and any link resolving outside the root.**
+  `realpath()` of a dangling link fails, and the ancestor check stepped past it, so an in-root
+  link to a missing outside path passed. The validator now walks each existing component with
+  `lstat` and refuses a link that is dangling or resolves outside the root, and a component it
+  cannot inspect. Both callers (`blob.init`, `db.open`) already refused any link component, so no
+  reachable escape was found. Present under cosmocc 4.0.2 and natively; found by #1375.
 - **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check
   (`hl_macos_hardened_runtime_active`) tested `CS_HARD` (0x100), which `codesign -o hard` sets
   without the Hardened Runtime: measured, an ad-hoc `-o hard` signature reads CS_HARD=1

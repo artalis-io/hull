@@ -178,7 +178,7 @@ Every capability is a C function that validates inputs before performing the ope
 
 ### Filesystem (`cap/fs.c`)
 
-- `hl_cap_fs_validate(path, base_dir)`. Rejects absolute paths, `..` components, symlink escapes via `realpath()` ancestor check
+- `hl_cap_fs_validate(cfg, path, err_msg)`. Rejects empty and absolute paths, `..` components, a first component `.hull`, and symlinks that are dangling or resolve outside the root (a per-component `lstat` walk); used by `blob.init` and `db.open`
 - `hl_cap_fs_read(path, base_dir, ...)`. Read file within base directory
 - `hl_cap_fs_write(path, base_dir, ...)`. Write file, auto-creates parent directories
 - `hl_cap_fs_exists()` / `hl_cap_fs_delete()`. Existence check and deletion
