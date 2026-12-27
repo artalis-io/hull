@@ -50,8 +50,11 @@ endif
 # outer one's mode: under `make -n` (and -t / -q) it printed its own echo
 # commands instead of running them, the KL_ALLOC_ALIGNMENT= word never
 # appeared, and every Keel-including compile lost its alignment flags. The
-# outer command-line variables also reached it, which Keel's
-# mk/alloc_alignment.mk refuses for its internal names. MSYS2's make (4.4.1)
+# outer command-line variables also reached it through MAKEFLAGS, which Keel's
+# mk/alloc_alignment.mk refuses for its internal names. (GNU make 4.4 also
+# exports command-line variables to $(shell) through the environment, which
+# clearing MAKEFLAGS does not stop; KEEL_ALLOC_GEN_ROOT is passed on the
+# query's own command line below, which overrides that.) MSYS2's make (4.4.1)
 # hit it in the Windows source build's toolchain probe; GNU make 4.3 and
 # Apple's 3.81 pass nothing to $(shell) and were not affected. Clearing them
 # keeps the query what this comment promises: Keel's answer for CC alone.

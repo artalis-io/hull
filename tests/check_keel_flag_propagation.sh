@@ -100,10 +100,24 @@ fi
 # through a -f makefile (not passed to sub-makes) in a dry run of a goal nothing
 # names, so the tree guard holds. $1 = variable, $2 = extra make variables.
 mk_var() {
-    printf '$(info MKVAR=[$(%s)])\n' "$1" > "$TMP/var.mk"
+    printf '$(info MKVAR=[$(%s)])\ncheck-keel-flags-nothing: ;\n' "$1" > "$TMP/var.mk"
+    # A make that fails (an $(error) at parse time) is a failure, never "the
+    # variable is empty": an empty CFI flag skips the CFI checks.
+    rc=0
     # shellcheck disable=SC2086
-    $MAKE -s -n -f Makefile -f "$TMP/var.mk" $BASE_VARS $2 check-keel-flags-nothing 2>/dev/null \
-        | sed -n 's/^MKVAR=\[\(.*\)\]$/\1/p' | head -1
+    $MAKE -s -n -f Makefile -f "$TMP/var.mk" $BASE_VARS $2 check-keel-flags-nothing \
+        > "$TMP/var.out" 2> "$TMP/var.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        printf '%s\n' "$1 ($2): make exited $rc: $(head -3 "$TMP/var.err" | tr '\n' ' ')" >> "$TMP/mkvar.failed"
+        return 0
+    fi
+    sed -n 's/^MKVAR=\[\(.*\)\]$/\1/p' "$TMP/var.out" | head -1
+}
+# Report every mk_var whose make failed (mk_var runs in a subshell).
+mk_var_check() {
+    [ -s "$TMP/mkvar.failed" ] || return 0
+    while IFS= read -r l; do bad "reading a Makefile variable: $l"; done < "$TMP/mkvar.failed"
+    : > "$TMP/mkvar.failed"
 }
 
 # Dry-run one configuration. $1 = make variables, $2 = "plain" or "4.4" (the
@@ -241,6 +255,7 @@ check_config "HL_OPT=-O0"       "HL_OPT=-O0 HL_ENABLE_LTO=0 HL_ENABLE_CFI=0" ' -
 #    second probe drifted from the Makefile's (it took a relative or multi-word
 #    CC differently and checked plain -flto, not -flto=thin).
 lto_flag=$(mk_var HL_LTO_CFLAG "HL_ENABLE_LTO=1 HL_ENABLE_CFI=0")
+mk_var_check
 if [ -n "$lto_flag" ]; then
     check_config "HL_ENABLE_LTO=1"  "HL_OPT=-O2 HL_ENABLE_LTO=1 HL_ENABLE_CFI=0" " $lto_flag" ''
 else
@@ -262,6 +277,7 @@ check_config "KEEL_ALLOC_ALIGNMENT=4" "HL_OPT=-O2 HL_ENABLE_LTO=0 HL_ENABLE_CFI=
 #    -fsanitize=cfi-icall on anything but clang and drops CFI without ld.lld,
 #    so asserting CFI flags elsewhere would test the probe, not propagation.
 cfi_flag=$(mk_var HL_CFI_CFLAG "HL_ENABLE_CFI=1")
+mk_var_check
 if [ -n "$cfi_flag" ]; then
     check_config "HL_ENABLE_CFI=1" "HL_OPT=-O2 HL_ENABLE_CFI=1" " $cfi_flag" ''
     check_config "HL_ENABLE_CFI=1" "HL_OPT=-O2 HL_ENABLE_CFI=1" ' -fsplit-lto-unit' ''

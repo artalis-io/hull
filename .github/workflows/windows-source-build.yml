@@ -422,8 +422,9 @@ jobs:
           # step failed every night with stderr discarded. The same dry run
           # also showed GNU make 4.4's MAKEFLAGS export emptying Hull's own
           # alignment query (mk/vendor/keel.mk).
-          # AR is exported to GITHUB_ENV by the build-tool step below; this step
-          # runs first, so pick it the same way.
+          # AR is chosen and exported to GITHUB_ENV later in this same step
+          # (the build-tool checks below); the gate needs it now, so pick it
+          # the same way, from the same candidates in the same order.
           probe_ar=""
           for cand in ar x86_64-linux-cosmo-ar aarch64-linux-cosmo-ar cosmoar; do
             command -v "$cand" >/dev/null 2>&1 && { probe_ar=$cand; break; }

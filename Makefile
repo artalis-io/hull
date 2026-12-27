@@ -538,6 +538,7 @@ WAMR_CFLAGS      += $(VENDOR_HARDEN)
 # Phase 1 audit (2026-06-19, Apple clang 17 arm64) confirmed clean
 # across all vendor TUs including byte-reproducible builds.  See
 # docs/security.md § 4c for the threat-model framing.
+
 # $(call hl_cc_accepts,FLAGS): FLAGS if $(CC) compiles a trivial TU with them,
 # else empty. The verdict is the OBJECT, not only the exit status: cosmocc's
 # fat driver under MSYS2 on Windows exits 0 whatever happens, and it compiles

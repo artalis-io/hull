@@ -117,8 +117,9 @@ release-artifact layout).
     - Each probe gets a fresh `mktemp -d` directory. With none it accepts nothing; there is no
       fixed fallback path.
     - A relative `CC` is made absolute first, and a multi-word `CC` is passed as given.
-  - Real builds on Linux, macOS and Windows, and cosmo builds on Linux and macOS, were not
-    affected.
+  - Default builds on Linux, macOS and Windows, and default cosmo builds on Linux and macOS,
+    were not affected. Two real builds were: `make KEEL_ALLOC_ALIGNMENT=4` (or `_GUARANTEE`) on
+    GNU make 4.3 / 3.81, and `HL_ENABLE_LTO=1` / `HL_ENABLE_CFI=1` on Windows, both above.
 - **`hull build` no longer runs out of memory on a few MiB of embedded files.** A build through
   the C compiler (any `--with` feature such as `postgres` or `mysql`, a cosmo build, or
   `--compiler`) wrote the app registry's C source by formatting every embedded byte as `0x..`
