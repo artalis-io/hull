@@ -552,3 +552,17 @@ int hl_tools_status(const char *name, const char *hull_exe, HlToolStatus *out)
     }
     return 0;
 }
+
+int hl_tools_staging_owner_gone(const char *base, const char *name)
+{
+    if (!base || !name) return 0;
+    size_t bl = strlen(base);
+    if (strncmp(name, base, bl) != 0) return 0;
+    const char *rest = name + bl, *tok = NULL;
+    if (strncmp(rest, ".tmp.", 5) == 0 || strncmp(rest, ".old.", 5) == 0) tok = rest + 5;
+    if (!tok || !*tok) return 0;
+    HlProcId owner;
+    if (hl_proc_id_parse(tok, strlen(tok), &owner) != 0) return 0;
+    if (owner.pid == (long)getpid()) return 0;
+    return hl_proc_id_check(&owner) == HL_PROC_DEAD;
+}

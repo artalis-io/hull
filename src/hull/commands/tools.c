@@ -37,7 +37,7 @@
 #include "hull/release_io.h"
 #include "hull/tools_install.h"
 #include "hull/cap/tar.h"
-#include "hull/shared/host.h"   /* hl_host_pid_alive */
+#include "hull/shared/host.h"   /* hl_proc_id_* */
 #include "sh_json.h"
 
 #include <keel/allocator.h>
@@ -286,9 +286,14 @@ static int rm_rf(const char *path)
     return rc;
 }
 
-/* Remove the <dest>.tmp.<pid> / <dest>.old.<pid> siblings an install
- * killed part-way left behind - those of processes no longer running (a
- * concurrent install's own are left alone). */
+/* Remove the <dest>.tmp.<id> / <dest>.old.<id> siblings an install killed
+ * part-way left behind. <id> is the installing process's identity token
+ * (hl_proc_id_format, #1375); a sibling is removed only when that process
+ * is CONFIRMED gone. A concurrent install's own are left alone, and so is
+ * anything unknown: a sibling named by a bare pid (written before) or a
+ * process this cannot inspect. Under Cosmopolitan 5.x on Windows a bare pid
+ * is not a Win32 id, and treating "cannot tell" as gone removed a live
+ * install's staging directory. */
 static void sweep_bundle_debris(const char *dest)
 {
     char parent[PATH_MAX];
@@ -297,24 +302,12 @@ static void sweep_bundle_debris(const char *dest)
     if (!slash || slash == parent) return;
     *slash = '\0';
     const char *base = slash + 1;
-    size_t bl = strlen(base);
     DIR *d = opendir(parent);
     if (!d) return;
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
         const char *n = de->d_name;
-        if (strncmp(n, base, bl) != 0) continue;
-        const char *rest = n + bl;
-        const char *pidp = NULL;
-        if (strncmp(rest, ".tmp.", 5) == 0) pidp = rest + 5;
-        else if (strncmp(rest, ".old.", 5) == 0) pidp = rest + 5;
-        if (!pidp || !*pidp) continue;
-        char *end = NULL;
-        long pid = strtol(pidp, &end, 10);
-        if (!end || *end != '\0' || pid <= 0) continue;
-        /* Not kill(pid, 0): under Cosmopolitan on Windows it terminates
-         * the process it names. */
-        if (pid != (long)getpid() && hl_host_pid_alive(pid) == 1) continue;  /* live */
+        if (!hl_tools_staging_owner_gone(base, n)) continue;   /* live or unknown */
         char victim[PATH_MAX];
         if ((size_t)snprintf(victim, sizeof victim, "%s/%s", parent, n) < sizeof victim)
             (void)rm_rf(victim);
@@ -448,9 +441,14 @@ static int install_one(const HlToolSpec *spec, const char *platform,
         char dest[PATH_MAX], tmp[PATH_MAX], old[PATH_MAX];
         int rc = hl_tools_install_path(spec->name, dest, sizeof(dest));
         if (rc == 0) {
-            int n1 = snprintf(tmp, sizeof tmp, "%s.tmp.%ld", dest, (long)getpid());
-            int n2 = snprintf(old, sizeof old, "%s.old.%ld", dest, (long)getpid());
-            if (n1 < 0 || (size_t)n1 >= sizeof tmp ||
+            HlProcId self;
+            char tok[HL_PROC_ID_TOKEN_MAX];
+            if (hl_proc_id_self(&self) != 0 ||
+                hl_proc_id_format(&self, tok, sizeof tok) != 0)
+                tok[0] = '\0';
+            int n1 = snprintf(tmp, sizeof tmp, "%s.tmp.%s", dest, tok);
+            int n2 = snprintf(old, sizeof old, "%s.old.%s", dest, tok);
+            if (!tok[0] || n1 < 0 || (size_t)n1 >= sizeof tmp ||
                 n2 < 0 || (size_t)n2 >= sizeof old)
                 rc = -1;
         }
@@ -540,7 +538,13 @@ static int install_one(const HlToolSpec *spec, const char *platform,
     }
 
     char tmp_link[PATH_MAX];
-    int n = snprintf(tmp_link, sizeof(tmp_link), "%s.tmp.%d", target, (int)getpid());
+    /* Named by the process identity, as the bundle staging is: a bare pid
+     * is not unique across Cosmopolitan and Win32 pid spaces (#1375). */
+    HlProcId self;
+    char tok[HL_PROC_ID_TOKEN_MAX];
+    int n = -1;
+    if (hl_proc_id_self(&self) == 0 && hl_proc_id_format(&self, tok, sizeof tok) == 0)
+        n = snprintf(tmp_link, sizeof(tmp_link), "%s.tmp.%s", target, tok);
     if (n < 0 || (size_t)n >= sizeof(tmp_link)) {
         fprintf(stderr, "hull tools: symlink tmp path overflow\n");
         return -1;
