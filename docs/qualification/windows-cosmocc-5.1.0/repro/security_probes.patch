@@ -1,0 +1,101 @@
+diff --git a/tests/hull/cap/test_fs.c b/tests/hull/cap/test_fs.c
+index 48c59bc68..46084e1e7 100644
+--- a/tests/hull/cap/test_fs.c
++++ b/tests/hull/cap/test_fs.c
+@@ -1803,3 +1803,40 @@ UTEST(fs_audit42, write_excl_temp_never_opens_an_existing_name)
+ }
+ 
+ UTEST_MAIN();
++
++/* ── PROBE (investigation #1375; not for merge) ── */
++static void probe_link(const char *target, const char *sub, const char *tag)
++{
++    char lp[512];
++    snprintf(lp, sizeof lp, "%s/plink", test_dir);
++    unlink(lp);
++    if (symlink(target, lp) != 0) { printf("PROBE %s symlink-failed\n", tag); return; }
++    const char *e = NULL;
++    char rel[256];
++    snprintf(rel, sizeof rel, "plink%s", sub);
++    int rc = hl_cap_fs_validate(&test_cfg, rel, &e);
++    struct stat st, lst;
++    int lr = lstat(lp, &lst);
++    printf("PROBE %s lstat=%d islnk=%d\n", tag, lr, lr == 0 && S_ISLNK(lst.st_mode));
++    printf("PROBE %s target=%s path=%s target_exists=%d -> rc=%d err=%s\n", tag, target, rel,
++           stat(target, &st) == 0, rc, e ? e : "-");
++    unlink(lp);
++}
++UTEST(probe1375, fs_validate_link_matrix)
++{
++    setup_fs();
++    { char r[512]; printf("PROBE realpath(/tmp)=%s\n", realpath("/tmp", r) ? r : "FAIL");
++      printf("PROBE realpath(/etc)=%s\n", realpath("/etc", r) ? r : "FAIL");
++      printf("PROBE test_dir=%s\n", test_dir); }
++    char outside[512];
++    ASSERT_TRUE(hl_test_mkdtemp(outside, sizeof outside, "p1375out") != NULL);
++    probe_link(outside, "/some_file", "existing_outside_dir");
++    probe_link(outside, "", "existing_outside_dir_leaf");
++    probe_link("/nonexistent_p1375/deeper", "/some_file", "dangling_abs");
++    probe_link("/nonexistent_p1375", "", "dangling_abs_leaf");
++    probe_link("../../nonexistent_p1375", "/x", "dangling_rel");
++    probe_link("/tmp", "/some_file", "literal_tmp");
++    probe_link(".", "/some_file", "inside_self");
++    rmdir(outside);
++    teardown_fs();
++}
+diff --git a/tests/hull/cap/test_tool.c b/tests/hull/cap/test_tool.c
+index b6ac6d771..3375484f5 100644
+--- a/tests/hull/cap/test_tool.c
++++ b/tests/hull/cap/test_tool.c
+@@ -1271,3 +1271,51 @@ int main(int argc, const char *const argv[])
+     if (argc > 0 && argv[0] && !realpath(argv[0], g_self)) g_self[0] = '\0';
+     return utest_main(argc, argv);
+ }
++
++/* ── PROBE (investigation #1375; not for merge) ── */
++static void probe_chk(const HlToolUnveilCtx *c, const char *p, char m, const char *tag)
++{
++    printf("PROBE %s %c %s -> %d\n", tag, m, p, hl_tool_unveil_check(c, p, m));
++}
++UTEST(probe1375, unveil_matrix)
++{
++    char r[PATH_MAX];
++    printf("PROBE realpath(/tmp)=%s\n", realpath("/tmp", r) ? r : "FAIL");
++    printf("PROBE realpath(/etc/passwd)=%s\n", realpath("/etc/passwd", r) ? r : "FAIL");
++    HlToolUnveilCtx c;
++    hl_tool_unveil_init(&c);
++    printf("PROBE add(/tmp,r)=%d\n", hl_tool_unveil_add(&c, "/tmp", "r"));
++    hl_tool_unveil_seal(&c);
++    for (int i = 0; i < c.count; i++) printf("PROBE entry[%d]=%s %s\n", i, c.entries[i].path, c.entries[i].perms);
++    probe_chk(&c, "/tmp/foo", 'r', "tmp_r");
++    probe_chk(&c, "/tmp/foo", 'w', "tmp_r");
++    probe_chk(&c, "/etc/passwd", 'r', "tmp_r");
++    probe_chk(&c, "/tmpx/foo", 'r', "tmp_r");
++    hl_tool_unveil_free(&c);
++
++    char g[HL_TEST_PATH_MAX], o[HL_TEST_PATH_MAX];
++    ASSERT_TRUE(hl_test_mkdtemp(g, sizeof g, "p1375g") != NULL);
++    ASSERT_TRUE(hl_test_mkdtemp(o, sizeof o, "p1375o") != NULL);
++    hl_tool_unveil_init(&c);
++    printf("PROBE add(grant,r)=%d\n", hl_tool_unveil_add(&c, g, "r"));
++    hl_tool_unveil_seal(&c);
++    for (int i = 0; i < c.count; i++) printf("PROBE entry[%d]=%s %s\n", i, c.entries[i].path, c.entries[i].perms);
++    char p[PATH_MAX];
++    snprintf(p, sizeof p, "%s/foo/bar", g); probe_chk(&c, p, 'r', "grant_r");
++    probe_chk(&c, p, 'w', "grant_r");
++    snprintf(p, sizeof p, "%s/x", o); probe_chk(&c, p, 'r', "grant_r_outside");
++    snprintf(p, sizeof p, "%s/../%s/x", g, strrchr(o, '/') + 1); probe_chk(&c, p, 'r', "grant_r_dotdot");
++    /* dangling link inside the grant pointing outside */
++    char lp[PATH_MAX]; snprintf(lp, sizeof lp, "%s/lnk", g);
++    if (symlink("/nonexistent_p1375", lp) == 0) {
++        snprintf(p, sizeof p, "%s/lnk/x", g); probe_chk(&c, p, 'r', "grant_dangling_link");
++        snprintf(p, sizeof p, "%s/lnk", g); probe_chk(&c, p, 'r', "grant_dangling_link_leaf");
++        unlink(lp);
++    } else printf("PROBE symlink-failed\n");
++    if (symlink(o, lp) == 0) {
++        snprintf(p, sizeof p, "%s/lnk/x", g); probe_chk(&c, p, 'r', "grant_outside_link");
++        unlink(lp);
++    }
++    hl_tool_unveil_free(&c);
++    rmdir(g); rmdir(o);
++}

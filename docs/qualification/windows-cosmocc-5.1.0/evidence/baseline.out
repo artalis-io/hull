@@ -1,0 +1,97 @@
+[c402] HEAD 1da5d9e4 Merge pull request #1354 from artalis-io/review/web | cosmocc (GCC) 14.1.0 | /c/probe/cosmo402/bin/cosmocc | GNU Make 4.4.1
+[c402] build pass1 -j4 rc=2
+[c402] build pass2 -j1 rc=0
+[c402] HANG 23:19:26 killed cc1 pid=28020 cpu=5s src=vendor/log.c arch=x86_64
+[c402] test_host: 0 0 0
+[c402] test_tool: 0 0 0
+[c402] test_vfs: 0 0 0
+[c402] test_static: 0 0 0
+[c402] test_cacert: 0 0 0
+[c402] test_dispatch: 0 0 0
+[c402] test_csp: 0 0 0
+[c402] test_parse_size: 0 0 0
+[c402] test_signature: 0 0 0
+[c402] test_release: 0 0 0
+[c402] test_fs: 0 0 0
+[c402] test_compiler: 0 0 0
+[c402] test_lua: 0 0 0
+[c402] test_js: 0 0 0
+[c402] test_crypto: 0 0 0
+[c402] test_db: 1 1 1
+[c402]         3 [  FAILED  ] hl_cap_db.table_value_and_file_scans_are_linear
+[c402] test_db_backend: 0 0 0
+[c402] test_blob: 0 0 0
+[c402] test_release_io: 0 0 0
+[c402] test_cli_log: 0 0 0
+[c402] test_embed: 0 0 0
+[c402] test_sbom: 0 0 0
+[c402] test_obj_emit: 0 0 0
+[c402] test_verify_self: 0 0 0
+[c402] test_hex: 0 0 0
+[c402] test_arena: 0 0 0
+[c402] test_seal_arena: 0 0 0
+[c402] test_path_normalize: 0 0 0
+[c402] test_mime: 0 0 0
+[c402] test_host_match: 0 0 0
+[c402] test_module_registry: 0 0 0
+[c402] test_module_resolver: 0 0 0
+[c402] test_manifest_seal: 0 0 0
+[c402] test_time: 0 0 0
+[c402] test_env: 0 0 0
+[c402] test_tools_install: 0 0 0
+[c402] test_tar: 0 0 0
+[c402] DONE
+[c510] HEAD 1da5d9e4 Merge pull request #1354 from artalis-io/review/web | cosmocc (GCC) 16.2.0 | /c/probe/cosmo/bin/cosmocc | GNU Make 4.4.1
+[c510] build pass1 -j4 rc=0
+[c510] build pass2 -j1 rc=0
+[c510] test_host: 1 1 1
+[c510]         3 [  FAILED  ] host.pid_alive_tells_a_running_process_from_a_gone_one
+[c510] test_tool: 2 2 2
+[c510]         3 [  FAILED  ] tool.unveil_check_allowed
+[c510]         3 [  FAILED  ] tool.unveil_check_denied
+[c510] test_vfs: 0 0 0
+[c510] test_static: 0 0 0
+[c510] test_cacert: 0 0 0
+[c510] test_dispatch: 0 0 0
+[c510] test_csp: 0 0 0
+[c510] test_parse_size: 0 0 0
+[c510] test_signature: 0 0 0
+[c510] test_release: 0 0 0
+[c510] test_fs: 1 1 1
+[c510]         3 [  FAILED  ] hl_cap_fs.validate_rejects_symlink_escape
+[c510] test_compiler: 0 0 0
+[c510] test_lua: 1 1 1
+[c510]         3 [  FAILED  ] lua_audit4.code_cache_entries_are_sealed
+[c510] test_js: 0 0 0
+[c510] test_crypto: 0 0 0
+[c510] test_db: 1 1 1
+[c510]         3 [  FAILED  ] hl_cap_db.table_value_and_file_scans_are_linear
+[c510] test_db_backend: 0 0 0
+[c510] test_blob: 7 7 7
+[c510]         3 [  FAILED  ] hl_blob_store_keyed.empty_payload_is_valid
+[c510]         3 [  FAILED  ] hl_blob_store_keyed.get_rejects_huge_stat_size
+[c510]         3 [  FAILED  ] hl_cap_blob.get_empty_returns_null_buffer
+[c510]         3 [  FAILED  ] hl_cap_blob.put_durable_round_trips
+[c510]         3 [  FAILED  ] hl_cap_blob.put_verified_refuses_bytes_that_do_not_match_the_id
+[c510]         3 [  FAILED  ] hl_cap_blob.shard_depth_2_layout
+[c510]         3 [  FAILED  ] hl_cap_blob.streaming_write_hashes_on_the_fly
+[c510] test_release_io: 0 0 0
+[c510] test_cli_log: 0 0 0
+[c510] test_embed: 0 0 0
+[c510] test_sbom: 0 0 0
+[c510] test_obj_emit: 0 0 0
+[c510] test_verify_self: 0 0 0
+[c510] test_hex: 0 0 0
+[c510] test_arena: 0 0 0
+[c510] test_seal_arena: 0 0 0
+[c510] test_path_normalize: 0 0 0
+[c510] test_mime: 0 0 0
+[c510] test_host_match: 0 0 0
+[c510] test_module_registry: 0 0 0
+[c510] test_module_resolver: 0 0 0
+[c510] test_manifest_seal: 0 0 0
+[c510] test_time: 0 0 0
+[c510] test_env: 0 0 0
+[c510] test_tools_install: 0 0 0
+[c510] test_tar: 0 0 0
+[c510] DONE

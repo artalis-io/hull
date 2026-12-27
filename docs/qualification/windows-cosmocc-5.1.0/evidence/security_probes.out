@@ -1,0 +1,75 @@
+[c402] build rc=0 cosmocc (GCC) 14.1.0
+[c402] PROBE realpath(/tmp)=/C/tmp
+[c402] PROBE realpath(/etc)=FAIL
+[c402] PROBE test_dir=/C/msys64/tmp/hull_test_18956
+[c402] PROBE existing_outside_dir lstat=0 islnk=1
+[c402] PROBE existing_outside_dir target=/C/msys64/tmp/p1375out_df0k6n path=plink/some_file target_exists=1 -> rc=-1 err=symlink_escape
+[c402] PROBE existing_outside_dir_leaf lstat=0 islnk=1
+[c402] PROBE existing_outside_dir_leaf target=/C/msys64/tmp/p1375out_df0k6n path=plink target_exists=1 -> rc=-1 err=symlink_escape
+[c402] PROBE dangling_abs lstat=0 islnk=1
+[c402] PROBE dangling_abs target=/nonexistent_p1375/deeper path=plink/some_file target_exists=0 -> rc=0 err=-
+[c402] PROBE dangling_abs_leaf lstat=0 islnk=1
+[c402] PROBE dangling_abs_leaf target=/nonexistent_p1375 path=plink target_exists=0 -> rc=0 err=-
+[c402] PROBE dangling_rel lstat=0 islnk=1
+[c402] PROBE dangling_rel target=../../nonexistent_p1375 path=plink/x target_exists=0 -> rc=0 err=-
+[c402] PROBE literal_tmp lstat=0 islnk=1
+[c402] PROBE literal_tmp target=/tmp path=plink/some_file target_exists=1 -> rc=-1 err=symlink_escape
+[c402] PROBE inside_self lstat=0 islnk=1
+[c402] PROBE inside_self target=. path=plink/some_file target_exists=1 -> rc=0 err=-
+[c402] [       OK ] probe1375.fs_validate_link_matrix (14974000ns)
+[c402] PROBE realpath(/tmp)=/C/tmp
+[c402] PROBE realpath(/etc/passwd)=FAIL
+[c402] PROBE add(/tmp,r)=0
+[c402] PROBE entry[0]=/C/tmp r
+[c402] PROBE entry[1]=/tmp r
+[c402] PROBE tmp_r r /tmp/foo -> 0
+[c402] PROBE tmp_r w /tmp/foo -> -1
+[c402] PROBE tmp_r r /etc/passwd -> -1
+[c402] PROBE tmp_r r /tmpx/foo -> -1
+[c402] PROBE add(grant,r)=0
+[c402] PROBE entry[0]=/C/msys64/tmp/p1375g_wtctyt r
+[c402] PROBE grant_r r /C/msys64/tmp/p1375g_wtctyt/foo/bar -> 0
+[c402] PROBE grant_r w /C/msys64/tmp/p1375g_wtctyt/foo/bar -> -1
+[c402] PROBE grant_r_outside r /C/msys64/tmp/p1375o_f42phs/x -> -1
+[c402] PROBE grant_r_dotdot r /C/msys64/tmp/p1375g_wtctyt/../p1375o_f42phs/x -> -1
+[c402] PROBE grant_dangling_link r /C/msys64/tmp/p1375g_wtctyt/lnk/x -> -1
+[c402] PROBE grant_dangling_link_leaf r /C/msys64/tmp/p1375g_wtctyt/lnk -> -1
+[c402] PROBE grant_outside_link r /C/msys64/tmp/p1375g_wtctyt/lnk/x -> -1
+[c402] [       OK ] probe1375.unveil_matrix (5868200ns)
+[c510] build rc=0 cosmocc (GCC) 16.2.0
+[c510] PROBE realpath(/tmp)=FAIL
+[c510] PROBE realpath(/etc)=FAIL
+[c510] PROBE test_dir=/C/msys64/tmp/hull_test_954640
+[c510] PROBE existing_outside_dir lstat=0 islnk=1
+[c510] PROBE existing_outside_dir target=/C/msys64/tmp/p1375out_tn16wf path=plink/some_file target_exists=1 -> rc=-1 err=symlink_escape
+[c510] PROBE existing_outside_dir_leaf lstat=0 islnk=1
+[c510] PROBE existing_outside_dir_leaf target=/C/msys64/tmp/p1375out_tn16wf path=plink target_exists=1 -> rc=-1 err=symlink_escape
+[c510] PROBE dangling_abs lstat=0 islnk=1
+[c510] PROBE dangling_abs target=/nonexistent_p1375/deeper path=plink/some_file target_exists=0 -> rc=0 err=-
+[c510] PROBE dangling_abs_leaf lstat=0 islnk=1
+[c510] PROBE dangling_abs_leaf target=/nonexistent_p1375 path=plink target_exists=0 -> rc=0 err=-
+[c510] PROBE dangling_rel lstat=0 islnk=1
+[c510] PROBE dangling_rel target=../../nonexistent_p1375 path=plink/x target_exists=0 -> rc=0 err=-
+[c510] PROBE literal_tmp lstat=0 islnk=1
+[c510] PROBE literal_tmp target=/tmp path=plink/some_file target_exists=0 -> rc=0 err=-
+[c510] PROBE inside_self lstat=0 islnk=1
+[c510] PROBE inside_self target=. path=plink/some_file target_exists=1 -> rc=0 err=-
+[c510] [       OK ] probe1375.fs_validate_link_matrix (16758900ns)
+[c510] PROBE realpath(/tmp)=FAIL
+[c510] PROBE realpath(/etc/passwd)=FAIL
+[c510] PROBE add(/tmp,r)=0
+[c510] PROBE entry[0]=/tmp r
+[c510] PROBE tmp_r r /tmp/foo -> -1
+[c510] PROBE tmp_r w /tmp/foo -> -1
+[c510] PROBE tmp_r r /etc/passwd -> -1
+[c510] PROBE tmp_r r /tmpx/foo -> -1
+[c510] PROBE add(grant,r)=0
+[c510] PROBE entry[0]=/C/msys64/tmp/p1375g_831yyq r
+[c510] PROBE grant_r r /C/msys64/tmp/p1375g_831yyq/foo/bar -> 0
+[c510] PROBE grant_r w /C/msys64/tmp/p1375g_831yyq/foo/bar -> -1
+[c510] PROBE grant_r_outside r /C/msys64/tmp/p1375o_thq1ty/x -> -1
+[c510] PROBE grant_r_dotdot r /C/msys64/tmp/p1375g_831yyq/../p1375o_thq1ty/x -> -1
+[c510] PROBE grant_dangling_link r /C/msys64/tmp/p1375g_831yyq/lnk/x -> -1
+[c510] PROBE grant_dangling_link_leaf r /C/msys64/tmp/p1375g_831yyq/lnk -> -1
+[c510] PROBE grant_outside_link r /C/msys64/tmp/p1375g_831yyq/lnk/x -> -1
+[c510] [       OK ] probe1375.unveil_matrix (5463100ns)
