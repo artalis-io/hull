@@ -563,6 +563,15 @@ int hl_tools_staging_owner_gone(const char *base, const char *name)
     if (!tok || !*tok) return 0;
     HlProcId owner;
     if (hl_proc_id_parse(tok, strlen(tok), &owner) != 0) return 0;
-    if (owner.pid == (long)getpid()) return 0;
+    /* This process's own staging is never debris. A name with our pid but
+     * another start time is an earlier process's that had our pid: judged
+     * like any other (a bare legacy pid equal to ours cannot be told apart,
+     * so it is kept). */
+    if (owner.pid == (long)getpid()) {
+        HlProcId self;
+        if (owner.start == 0 || hl_proc_id_self(&self) != 0 ||
+            (owner.start == self.start && owner.native_pid == self.native_pid))
+            return 0;
+    }
     return hl_proc_id_check(&owner) == HL_PROC_DEAD;
 }

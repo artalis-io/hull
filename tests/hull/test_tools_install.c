@@ -852,8 +852,8 @@ UTEST(tools_staging, own_unknown_and_unrelated_names_are_never_removed)
         HlProcId other = self; other.start++;
         ASSERT_EQ(0, hl_proc_id_format(&other, tok, sizeof tok));
         snprintf(name, sizeof name, "zig.tmp.%s", tok);
-        /* own pid: skipped as this process's, whatever the start */
-        EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", name));
+        /* our pid, another start: an earlier process that had our pid */
+        EXPECT_EQ(1, hl_tools_staging_owner_gone("zig", name));
     }
     EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", "zig"));
     EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", "zig.tmp."));
