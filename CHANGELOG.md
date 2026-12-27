@@ -155,7 +155,7 @@ release-artifact layout).
   - Requirement: one host and one pid namespace per `$HOME`. A record carries no host, boot or
     namespace identity, so with a home shared across hosts or containers another environment's
     live record can read as dead. Shared runtime state across such environments is not supported
-    (`docs/known_limitations.md`).
+    (`docs/known_limitations.md`; #1380).
 
 ### Security
 - **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check

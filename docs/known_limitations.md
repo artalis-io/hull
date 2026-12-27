@@ -51,7 +51,7 @@ and be removed, and `hull agent` there stops verifying its session. Linux
 start times count from boot, so a pid reused after a reboot with the same start
 tick could read alive. Shared runtime state across such environments is not
 supported; give each host or container its own `$HOME` (or at least its own
-`$HOME/.hull`). Tracked: persisted process identity across hosts, boots and
+`$HOME/.hull`). Tracked in #1380: persisted process identity across hosts, boots and
 pid namespaces.
 
 **Legacy records** (written before #1375, with no start time):
