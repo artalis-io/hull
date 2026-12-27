@@ -903,8 +903,14 @@ UTEST(host, proc_id_decision_table)
     p = (HlProcProbe){ 1, 556, 1 };    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_decide(&rec, &p));
     p = (HlProcProbe){ 1, 555, 0 };    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_decide(&rec, &p));
     p = (HlProcProbe){ 1, 555, 1 };    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_decide(&rec, &p));
+    /* A record without a start time (legacy, or a host with no source): an
+     * existing id is unknown however the probe reads it; only absence is
+     * dead; a probe that cannot answer (permission, no /proc) is unknown. */
     HlProcId legacy = { 100, 0, 0 };
     p = (HlProcProbe){ 1, 555, 1 };    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_decide(&legacy, &p));
+    p = (HlProcProbe){ 1, 0, -1 };     EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_decide(&legacy, &p));
+    p = (HlProcProbe){ 1, 555, 0 };    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_decide(&legacy, &p));
+    p = (HlProcProbe){ -1, 0, -1 };    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_decide(&legacy, &p));
     p = (HlProcProbe){ 0, 0, -1 };     EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_decide(&legacy, &p));
     EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_decide(NULL, &p));
 }
@@ -927,6 +933,35 @@ UTEST(host, proc_id_token_round_trips_and_refuses_junk)
         "1-2-999999999999999999999" };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
         EXPECT_EQ(-1, hl_proc_id_parse(bad[i], strlen(bad[i]), &back));
+}
+
+/* A host with no start-time source (native BSDs, a cosmo APE on macOS or a
+ * BSD; modelled with only kill(pid, 0)): a running process's record is
+ * unknown, never alive; a permission failure (EPERM) is unknown; only a
+ * conclusively absent pid (ESRCH) is dead. */
+UTEST(host, proc_id_without_start_source_is_never_alive)
+{
+#if defined(__COSMOPOLITAN__)
+    if (IsWindows()) UTEST_SKIP("Windows has a start-time source");
+#endif
+    int rel = -1;
+    HlProcId kid;
+    pid_t c = spawn_identified(&kid, &rel, 0);
+    ASSERT_GT(c, 0);
+    hl_host_test_no_start_source(1);
+    HlProcId bare = { kid.pid, kid.pid, 0 };
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&bare));      /* running */
+    HlProcId self = { (long)getpid(), (long)getpid(), 0 };
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&self));
+    if (geteuid() != 0) {
+        HlProcId init = { 1, 1, 0 };                          /* EPERM */
+        EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&init));
+    }
+    close(rel);
+    int st = 0;
+    EXPECT_EQ(c, waitpid(c, &st, 0));
+    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&bare));         /* ESRCH */
+    hl_host_test_no_start_source(0);
 }
 
 /* Off Windows a native id past INT_MAX is not a pid_t: probing it would

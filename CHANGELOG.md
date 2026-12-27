@@ -146,12 +146,16 @@ release-artifact layout).
   macOS `sysctl`) and three outcomes: alive, dead, unknown. Unknown never authorises cleanup. The
   `hull dev --agent` session record (`$HOME/.hull/dev-sessions/<pid>`) and the `hull tools
   install` staging names carry the identity; a reused pid reads dead, not alive.
-  - Compatibility: records written by earlier versions carry no start time. Where the host has a
-    start-time source (Windows, Linux, macOS) they are never read as alive, so an older `hull dev` session is not verified by this `hull agent` (restart it), and an
-    older `hull agent` does not verify a session this `hull dev` started. A legacy record is removed
-    only when its pid names no process on this host; on Windows it names no Win32 id and is kept.
-  - Records under `$HOME` assume one host per `$HOME`: with a home shared across hosts or pid
-    namespaces, another host's live record can read as dead.
+  - An id that exists but has no start time to compare reads unknown, never alive: a record
+    written by an earlier version, and every record on a host with no start-time source (native
+    BSDs, a cosmo APE on macOS or a BSD, where `kill(pid, 0)` had decided). So an older `hull dev`
+    session is not verified by this `hull agent` (restart it), and an older `hull agent` does not
+    verify a session this `hull dev` started. A legacy record is removed only when its pid is
+    conclusively absent on this host; on Windows it names no Win32 id and is kept (not aged out).
+  - Requirement: one host and one pid namespace per `$HOME`. A record carries no host, boot or
+    namespace identity, so with a home shared across hosts or containers another environment's
+    live record can read as dead. Shared runtime state across such environments is not supported
+    (`docs/known_limitations.md`).
 
 ### Security
 - **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check

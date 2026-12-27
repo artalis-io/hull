@@ -87,6 +87,9 @@ void hl_host_test_force_windows(int v) { g_force_windows = v; }
 /* The procfs root the identity probe reads (NULL = "/proc"). */
 static const char *g_proc_root = NULL;
 void hl_host_test_proc_root(const char *root) { g_proc_root = root; }
+/* Model a host with no start-time source: only kill(pid, 0) is probed. */
+static int g_no_start_source = 0;
+void hl_host_test_no_start_source(int on) { g_no_start_source = on; }
 #endif
 
 int hl_host_is_windows(void)
@@ -739,17 +742,26 @@ static void proc_probe_darwin(long pid, HlProcProbe *p)
 }
 #endif
 
-/* No start-time source: kill(pid, 0) can show a process gone, never that it
- * is the recorded one. Not used on Windows. */
+/* No start-time source: kill(pid, 0) can show a process gone (ESRCH), or
+ * that SOME process has the id (0), never that it is the recorded one - so an
+ * existing id reads unknown in hl_proc_id_decide (no start time). EPERM and
+ * anything else say nothing. Not used on Windows. */
 static void proc_probe_kill(long pid, HlProcProbe *p)
 {
     p->exists = -1; p->start = 0; p->active = -1;
-    if (kill((pid_t)pid, 0) != 0 && errno == ESRCH) p->exists = 0;
+    if (kill((pid_t)pid, 0) == 0) p->exists = 1;
+    else if (errno == ESRCH) p->exists = 0;
 }
 
 static void proc_probe(const HlProcId *id, HlProcProbe *p)
 {
     p->exists = -1; p->start = 0; p->active = -1;
+#ifdef HL_HOST_TEST_HOOKS
+    if (g_no_start_source) {
+        proc_probe_kill(id->native_pid > 0 ? id->native_pid : id->pid, p);
+        return;
+    }
+#endif
 #if defined(__COSMOPOLITAN__)
     if (IsWindows()) {
         /* Only the Win32 id is probed. A record without one (written
@@ -791,19 +803,6 @@ int hl_proc_id_self(HlProcId *out)
     return 0;
 }
 
-/* Whether this host has a process start-time source at all (Windows
- * GetProcessTimes, Linux /proc, macOS sysctl). Native BSDs and a cosmo APE on
- * macOS or a BSD have none. Asked once. */
-static int proc_have_start_source(void)
-{
-    static int have = -1;
-    if (have < 0) {
-        HlProcId self;
-        have = hl_proc_id_self(&self) == 0 && self.start != 0;
-    }
-    return have;
-}
-
 HlProcState hl_proc_id_check(const HlProcId *id)
 {
     if (!id || id->pid > INT_MAX || id->native_pid < 0) return HL_PROC_UNKNOWN;
@@ -816,17 +815,10 @@ HlProcState hl_proc_id_check(const HlProcId *id)
     /* Off Windows the native id is a pid_t: a larger one would probe a
      * negative pid (a process group, for kill). */
     if (!windows && id->native_pid > INT_MAX) return HL_PROC_UNKNOWN;
-    /* A host with no start-time source writes every record with start 0:
-     * there the identity IS the pid, and kill(pid, 0) decides, as before
-     * #1375 - a reused pid reads alive (keeps a record, never deletes one).
-     * Never on Windows, where a pid alone is not a Win32 id and kill(pid, 0)
-     * can terminate the process it names. Where a source exists, a record
-     * without a start time was written before identities were recorded and
-     * stays insufficient (hl_proc_id_decide). */
-    if (id->start == 0 && !windows && !proc_have_start_source()) {
-        if (kill((pid_t)id->pid, 0) == 0) return HL_PROC_ALIVE;
-        return errno == ESRCH ? HL_PROC_DEAD : HL_PROC_UNKNOWN;
-    }
+    /* No special case for a host without a start-time source (native BSDs,
+     * a cosmo APE on macOS or a BSD): every record there has start 0, so an
+     * existing id is unknown - never alive - and only an absent one (ESRCH)
+     * is dead. On Windows a record without a Win32 id is never probed. */
     HlProcProbe p;
     proc_probe(id, &p);
     return hl_proc_id_decide(id, &p);

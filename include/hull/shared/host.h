@@ -47,6 +47,9 @@ void hl_host_test_force_windows(int v);
 /* Test builds only: read process stat files under @p root instead of /proc
  * (NULL = /proc), to model a host with no /proc mounted. */
 void hl_host_test_proc_root(const char *root);
+/* Test builds only: probe with kill(pid, 0) alone, as on a host with no
+ * process start-time source (native BSDs, a cosmo APE on macOS / a BSD). */
+void hl_host_test_no_start_source(int on);
 
 /**
  * @brief Would the Windows OS read @p path (an app-supplied path relative to
@@ -197,16 +200,28 @@ void hl_host_canon_drive(char *path);
  *  - @c native_pid: the kernel's id (the Win32 id on Windows, else pid);
  *  - @c start: the kernel's creation time for that id (Windows FILETIME,
  *    Linux /proc start ticks, macOS start microseconds). 0 = not recorded.
- * A record without a start time, written before this on a host that has a
- * start-time source, is "insufficient": it can be shown dead, never alive.
- * A host with NO source (native BSDs, a cosmo APE on macOS or a BSD) writes
- * every record with start 0; there the pid is the identity and kill(pid, 0)
- * decides (degraded: a reused pid reads alive, which keeps a record and
- * deletes none). Never on Windows.
- * Every outcome is about THIS host and pid namespace: a record carries no host
- * or boot identity, so the records Hull keeps under $HOME (dev sessions, tools
- * staging) assume one host per $HOME. With a $HOME shared across hosts or pid
- * namespaces, another host's live record can read as dead here.
+ * The outcomes (hl_proc_id_check):
+ *  - ALIVE: the id names a running process whose creation time equals the
+ *    recorded one. Needs a recorded start time, so a legacy record (written
+ *    before #1375) and every record on a host with no start-time source
+ *    (native BSDs, a cosmo APE on macOS or a BSD, which record start 0) are
+ *    never alive.
+ *  - DEAD: the id is conclusively absent here (no such Win32 id, ESRCH, no
+ *    /proc entry with the kernel agreeing), or it names a process created at
+ *    another time (reused). Only DEAD makes a record eligible for cleanup.
+ *  - UNKNOWN: everything else - an id that exists but without a start time
+ *    to compare (legacy, or no source), a permission failure, a probe that
+ *    cannot answer (no /proc), a native id out of range, and on Windows a
+ *    record with no Win32 id (pre-#1375 / 4.0.2: its pid may be either
+ *    kind, so such records are kept for good, never aged out).
+ * Every outcome is about THIS host, boot and pid namespace: a record carries
+ * no host or boot identity, so the records Hull keeps under $HOME (dev
+ * sessions, tools staging) require one host - and one pid namespace - per
+ * $HOME. With a $HOME shared across hosts or containers with their own pid
+ * namespace, a foreign live record can read as dead here; and Linux start
+ * times count from boot, so after a reboot a reused pid with the same start
+ * tick could read alive. Shared runtime state across such environments is
+ * not supported.
  */
 typedef struct HlProcId {
     long pid;
