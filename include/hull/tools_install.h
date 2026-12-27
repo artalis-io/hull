@@ -150,6 +150,21 @@ int hl_tools_dir(char *out, size_t out_sz);
 int hl_tools_install_path(const char *name, char *out, size_t out_sz);
 
 /**
+ * @brief Is @p name a staging sibling of @p base (`<base>.tmp.<id>` or
+ *        `<base>.old.<id>`) whose installing process is CONFIRMED gone?
+ *
+ * `<id>` is the installer's process-identity token (hl_proc_id_format).
+ * 1 only for a confirmed-dead owner that is not this process (a name with
+ * this pid but another start time was an earlier process's). 0 for
+ * anything else: a live or uninspectable owner, a bare-pid name written
+ * before #1375 (its owner can be shown dead on POSIX, never on Windows,
+ * where a bare pid may be a Cosmopolitan or a Win32 id), or a name that is
+ * not a staging sibling. Removing on "cannot tell" deleted a concurrent
+ * install's staging directory.
+ */
+int hl_tools_staging_owner_gone(const char *base, const char *name);
+
+/**
  * @brief Locate an executable tool by name. Read-only.
  *
  * Search order (first hit wins):

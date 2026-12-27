@@ -37,7 +37,13 @@
 #include <libc/nt/errors.h>
 #include <libc/nt/process.h>            /* OpenProcess */
 #include <libc/nt/runtime.h>            /* CloseHandle, GetLastError */
+#include <libc/nt/struct/filetime.h>    /* GetProcessTimes */
 #endif
+#if defined(__APPLE__) && !defined(__COSMOPOLITAN__)
+#include <sys/sysctl.h>   /* KERN_PROC_PID: a process's start time */
+#include <sys/proc.h>     /* SZOMB */
+#endif
+#include <stdint.h>
 #if !defined(_WIN32)
 #include <pwd.h>
 #endif
@@ -76,6 +82,9 @@ static int detect_windows(void)
 /* Test builds only (mk/tests.mk links host_th.o): -1 = the real host. */
 static int g_force_windows = -1;
 void hl_host_test_force_windows(int v) { g_force_windows = v; }
+/* The procfs root the identity probe reads (NULL = "/proc"). */
+static const char *g_proc_root = NULL;
+void hl_host_test_proc_root(const char *root) { g_proc_root = root; }
 #endif
 
 int hl_host_is_windows(void)
@@ -567,25 +576,240 @@ void hl_host_canon_drive(char *path)
         path[1] = (char)(path[1] - 'a' + 'A');
 }
 
-int hl_host_pid_alive(long pid)
+/* -- Process identity (#1375) --------------------------------------- */
+
+int hl_proc_id_format(const HlProcId *id, char *buf, size_t n)
 {
-    if (pid <= 0 || pid > INT_MAX) return 0;
+    if (!id || !buf || n == 0) return -1;
+    int w = snprintf(buf, n, "%ld-%ld-%llu", id->pid, id->native_pid, id->start);
+    return (w < 0 || (size_t)w >= n) ? -1 : 0;
+}
+
+/* One run of 1-20 decimal digits from s[*i], into *v. */
+static int proc_num(const char *s, size_t len, size_t *i, unsigned long long *v)
+{
+    size_t st = *i;
+    unsigned long long x = 0;
+    while (*i < len && s[*i] >= '0' && s[*i] <= '9') {
+        unsigned d = (unsigned)(s[*i] - '0');
+        if (x > (~0ULL - d) / 10) return -1;
+        x = x * 10 + d;
+        (*i)++;
+    }
+    if (*i == st || *i - st > 20) return -1;
+    *v = x;
+    return 0;
+}
+
+int hl_proc_id_parse(const char *s, size_t len, HlProcId *out)
+{
+    if (!s || !out) return -1;
+    memset(out, 0, sizeof *out);
+    unsigned long long pid = 0, nat = 0, st = 0;
+    size_t i = 0;
+    if (proc_num(s, len, &i, &pid) != 0 || pid == 0 || pid > INT_MAX) return -1;
+    if (i == len) {                               /* legacy: a bare pid */
+        out->pid = (long)pid;
+        return 0;
+    }
+    if (s[i++] != '-' || proc_num(s, len, &i, &nat) != 0 || nat > UINT32_MAX ||
+        i >= len || s[i++] != '-' || proc_num(s, len, &i, &st) != 0 || i != len)
+        return -1;
+    out->pid = (long)pid;
+    out->native_pid = (long)nat;
+    out->start = st;
+    return 0;
+}
+
+HlProcState hl_proc_id_decide(const HlProcId *rec, const HlProcProbe *p)
+{
+    if (!rec || !p) return HL_PROC_UNKNOWN;
+    if (p->exists == 0) return HL_PROC_DEAD;
+    if (rec->start == 0) return HL_PROC_UNKNOWN;     /* insufficient record */
+    if (p->exists != 1 || p->start == 0) return HL_PROC_UNKNOWN;
+    if (p->start != rec->start) return HL_PROC_DEAD; /* the id was reused */
+    if (p->active == 1) return HL_PROC_ALIVE;
+    if (p->active == 0) return HL_PROC_DEAD;
+    return HL_PROC_UNKNOWN;
+}
+
 #if defined(__COSMOPOLITAN__)
-    /* The REAL host, never the test hook: these are Win32 calls. */
+static unsigned long long proc_filetime(const struct NtFileTime *t)
+{
+    return ((unsigned long long)t->dwHighDateTime << 32) | t->dwLowDateTime;
+}
+
+/* Win32: the creation time and state of a Win32 process id. */
+static void proc_probe_win32(long native, HlProcProbe *p)
+{
+    p->exists = -1; p->start = 0; p->active = -1;
+    if (native <= 0 || native > (long)UINT32_MAX) return;
+    int64_t h = OpenProcess(kNtProcessQueryLimitedInformation, 0, (uint32_t)native);
+    if (!h) {
+        /* ERROR_INVALID_PARAMETER: no process has this id. Anything else
+         * (ACCESS_DENIED for a protected process) says nothing. */
+        if (GetLastError() == kNtErrorInvalidParameter) p->exists = 0;
+        return;
+    }
+    p->exists = 1;
+    struct NtFileTime cr, ex, k, u;
+    if (GetProcessTimes(h, &cr, &ex, &k, &u)) p->start = proc_filetime(&cr);
+    uint32_t code = 0;
+    if (GetExitCodeProcess(h, &code)) p->active = code == kNtStillActive ? 1 : 0;
+    CloseHandle(h);
+}
+#endif
+
+#if defined(__linux__) || defined(__COSMOPOLITAN__)
+/* Linux: /proc/<pid>/stat - field 22 the start time in clock ticks since
+ * boot, field 3 the state. -1 when /proc cannot answer. */
+static int proc_probe_procfs(long pid, HlProcProbe *p)
+{
+    char path[PATH_MAX], buf[1024];
+    const char *root = "/proc";
+#ifdef HL_HOST_TEST_HOOKS
+    if (g_proc_root) root = g_proc_root;
+#endif
+    snprintf(path, sizeof path, "%s/%ld/stat", root, pid);
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        /* ENOENT is "no such process" only when the kernel agrees: with no
+         * /proc mounted (a minimal chroot or container) every pid reads
+         * ENOENT, this process's own included. */
+        if (errno == ENOENT && kill((pid_t)pid, 0) != 0 && errno == ESRCH) {
+            p->exists = 0;
+            return 0;
+        }
+        return -1;
+    }
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    char *rp = strrchr(buf, ')');           /* comm may hold spaces, parens */
+    if (!rp || rp[1] != ' ') return -1;
+    char state = rp[2];
+    char *q = rp + 2;
+    for (int field = 3; field < 22; field++) {   /* skip to field 22 */
+        q = strchr(q, ' ');
+        if (!q) return -1;
+        q++;
+    }
+    char *end = NULL;
+    errno = 0;
+    unsigned long long st = strtoull(q, &end, 10);
+    if (errno || end == q) return -1;
+    p->exists = 1;
+    p->start = st;
+    p->active = (state == 'Z' || state == 'X' || state == 'x') ? 0 : 1;
+    return 0;
+}
+#endif
+
+#if defined(__APPLE__) && !defined(__COSMOPOLITAN__)
+static void proc_probe_darwin(long pid, HlProcProbe *p)
+{
+    p->exists = -1; p->start = 0; p->active = -1;
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid };
+    struct kinfo_proc kp;
+    size_t len = sizeof kp;
+    memset(&kp, 0, sizeof kp);
+    if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0) return;
+    if (len == 0) { p->exists = 0; return; }
+    p->exists = 1;
+    p->start = (unsigned long long)kp.kp_proc.p_starttime.tv_sec * 1000000ULL +
+               (unsigned long long)kp.kp_proc.p_starttime.tv_usec;
+    p->active = kp.kp_proc.p_stat == SZOMB ? 0 : 1;
+}
+#endif
+
+/* No start-time source: kill(pid, 0) can show a process gone, never that it
+ * is the recorded one. Not used on Windows. */
+static void proc_probe_kill(long pid, HlProcProbe *p)
+{
+    p->exists = -1; p->start = 0; p->active = -1;
+    if (kill((pid_t)pid, 0) != 0 && errno == ESRCH) p->exists = 0;
+}
+
+static void proc_probe(const HlProcId *id, HlProcProbe *p)
+{
+    p->exists = -1; p->start = 0; p->active = -1;
+#if defined(__COSMOPOLITAN__)
     if (IsWindows()) {
-        int64_t h = OpenProcess(kNtProcessQueryLimitedInformation, 0,
-                                (uint32_t)pid);
-        if (!h)
-            return GetLastError() == kNtErrorInvalidParameter ? 0 : -1;
-        uint32_t code = 0;
-        int got = GetExitCodeProcess(h, &code) != 0;
-        CloseHandle(h);
-        if (!got) return -1;
-        return code == kNtStillActive ? 1 : 0;
+        /* Only the Win32 id is probed. A record without one (written
+         * before this, or by 4.0.2, whose pid may be either kind) cannot be
+         * mapped and stays unknown. */
+        if (id->native_pid > 0) proc_probe_win32(id->native_pid, p);
+        return;
+    }
+    if (IsLinux() && proc_probe_procfs(id->native_pid > 0 ? id->native_pid : id->pid, p) == 0)
+        return;
+#elif defined(__linux__)
+    if (proc_probe_procfs(id->native_pid > 0 ? id->native_pid : id->pid, p) == 0)
+        return;
+#elif defined(__APPLE__)
+    proc_probe_darwin(id->native_pid > 0 ? id->native_pid : id->pid, p);
+    if (p->exists != -1) return;
+#endif
+    proc_probe_kill(id->native_pid > 0 ? id->native_pid : id->pid, p);
+}
+
+int hl_proc_id_self(HlProcId *out)
+{
+    if (!out) return -1;
+    memset(out, 0, sizeof *out);
+    out->pid = (long)getpid();
+    out->native_pid = out->pid;
+#if defined(__COSMOPOLITAN__)
+    if (IsWindows()) {
+        out->native_pid = (long)GetCurrentProcessId();
+        struct NtFileTime cr, ex, k, u;
+        if (GetProcessTimes(GetCurrentProcess(), &cr, &ex, &k, &u))
+            out->start = proc_filetime(&cr);
+        return 0;
     }
 #endif
-    if (kill((pid_t)pid, 0) == 0) return 1;
-    return errno == ESRCH ? 0 : -1;
+    HlProcProbe p;
+    proc_probe(out, &p);
+    if (p.exists == 1) out->start = p.start;
+    return 0;
+}
+
+/* Whether this host has a process start-time source at all (Windows
+ * GetProcessTimes, Linux /proc, macOS sysctl). Native BSDs and a cosmo APE on
+ * macOS or a BSD have none. Asked once. */
+static int proc_have_start_source(void)
+{
+    static int have = -1;
+    if (have < 0) {
+        HlProcId self;
+        have = hl_proc_id_self(&self) == 0 && self.start != 0;
+    }
+    return have;
+}
+
+HlProcState hl_proc_id_check(const HlProcId *id)
+{
+    if (!id || id->pid > INT_MAX || id->native_pid < 0) return HL_PROC_UNKNOWN;
+    if (id->pid <= 0) return HL_PROC_DEAD;            /* names no process */
+#if defined(__COSMOPOLITAN__)
+    int windows = IsWindows();
+#else
+    int windows = 0;
+#endif
+    /* A host with no start-time source writes every record with start 0:
+     * there the identity IS the pid, and kill(pid, 0) decides, as before
+     * #1375 - a reused pid reads alive (keeps a record, never deletes one).
+     * Never on Windows, where a pid alone is not a Win32 id and kill(pid, 0)
+     * can terminate the process it names. Where a source exists, a record
+     * without a start time was written before identities were recorded and
+     * stays insufficient (hl_proc_id_decide). */
+    if (id->start == 0 && !windows && !proc_have_start_source()) {
+        if (kill((pid_t)id->pid, 0) == 0) return HL_PROC_ALIVE;
+        return errno == ESRCH ? HL_PROC_DEAD : HL_PROC_UNKNOWN;
+    }
+    HlProcProbe p;
+    proc_probe(id, &p);
+    return hl_proc_id_decide(id, &p);
 }
 
 /* -- How much a directory grant covers ------------------------------ */

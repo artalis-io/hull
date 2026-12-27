@@ -121,8 +121,10 @@ static void agent_remove_last_error(const char *app_dir)
  * SIGKILL leaves its record behind). A record keys the MACs of its session's
  * sidecars; once its pid is reused by another process, the record would
  * still verify that dead session's (genuine, but stale) sidecars, so it is
- * pruned whenever a new session starts. hl_host_pid_alive, not kill(pid, 0),
- * which under Cosmopolitan on Windows terminates the process. */
+ * pruned whenever a new session starts. Only a record whose supervisor is
+ * CONFIRMED gone is removed (hl_proc_id_check, #1375): an unknown answer -
+ * a record written before identities were recorded, a process it cannot
+ * inspect - keeps it, since removing a live session's record breaks it. */
 static void dev_session_prune(void)
 {
     const char *home = hl_host_home();
@@ -141,7 +143,25 @@ static void dev_session_prune(void)
         long pid = strtol(nm, &end, 10);
         if (errno || !end || *end || pid <= 0 || pid > INT_MAX) continue;
         if (pid == (long)getpid()) continue;
-        if (hl_host_pid_alive(pid) != 0) continue;   /* running, or unknown */
+        char rec[HL_DEV_SESSION_RECORD_MAX + 1];
+        /* Non-blocking and regular files only: a FIFO planted here would
+         * hang `hull dev --agent` at start (as hl_agent_read_sidecar refuses). */
+        int fd = openat(dirfd(d), nm, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0) continue;
+        struct stat rst;
+        ssize_t rl = -1;
+        if (fstat(fd, &rst) == 0 && S_ISREG(rst.st_mode)) rl = read(fd, rec, sizeof rec);
+        close(fd);
+        char nn[HL_DEV_SESSION_NONCE_LEN + 1];
+        HlProcId id;
+        if (rl <= 0 || (size_t)rl > HL_DEV_SESSION_RECORD_MAX ||
+            hl_dev_session_record_parse(rec, (size_t)rl, pid, nn, &id) != 0) {
+            hl_secure_zero(rec, sizeof rec);
+            continue;                       /* not a record this reads: kept */
+        }
+        hl_secure_zero(rec, sizeof rec);
+        hl_secure_zero(nn, sizeof nn);
+        if (hl_proc_id_check(&id) != HL_PROC_DEAD) continue;  /* live or unknown */
         (void)unlinkat(dirfd(d), nm, 0);
     }
     closedir(d);
@@ -165,11 +185,18 @@ static void agent_session_begin(const char *app_dir)
     char sp[PATH_MAX];
     if (dev_session_path(sp, sizeof sp, 1) != 0) return;
     (void)unlink(sp);
+    /* The nonce and this supervisor's process identity (#1375): a reader in
+     * another process verifies it is THIS process still running, not a pid
+     * that a Cosmopolitan pid or a reused pid happens to name. */
+    char rec[HL_DEV_SESSION_RECORD_MAX + 1];
+    int rl = hl_dev_session_record_format(nonce, rec, sizeof rec);
+    if (rl < 0) { hl_secure_zero(nonce, sizeof nonce); return; }
     int fd = open(sp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fd < 0) return;
-    ssize_t w = write(fd, nonce, 64);
+    if (fd < 0) { hl_secure_zero(rec, sizeof rec); return; }
+    ssize_t w = write(fd, rec, (size_t)rl);
     close(fd);
-    if (w != 64) { unlink(sp); return; }
+    hl_secure_zero(rec, sizeof rec);
+    if (w != rl) { unlink(sp); return; }
     memcpy(g_dev_nonce, nonce, sizeof nonce);
     (void)setenv(HL_DEV_SESSION_ENV, g_dev_nonce, 1);
 }

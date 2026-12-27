@@ -31,6 +31,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <signal.h>
 #include <dirent.h>
 #include "test_tmpdir.h"
 
@@ -744,20 +745,219 @@ UTEST(host, normalize_path_accepts_either_drive_letter_case)
     ASSERT_STREQ("/C/x/y", buf);
 }
 
+/* -- Process identity (#1375) -- */
+
+/* A child that sends its own identity up a pipe, then waits for a byte (or
+ * EOF) before exiting with @p code. */
+static pid_t spawn_identified(HlProcId *out, int *release_fd, int code)
+{
+    int up[2], down[2];
+    if (pipe(up) != 0) return -1;
+    if (pipe(down) != 0) { close(up[0]); close(up[1]); return -1; }
+    pid_t c = fork();
+    if (c < 0) return -1;
+    if (c == 0) {
+        close(up[0]); close(down[1]);
+        HlProcId me;
+        hl_proc_id_self(&me);
+        ssize_t w = write(up[1], &me, sizeof me); (void)w;
+        close(up[1]);
+        char b;
+        ssize_t r = read(down[0], &b, 1); (void)r;
+        _exit(code);
+    }
+    close(up[1]); close(down[0]);
+    ssize_t r = read(up[0], out, sizeof *out);
+    close(up[0]);
+    *release_fd = down[1];
+    return r == (ssize_t)sizeof *out ? c : -1;
+}
+
+/* The dev-session check behind `hull agent errors` / `inspect`: a killed
+ * supervisor's record must stop verifying. Checked on the recorded identity:
+ * under Cosmopolitan 5.x on Windows getpid() is not the Win32 id, and every
+ * host reuses pids. */
 UTEST(host, pid_alive_tells_a_running_process_from_a_gone_one)
 {
-    /* The dev-session check behind `hull agent errors` / `inspect`: a killed
-     * supervisor's record must stop verifying. kill(pid, 0) terminates a live
-     * process under Cosmopolitan on Windows, so this is its replacement. */
-    EXPECT_EQ(1, hl_host_pid_alive((long)getpid()));
-    EXPECT_EQ(0, hl_host_pid_alive(0));
-    EXPECT_EQ(0, hl_host_pid_alive(-5));
-    pid_t c = fork();
-    ASSERT_GE(c, 0);
-    if (c == 0) _exit(0);
+    HlProcId self;
+    ASSERT_EQ(0, hl_proc_id_self(&self));
+    EXPECT_EQ((long)getpid(), self.pid);
+    EXPECT_GT(self.native_pid, 0);
+    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&self));
+
+    HlProcId none = { 0, 0, 0 }, neg = { -5, 0, 0 };
+    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&none));
+    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&neg));
+
+    /* Normal termination: alive while it runs, dead once reaped. */
+    HlProcId kid;
+    int rel = -1;
+    pid_t c = spawn_identified(&kid, &rel, 0);
+    ASSERT_GT(c, 0);
+    EXPECT_EQ((long)c, kid.pid);
+    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&kid));   /* another process */
+    close(rel);
     int st = 0;
     ASSERT_EQ(c, waitpid(c, &st, 0));
-    EXPECT_EQ(0, hl_host_pid_alive((long)c));   /* reaped: no such process */
+    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&kid));
+}
+
+UTEST(host, proc_id_forced_termination_is_dead)
+{
+    HlProcId kid;
+    int rel = -1;
+    pid_t c = spawn_identified(&kid, &rel, 0);
+    ASSERT_GT(c, 0);
+    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&kid));
+    ASSERT_EQ(0, kill(c, SIGKILL));
+    int st = 0;
+    ASSERT_EQ(c, waitpid(c, &st, 0));
+    close(rel);
+    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&kid));
+}
+
+/* PID reuse: the same id with another creation time is another process. */
+UTEST(host, proc_id_reused_id_is_dead)
+{
+    HlProcId self;
+    ASSERT_EQ(0, hl_proc_id_self(&self));
+    if (self.start == 0) UTEST_SKIP("no process start-time source on this host");
+    HlProcId other = self;
+    other.start = self.start + 1;
+    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&other));
+    other.start = self.start - 1;
+    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&other));
+}
+
+/* A record written before identities were recorded (a bare pid): it can be
+ * shown dead, never alive - on Windows not even dead, since a bare pid may
+ * be a Cosmopolitan or a Win32 id. */
+UTEST(host, proc_id_legacy_record_is_never_alive)
+{
+    HlProcId legacy;
+    ASSERT_EQ(0, hl_proc_id_parse("12345", 5, &legacy));
+    EXPECT_EQ(12345, legacy.pid);
+    EXPECT_EQ(0, legacy.native_pid);
+    EXPECT_EQ(0ULL, legacy.start);
+
+    HlProcId self_legacy = { (long)getpid(), 0, 0 }, me;
+    ASSERT_EQ(0, hl_proc_id_self(&me));
+    /* Where a start-time source exists a start-less record is insufficient;
+     * where none exists (native BSDs, cosmo on macOS / a BSD) the pid is the
+     * identity and kill(pid, 0) decides. */
+    EXPECT_EQ(me.start != 0 ? HL_PROC_UNKNOWN : HL_PROC_ALIVE, hl_proc_id_check(&self_legacy));
+
+    HlProcId kid;
+    int rel = -1;
+    pid_t c = spawn_identified(&kid, &rel, 0);
+    ASSERT_GT(c, 0);
+    close(rel);
+    int st = 0;
+    ASSERT_EQ(c, waitpid(c, &st, 0));
+    HlProcId kid_legacy = { kid.pid, 0, 0 };
+    if (hl_host_is_windows())
+        EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&kid_legacy));
+    else
+        EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&kid_legacy));
+}
+
+/* The decision table, platform-neutral: an inaccessible process (it exists,
+ * nothing more can be read) is unknown, never alive or dead. */
+/* A Linux host with no /proc mounted: every stat file reads ENOENT. That is
+ * never "dead" unless kill(pid, 0) agrees (ESRCH), so a live process is not
+ * read as gone and nothing is cleaned up for it. */
+UTEST(host, proc_id_without_procfs_is_not_dead)
+{
+#if defined(__linux__) || defined(__COSMOPOLITAN__)
+    HlProcId self, kid;
+    ASSERT_EQ(0, hl_proc_id_self(&self));
+    if (self.start == 0) UTEST_SKIP("no /proc start-time source here");
+    int rel = -1;
+    pid_t c = spawn_identified(&kid, &rel, 0);
+    ASSERT_GT(c, 0);
+    char empty[HL_TEST_PATH_MAX];
+    ASSERT_TRUE(hl_test_mkdtemp(empty, sizeof empty, "hull_noproc") != NULL);
+    hl_host_test_proc_root(empty);
+    EXPECT_NE(HL_PROC_DEAD, hl_proc_id_check(&self));
+    EXPECT_NE(HL_PROC_DEAD, hl_proc_id_check(&kid));     /* alive, uninspectable */
+    close(rel);
+    int st = 0;
+    ASSERT_EQ(c, waitpid(c, &st, 0));
+    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&kid));     /* ESRCH: gone */
+    hl_host_test_proc_root(NULL);
+    rmdir(empty);
+#else
+    UTEST_SKIP("no procfs probe on this host");
+#endif
+}
+
+UTEST(host, proc_id_decision_table)
+{
+    HlProcId rec = { 100, 200, 555 };
+    HlProcProbe p;
+    p = (HlProcProbe){ 0, 0, -1 };     EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_decide(&rec, &p));
+    p = (HlProcProbe){ -1, 0, -1 };    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_decide(&rec, &p));
+    p = (HlProcProbe){ 1, 0, -1 };     EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_decide(&rec, &p));
+    p = (HlProcProbe){ 1, 555, -1 };   EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_decide(&rec, &p));
+    p = (HlProcProbe){ 1, 556, 1 };    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_decide(&rec, &p));
+    p = (HlProcProbe){ 1, 555, 0 };    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_decide(&rec, &p));
+    p = (HlProcProbe){ 1, 555, 1 };    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_decide(&rec, &p));
+    HlProcId legacy = { 100, 0, 0 };
+    p = (HlProcProbe){ 1, 555, 1 };    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_decide(&legacy, &p));
+    p = (HlProcProbe){ 0, 0, -1 };     EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_decide(&legacy, &p));
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_decide(NULL, &p));
+}
+
+UTEST(host, proc_id_token_round_trips_and_refuses_junk)
+{
+    HlProcId self, back;
+    ASSERT_EQ(0, hl_proc_id_self(&self));
+    char tok[HL_PROC_ID_TOKEN_MAX];
+    ASSERT_EQ(0, hl_proc_id_format(&self, tok, sizeof tok));
+    for (const char *q = tok; *q; q++) EXPECT_TRUE((*q >= '0' && *q <= '9') || *q == '-');
+    ASSERT_EQ(0, hl_proc_id_parse(tok, strlen(tok), &back));
+    EXPECT_EQ(self.pid, back.pid);
+    EXPECT_EQ(self.native_pid, back.native_pid);
+    EXPECT_EQ(self.start, back.start);
+    char small[4];
+    EXPECT_EQ(-1, hl_proc_id_format(&self, small, sizeof small));
+    static const char *const bad[] = { "", "0", "-1", "1-2", "1-2-", "1--3", "a",
+        "1-2-3-4", "1 -2-3", "99999999999", "1-2-3x", "1-99999999999-3",
+        "1-2-999999999999999999999" };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        EXPECT_EQ(-1, hl_proc_id_parse(bad[i], strlen(bad[i]), &back));
+}
+
+/* The dev-session record: nonce + identity, and the nonce-only form that came
+ * before, which names no identity (#1375). */
+#include "hull/shared/dev_session.h"
+UTEST(host, dev_session_record_carries_the_supervisor_identity)
+{
+    char nonce[HL_DEV_SESSION_NONCE_LEN + 1];
+    memset(nonce, 'a', HL_DEV_SESSION_NONCE_LEN);
+    nonce[HL_DEV_SESSION_NONCE_LEN] = '\0';
+    char rec[HL_DEV_SESSION_RECORD_MAX + 1];
+    int n = hl_dev_session_record_format(nonce, rec, sizeof rec);
+    ASSERT_GT(n, HL_DEV_SESSION_NONCE_LEN);
+    char got[HL_DEV_SESSION_NONCE_LEN + 1];
+    HlProcId id;
+    ASSERT_EQ(0, hl_dev_session_record_parse(rec, (size_t)n, (long)getpid(), got, &id));
+    EXPECT_STREQ(nonce, got);
+    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&id));
+    /* Named by another pid than the one it records: refused. */
+    EXPECT_EQ(-1, hl_dev_session_record_parse(rec, (size_t)n, (long)getpid() + 1, got, &id));
+    EXPECT_STREQ("", got);
+    /* Legacy: exactly the nonce. Parsed, identity-less, never alive. */
+    ASSERT_EQ(0, hl_dev_session_record_parse(nonce, HL_DEV_SESSION_NONCE_LEN,
+                                             (long)getpid(), got, &id));
+    EXPECT_EQ(0ULL, id.start);
+    EXPECT_NE(HL_PROC_ALIVE, hl_proc_id_check(&id));
+    /* Malformed. */
+    EXPECT_EQ(-1, hl_dev_session_record_parse("zz", 2, 1, got, &id));
+    char bad[HL_DEV_SESSION_RECORD_MAX + 1];
+    memcpy(bad, nonce, HL_DEV_SESSION_NONCE_LEN);
+    memcpy(bad + HL_DEV_SESSION_NONCE_LEN, "\n1-2-3", 6);   /* no final newline */
+    EXPECT_EQ(-1, hl_dev_session_record_parse(bad, HL_DEV_SESSION_NONCE_LEN + 6, 1, got, &id));
 }
 
 UTEST(host, canon_drive_upper_cases_a_rooted_drive_on_windows)
