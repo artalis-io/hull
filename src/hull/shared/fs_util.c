@@ -15,6 +15,10 @@
 #include <stdlib.h>    /* realpath */
 #include <unistd.h>    /* getcwd */
 #include <sys/stat.h>
+#include <fcntl.h>
+#if defined(__COSMOPOLITAN__)
+#include <cosmo.h>     /* IsLinux(): the real host */
+#endif
 
 int hl_ensure_dir(const char *path, mode_t mode)
 {
@@ -172,4 +176,29 @@ int hl_path_resolve_partial(const char *path, char *out)
         return 0;
     }
     return -1;
+}
+
+/* Linux's O_NOATIME (asm-generic/fcntl.h, every Linux arch). glibc exposes the
+ * name only under _GNU_SOURCE, which Hull does not define. */
+#define HL_LINUX_O_NOATIME 01000000
+
+int hl_fs_open_noatime_flag(void)
+{
+#if defined(__COSMOPOLITAN__)
+    /* cosmocc 5.x defines O_NOATIME on every host and Windows rejects it
+     * (EINVAL); 4.0.2 defined it as 0. Only a Linux host gets it. */
+#  if defined(O_NOATIME)
+    return IsLinux() ? O_NOATIME : 0;
+#  else
+    return 0;
+#  endif
+#elif defined(__linux__)
+#  if defined(O_NOATIME)
+    return O_NOATIME;
+#  else
+    return HL_LINUX_O_NOATIME;
+#  endif
+#else
+    return 0;
+#endif
 }
