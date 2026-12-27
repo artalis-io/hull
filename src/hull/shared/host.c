@@ -750,6 +750,8 @@ static int proc_probe_procfs(long pid, HlProcProbe *p)
     unsigned long long st = strtoull(q, &end, 10);
     if (errno || end == q) return -1;
     p->exists = 1;
+    /* A zombie thread-group leader (main thread exited, others running)
+     * also reads Z, so dead; Hull's recorded processes never do that. */
     p->active = (state == 'Z' || state == 'X' || state == 'x') ? 0 : 1;
     long long off = 0;
     const long long lim = 1LL << 62;                      /* st - off cannot wrap */

@@ -29,7 +29,12 @@
 #ifndef HL_SHARED_DEV_SESSION_H
 #define HL_SHARED_DEV_SESSION_H
 
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "hull/shared/host.h" /* hl_host_canon_drive, HlProcId */
 #include <stddef.h>
@@ -140,6 +145,52 @@ static inline int hl_dev_session_record_parse(const char *buf, size_t len,
     memcpy(nonce, nn, sizeof nn);
     hl_secure_zero(nn, sizeof nn);
     return 0;
+}
+
+/* Remove from @p dir (~/.hull/dev-sessions) the records of supervisors that
+ * are CONFIRMED gone (hl_proc_id_check == HL_PROC_DEAD, #1375). A live or
+ * unknown supervisor's record is kept - a record written before identities
+ * were recorded, a process this user cannot inspect - since removing a live
+ * session's record breaks that session. @p self_pid's record and anything
+ * that is not a parsable record of a regular file are left alone. The
+ * number removed, or -1 when @p dir cannot be opened. */
+static inline int hl_dev_session_prune_dir(const char *dir, long self_pid)
+{
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    int removed = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        const char *nm = de->d_name;
+        if (nm[0] < '1' || nm[0] > '9') continue;
+        char *end = NULL;
+        errno = 0;
+        long pid = strtol(nm, &end, 10);
+        if (errno || !end || *end || pid <= 0 || pid > INT_MAX) continue;
+        if (pid == self_pid) continue;
+        char rec[HL_DEV_SESSION_RECORD_MAX + 1];
+        /* Non-blocking and regular files only: a FIFO planted here would
+         * hang `hull dev --agent` at start (as hl_agent_read_sidecar refuses). */
+        int fd = openat(dirfd(d), nm, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0) continue;
+        struct stat rst;
+        ssize_t rl = -1;
+        if (fstat(fd, &rst) == 0 && S_ISREG(rst.st_mode)) rl = read(fd, rec, sizeof rec);
+        close(fd);
+        char nn[HL_DEV_SESSION_NONCE_LEN + 1];
+        HlProcId id;
+        if (rl <= 0 || (size_t)rl > HL_DEV_SESSION_RECORD_MAX ||
+            hl_dev_session_record_parse(rec, (size_t)rl, pid, nn, &id) != 0) {
+            hl_secure_zero(rec, sizeof rec);
+            continue;                       /* not a record this reads: kept */
+        }
+        hl_secure_zero(rec, sizeof rec);
+        hl_secure_zero(nn, sizeof nn);
+        if (hl_proc_id_check(&id) != HL_PROC_DEAD) continue;  /* live or unknown */
+        if (unlinkat(dirfd(d), nm, 0) == 0) removed++;
+    }
+    closedir(d);
+    return removed;
 }
 
 /* Take the session nonce out of the environment: copy it to @p out (65

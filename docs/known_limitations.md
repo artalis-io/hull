@@ -40,7 +40,7 @@ other Hull processes, which act only on the outcome:
 |---|---|---|
 | alive | the id names a running process created at the recorded time | a dev session is verified |
 | dead | the id is conclusively absent here, or names a process created at another time | the record or staging directory may be removed |
-| unknown | an id that exists with no start time to compare, a permission failure, a probe that cannot answer, an out-of-range id, a record with no Win32 id on Windows | nothing is verified, nothing is removed |
+| unknown | a malformed id, an id that exists with no start time to compare, a permission failure, a probe that cannot answer, an out-of-range id, a record with no Win32 id on Windows | nothing is verified, nothing is removed |
 
 **Requirement:** one host and one pid namespace per `$HOME`. The record
 carries no host, boot or namespace identity, so these checks are only
@@ -49,7 +49,10 @@ across hosts (an NFS home), or bind-mounted into containers that have their
 own pid namespace, a live record from another environment can read as dead
 and be removed, and `hull agent` there stops verifying its session. Linux
 start times count from boot, so a pid reused after a reboot with the same start
-tick could read alive. Shared runtime state across such environments is not
+tick could read alive. Linux time namespaces are not a problem: a reader takes
+its own time-namespace boottime offset off every start time it reads, so a record
+compares the same from any time namespace sharing the pid namespace (an offset it
+cannot read exactly reads unknown). Shared runtime state across such environments is not
 supported; give each host or container its own `$HOME` (or at least its own
 `$HOME/.hull`). Tracked in #1380: persisted process identity across hosts, boots and
 pid namespaces.

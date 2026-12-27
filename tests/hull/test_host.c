@@ -1088,6 +1088,93 @@ UTEST(host, dev_session_record_carries_the_supervisor_identity)
     EXPECT_EQ(-1, hl_dev_session_record_parse(bad, HL_DEV_SESSION_NONCE_LEN + 6, 1, got, &id));
 }
 
+/* `hull dev --agent`'s start-up prune of ~/.hull/dev-sessions (#1375): only a
+ * record whose supervisor is CONFIRMED gone is removed. A live supervisor's,
+ * a legacy (nonce-only) record of a pid that exists, and anything that is not
+ * a record are kept. */
+static int dev_rec_write(const char *dir, long name_pid, const HlProcId *id)
+{
+    char path[HL_TEST_PATH_MAX], tok[HL_PROC_ID_TOKEN_MAX];
+    snprintf(path, sizeof path, "%s/%ld", dir, name_pid);
+    FILE *f = fopen(path, "w");
+    if (!f) return -1;
+    for (int i = 0; i < HL_DEV_SESSION_NONCE_LEN; i++) fputc('b', f);
+    if (id) {
+        if (hl_proc_id_format(id, tok, sizeof tok) != 0) { fclose(f); return -1; }
+        fprintf(f, "\n%s\n", tok);
+    }
+    return fclose(f);
+}
+
+static int dev_rec_exists(const char *dir, long name_pid)
+{
+    char path[HL_TEST_PATH_MAX];
+    snprintf(path, sizeof path, "%s/%ld", dir, name_pid);
+    struct stat st;
+    return lstat(path, &st) == 0;
+}
+
+UTEST(host, dev_session_prune_removes_only_confirmed_dead_records)
+{
+    char dir[HL_TEST_PATH_MAX];
+    ASSERT_TRUE(hl_test_mkdtemp(dir, sizeof dir, "hull_devsess") != NULL);
+    int win = hl_host_is_windows();
+    HlProcId live, gone1, gone2, self;
+    int rel = -1, r1 = -1, r2 = -1, st = 0;
+    pid_t c = spawn_identified(&live, &rel, 0);
+    ASSERT_GT(c, 0);
+    pid_t d1 = spawn_identified(&gone1, &r1, 0);
+    ASSERT_GT(d1, 0);
+    pid_t d2 = spawn_identified(&gone2, &r2, 0);
+    ASSERT_GT(d2, 0);
+    close(r1); close(r2);
+    ASSERT_EQ(d1, waitpid(d1, &st, 0));
+    ASSERT_EQ(d2, waitpid(d2, &st, 0));
+    ASSERT_EQ(0, hl_proc_id_self(&self));
+    HlProcId reused = self;
+    reused.start = self.start + 1;               /* this pid, another instance */
+
+    ASSERT_EQ(0, dev_rec_write(dir, live.pid, &live));     /* live: kept */
+    ASSERT_EQ(0, dev_rec_write(dir, 1, NULL));             /* legacy, exists */
+    ASSERT_EQ(0, dev_rec_write(dir, gone1.pid, &gone1));   /* gone: removed */
+    ASSERT_EQ(0, dev_rec_write(dir, gone2.pid, NULL));     /* legacy, gone */
+    ASSERT_EQ(0, dev_rec_write(dir, self.pid, self.start ? &reused : NULL));
+    char junk[HL_TEST_PATH_MAX];
+    snprintf(junk, sizeof junk, "%s/%ld", dir, (long)INT_MAX);  /* not a record */
+    FILE *jf = fopen(junk, "w");
+    ASSERT_TRUE(jf != NULL);
+    fputs("not a record\n", jf);
+    fclose(jf);
+
+    int removed = hl_dev_session_prune_dir(dir, -1);
+    EXPECT_TRUE(dev_rec_exists(dir, live.pid));
+    EXPECT_TRUE(dev_rec_exists(dir, 1));
+    EXPECT_FALSE(dev_rec_exists(dir, gone1.pid));
+    /* A legacy record carries no Win32 id, so Windows never probes it. */
+    EXPECT_EQ(win, dev_rec_exists(dir, gone2.pid));
+    /* A record of this pid with another start time names another instance:
+     * dead where there is a start-time source; a legacy one stays. */
+    EXPECT_EQ(self.start == 0, dev_rec_exists(dir, self.pid));
+    EXPECT_TRUE(dev_rec_exists(dir, (long)INT_MAX));
+    EXPECT_EQ(1 + !win + (self.start != 0), removed);
+    /* The caller's own record is never considered. */
+    ASSERT_EQ(0, dev_rec_write(dir, gone1.pid, &gone1));
+    EXPECT_EQ(0, hl_dev_session_prune_dir(dir, gone1.pid));
+    EXPECT_TRUE(dev_rec_exists(dir, gone1.pid));
+    EXPECT_EQ(-1, hl_dev_session_prune_dir("/nonexistent/hull-dev-sessions", -1));
+
+    close(rel);
+    ASSERT_EQ(c, waitpid(c, &st, 0));
+    long names[] = { live.pid, 1, gone1.pid, gone2.pid, self.pid, (long)INT_MAX };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        char pth[HL_TEST_PATH_MAX];
+        snprintf(pth, sizeof pth, "%s/%ld", dir, names[i]);
+        unlink(pth);
+    }
+    EXPECT_EQ(0, rmdir(dir));
+}
+
+
 UTEST(host, canon_drive_upper_cases_a_rooted_drive_on_windows)
 {
     /* An MSYS shell spells drive D "/d", Hull's own argument handling "/D":

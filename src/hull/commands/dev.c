@@ -132,39 +132,7 @@ static void dev_session_prune(void)
     char dir[PATH_MAX];
     int n = snprintf(dir, sizeof dir, "%s/.hull/dev-sessions", home);
     if (n < 0 || (size_t)n >= sizeof dir) return;
-    DIR *d = opendir(dir);
-    if (!d) return;
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL) {
-        const char *nm = de->d_name;
-        if (nm[0] < '1' || nm[0] > '9') continue;
-        char *end = NULL;
-        errno = 0;
-        long pid = strtol(nm, &end, 10);
-        if (errno || !end || *end || pid <= 0 || pid > INT_MAX) continue;
-        if (pid == (long)getpid()) continue;
-        char rec[HL_DEV_SESSION_RECORD_MAX + 1];
-        /* Non-blocking and regular files only: a FIFO planted here would
-         * hang `hull dev --agent` at start (as hl_agent_read_sidecar refuses). */
-        int fd = openat(dirfd(d), nm, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-        if (fd < 0) continue;
-        struct stat rst;
-        ssize_t rl = -1;
-        if (fstat(fd, &rst) == 0 && S_ISREG(rst.st_mode)) rl = read(fd, rec, sizeof rec);
-        close(fd);
-        char nn[HL_DEV_SESSION_NONCE_LEN + 1];
-        HlProcId id;
-        if (rl <= 0 || (size_t)rl > HL_DEV_SESSION_RECORD_MAX ||
-            hl_dev_session_record_parse(rec, (size_t)rl, pid, nn, &id) != 0) {
-            hl_secure_zero(rec, sizeof rec);
-            continue;                       /* not a record this reads: kept */
-        }
-        hl_secure_zero(rec, sizeof rec);
-        hl_secure_zero(nn, sizeof nn);
-        if (hl_proc_id_check(&id) != HL_PROC_DEAD) continue;  /* live or unknown */
-        (void)unlinkat(dirfd(d), nm, 0);
-    }
-    closedir(d);
+    (void)hl_dev_session_prune_dir(dir, (long)getpid());
 }
 
 static void agent_session_begin(const char *app_dir)

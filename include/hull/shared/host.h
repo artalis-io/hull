@@ -200,6 +200,10 @@ void hl_host_canon_drive(char *path);
  *  - @c native_pid: the kernel's id (the Win32 id on Windows, else pid);
  *  - @c start: the kernel's creation time for that id (Windows FILETIME,
  *    Linux /proc start ticks, macOS start microseconds). 0 = not recorded.
+ *    Linux start ticks are taken with the reader's own time-namespace
+ *    boottime offset removed, so they compare the same from every time
+ *    namespace; an offset that cannot be read exactly leaves the start
+ *    unread (unknown).
  * The outcomes (hl_proc_id_check):
  *  - ALIVE: the id names a running process whose creation time equals the
  *    recorded one. Needs a recorded start time, so a legacy record (written
@@ -209,9 +213,11 @@ void hl_host_canon_drive(char *path);
  *  - DEAD: the id is conclusively absent here (no such Win32 id, ESRCH, no
  *    /proc entry with the kernel agreeing), or it names a process created at
  *    another time (reused). Only DEAD makes a record eligible for cleanup.
- *  - UNKNOWN: everything else - an id that exists but without a start time
- *    to compare (legacy, or no source), a permission failure, a probe that
- *    cannot answer (no /proc), a native id out of range, and on Windows a
+ *  - UNKNOWN: everything else - a malformed id (pid <= 0 or past INT_MAX),
+ *    an id that exists but without a start time to compare (legacy, no
+ *    source, or a time-namespace offset that cannot be read), a permission
+ *    failure, a probe that cannot answer (no /proc), a native id out of
+ *    range, and on Windows a
  *    record with no Win32 id (pre-#1375 / 4.0.2: its pid may be either
  *    kind, so such records are kept for good, never aged out).
  * Every outcome is about THIS host, boot and pid namespace: a record carries
