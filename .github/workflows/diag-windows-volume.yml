@@ -38,6 +38,7 @@ jobs:
             binutils
             vim
             git
+            diffutils
 
       - name: Fetch + verify cosmocc
         shell: pwsh
