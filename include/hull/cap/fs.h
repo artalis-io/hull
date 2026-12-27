@@ -89,6 +89,12 @@ int hl_cap_fs_root_for(const HlFsConfig *cfg, const char *path,
                        const char **root, size_t *root_len,
                        const char **rest, const char **err);
 
+/* Containment check of an app-relative path against its root: refuses an
+ * absolute path, a `..` component, and (walking each existing component with
+ * lstat) a symbolic link that is dangling or resolves outside the root, or a
+ * component that cannot be inspected. A component that does not exist yet ends
+ * the walk, accepted. A check at one moment: the caller opens later. Returns 0
+ * when admitted, -1 with *err_msg set otherwise. */
 int hl_cap_fs_validate(const HlFsConfig *cfg, const char *path,
                        const char **err_msg);
 

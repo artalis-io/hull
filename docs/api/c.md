@@ -229,23 +229,24 @@ Reject SQL referencing the internal `_hull_*` namespace. Used by `hl_cap_db_quer
 
 ### Filesystem (`cap/fs.h`)
 
-#### `hl_cap_fs_validate(cfg, path, mode)`
+#### `hl_cap_fs_validate(cfg, path, err_msg)`
 
-Reject a path that would escape the manifest's declared allowlist.
+Containment check of an app-relative path against its root (the app directory, or the state directory for an `@state/` path).
 
-| Param  | Type                 | Description |
-|--------|----------------------|-------------|
-| `cfg`  | `const HlFsConfig *` | Allowlist of `fs.read` / `fs.write` patterns. |
-| `path` | `const char *`       | Relative path to validate (no leading `/`, no `..` components). |
-| `mode` | `HlFsMode`           | `HL_FS_READ` or `HL_FS_WRITE`. |
+| Param     | Type                 | Description |
+|-----------|----------------------|-------------|
+| `cfg`     | `const HlFsConfig *` | The root(s): `base_dir` and, when declared, `state_dir`. It carries no `fs.read` / `fs.write` allowlist; that is the fs policy's and the kernel sandbox's. |
+| `path`    | `const char *`       | Relative path to validate. |
+| `err_msg` | `const char **`      | Set to a reason code on refusal. |
 
-**Returns:** `int` - `0` if the path is allowed under `mode`, `-1` otherwise (with `errno` set on filesystem failures).
+**Returns:** `int` - `0` if the path is admitted, `-1` otherwise.
 
 **Rejection rules:**
-- Absolute paths (starts with `/` or `\`).
-- Any `..` component.
-- Embedded NUL.
-- Symlink targets that resolve outside the app dir (via `realpath` ancestor check).
+- Absolute paths and any `..` component; on Windows also the forms `hl_host_path_unsafe_on_windows` refuses.
+- A path whose existing part resolves outside the root (`realpath` ancestor check).
+- Walking each existing component with `lstat`: a symbolic link that is dangling, or resolves outside the root, and a component that cannot be inspected. A component that does not exist yet ends the walk, accepted.
+
+It is a check at one moment: the caller opens the path later, so a link planted in between is not seen.
 
 **Notes:** every `hl_cap_fs_*` mutating function calls this first. Linux/Cosmo additionally `unveil`s the same allowlist so a kernel-level deny applies even if validation is bypassed.
 

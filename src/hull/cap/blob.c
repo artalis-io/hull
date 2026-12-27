@@ -148,8 +148,8 @@ int hl_cap_blob_init_ex(HlBlob **out,
     if (!out || !fs_cfg || !dir) return -1;
 
     /* Trim trailing slashes so "data/blobs/" works the same as
-     * "data/blobs". hl_cap_fs_validate rejects internal "//" but
-     * accepts both forms here after the trim. */
+     * "data/blobs". hl_cap_fs_validate skips empty components, so an
+     * internal "//" is accepted as one separator. */
     char trimmed[PATH_MAX];
     size_t dir_len = strlen(dir);
     while (dir_len > 0 && dir[dir_len - 1] == '/') dir_len--;

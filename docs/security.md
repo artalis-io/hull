@@ -218,7 +218,8 @@ This is the primary threat model. Hull exists to make it possible to trust apps 
   - Absolute paths (starts with `/`)
   - `..` components
   - Any path that resolves outside the app's base directory via `realpath()` ancestor check
-  - Symlink escapes (realpath resolves symlinks before checking)
+  - Symlink escapes: each existing component is `lstat`ed from the root, and a symbolic link must resolve to an existing path inside it. A dangling link is refused even when its target would lie inside (the target made later would not be checked), and so is a component that cannot be inspected (EACCES, ELOOP, ...). A component that does not exist yet ends the walk, accepted.
+  - Limit: the check runs once, before the caller opens the path, so a link planted between the check and the open is not seen. Callers that open through the fs resolver re-check at open time.
 - Kernel unveil() also blocks access to undeclared paths.
 
 **Attack: Inject native code at runtime via JIT, dlopen, or mmap(W|X)**

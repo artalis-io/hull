@@ -923,14 +923,14 @@ UTEST(fs_validate, uninspectable_component_is_refused)
     close(fd);
     ASSERT_EQ(0, chmod(locked, 0000));
     struct stat st;
-    int searchable = lstat(inner, &st) == 0;   /* root, or no POSIX modes */
+    int searchable = lstat(inner, &st) == 0;   /* root, or chmod's mode bits are not the host's access control */
     const char *err = NULL;
     int rc = hl_cap_fs_validate(&test_cfg, "locked/x", &err);
     chmod(locked, 0700);
     unlink(inner);
     rmdir(locked);
     teardown_fs();
-    if (searchable) UTEST_SKIP("permissions do not stop lookups here (root or no POSIX modes)");
+    if (searchable) UTEST_SKIP("chmod 0000 does not stop the lookup here (root, or a host whose access control is not POSIX mode bits, e.g. Cosmopolitan on Windows; the test cannot set up a denying ACL)");
     EXPECT_EQ(-1, rc);
     EXPECT_STREQ("validate_failed", err ? err : "(null)");
 }
