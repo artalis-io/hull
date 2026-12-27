@@ -178,7 +178,8 @@ int hl_path_resolve_partial(const char *path, char *out)
     return -1;
 }
 
-/* Linux's O_NOATIME (asm-generic/fcntl.h, every Linux arch). glibc exposes the
+/* Linux's O_NOATIME (asm-generic/fcntl.h: x86_64 and aarch64, the arches Hull targets;
+ * alpha, parisc and sparc use other values). glibc exposes the
  * name only under _GNU_SOURCE, which Hull does not define. */
 #define HL_LINUX_O_NOATIME 01000000
 

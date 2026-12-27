@@ -714,7 +714,7 @@ UTEST(hl_cap_blob, rejects_invalid_id)
  *
  * Not stat(): under Cosmopolitan on Windows a path stat() itself updates the
  * NTFS last-access time (measured with Windows as the observer, cosmocc 4.0.2
- * and 5.1.0 alike; docs/qualification/windows-cosmocc-5.1.0), so a test that
+ * and 5.1.0 alike; #1375 and its qualification record), so a test that
  * observed through it measured its own observation - and skipped. An open
  * with no read plus fstat() moves it nowhere measured (Linux updates atime on
  * read only).
@@ -741,8 +741,12 @@ UTEST(hl_fs_noatime, requested_only_on_a_linux_kernel)
 {
     int f = hl_fs_open_noatime_flag();
 #if defined(__COSMOPOLITAN__)
-    if (IsLinux()) EXPECT_NE(0, f);
+#  if defined(O_NOATIME)
+    if (IsLinux()) EXPECT_EQ(O_NOATIME, f);   /* 0 under cosmocc 4.0.2 */
     else           EXPECT_EQ(0, f);
+#  else
+    EXPECT_EQ(0, f);
+#  endif
 #elif defined(__linux__)
     EXPECT_EQ(01000000, f);
 #else
@@ -876,9 +880,11 @@ UTEST(hl_cap_blob, concurrent_readers_track_access_false)
     enum { NT = 8, NP = 4 };
     /* Processes first: no thread may exist when fork() runs. */
     pid_t kids[NP];
+    int nk = 0, nt = 0, setup_ok = 1;
     for (int i = 0; i < NP; i++) {
         kids[i] = fork();
-        ASSERT_GE(kids[i], 0);
+        if (kids[i] < 0) { setup_ok = 0; break; }
+        nk++;
         if (kids[i] == 0) {
             ReadJob j = { b, &e.alloc, id, msg, 0 };
             read_loop(&j);
@@ -887,17 +893,21 @@ UTEST(hl_cap_blob, concurrent_readers_track_access_false)
     }
     pthread_t t[NT];
     ReadJob jobs[NT];
-    for (int i = 0; i < NT; i++) {
+    for (int i = 0; setup_ok && i < NT; i++) {
         jobs[i] = (ReadJob){ b, &e.alloc, id, msg, 0 };
-        ASSERT_EQ(0, pthread_create(&t[i], NULL, read_loop, &jobs[i]));
+        if (pthread_create(&t[i], NULL, read_loop, &jobs[i]) != 0) setup_ok = 0;
+        else nt++;
     }
+    /* Join and reap whatever started before any assertion can return: the
+     * threads hold pointers into this frame and into b. */
     int fails = 0;
-    for (int i = 0; i < NT; i++) { pthread_join(t[i], NULL); fails += jobs[i].fails; }
-    for (int i = 0; i < NP; i++) {
+    for (int i = 0; i < nt; i++) { pthread_join(t[i], NULL); fails += jobs[i].fails; }
+    for (int i = 0; i < nk; i++) {
         int st = 0;
-        ASSERT_EQ(kids[i], waitpid(kids[i], &st, 0));
+        EXPECT_EQ(kids[i], waitpid(kids[i], &st, 0));
         EXPECT_TRUE(WIFEXITED(st) && WEXITSTATUS(st) == 0);
     }
+    EXPECT_TRUE(setup_ok);
     EXPECT_EQ(0, fails);
     if (keeps) EXPECT_TRUE(atime_of(path) <= before + 1);
 
