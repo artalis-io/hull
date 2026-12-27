@@ -242,7 +242,7 @@ Containment check of an app-relative path against its root (the app directory, o
 **Returns:** `int` - `0` if the path is admitted, `-1` otherwise.
 
 **Rejection rules** (the `err_msg` code in brackets):
-- A NULL config, path or `base_dir` (`invalid_args`); an empty path (`empty_path`); an `@state/` path with no state directory, or another reserved `@` root (`hl_cap_fs_root_for`'s code).
+- A NULL config, path or `base_dir` (`invalid_args`); an empty path (`empty_path`); an `@state/` path with no state directory (`no_state_dir`). Any other `@`-prefixed first component is not refused here: it is an ordinary app-relative path to this function, and the fs policy (`hl_fs_policy_select`, which `blob.init` and `db.open` also consult) refuses it as `reserved_path`.
 - On Windows only: the forms `hl_host_path_unsafe_on_windows` refuses (`invalid_path`).
 - On every host: an absolute path (`absolute_path`); any `..` component (`path_traversal`); a first component `.hull` in any letter case (`reserved_path`).
 - A root that cannot be resolved, a path longer than `PATH_MAX` once joined to it, or a path with no existing ancestor under it (`validate_failed`); a path whose existing part resolves outside the root (`realpath` ancestor check, `symlink_escape`).

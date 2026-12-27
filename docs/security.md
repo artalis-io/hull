@@ -1538,9 +1538,10 @@ no longer vendored by Keel; Hull now vendors its own copy under
 manifest/VFS sealer, depends on it).
 
 What the loss does **not** weaken: the sealed manifest capability
-grants. `hl_cap_fs_validate` / `hl_cap_http_request` / `hl_cap_env_get`
-check the argument they are actually handed against the §4b sealed
-`fs` / `hosts` / `env` allowlists, so a corrupted request cannot widen
+grants. The fs policy (`hl_fs_policy_select`) / `hl_cap_http_request` /
+`hl_cap_env_get` check the argument they are actually handed against the
+§4b sealed `fs` / `hosts` / `env` allowlists (`hl_cap_fs_validate` is a
+containment check only and applies no allowlist), so a corrupted request cannot widen
 a capability grant. The allowlists live in the sealed manifest, not
 the request, and the check is on the final argument regardless of
 where it came from.
