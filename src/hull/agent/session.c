@@ -110,8 +110,11 @@ int hl_agent_dev_session(const char *app_dir, char *nonce_out,
     char nonce[HL_DEV_SESSION_NONCE_LEN + 1] = "";
     HlProcId sup;
     memset(&sup, 0, sizeof sup);
-    if (kept) (void)hl_dev_session_record_parse(kept, kl, sp, nonce, &sup);
-    if (kept) { hl_secure_zero(kept, kl); free(kept); }
+    if (kept) {
+        (void)hl_dev_session_record_parse(kept, kl, sp, nonce, &sup);
+        hl_secure_zero(kept, kl);
+        free(kept);
+    }
     if (!hl_dev_session_nonce_valid(nonce)) return -1;
 
     /* dev.json is this session's, for this app directory: its MAC binds the
