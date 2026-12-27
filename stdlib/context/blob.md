@@ -123,7 +123,7 @@ const r = w.finalize();                                   // { id, size }
 
 ```lua
 local bytes = blob.get(id)                       -- nil if missing
-local bytes = blob.get(id, { track_access = false })  -- skip utimes() on hot paths
+local bytes = blob.get(id, { track_access = false })  -- skip the futimes() on hot paths
 
 local r = blob.reader(id)                        -- streaming reader
 while true do
@@ -257,7 +257,7 @@ app.daily("03:00", function()
 end)
 ```
 
-### Hot-path read (avoid utimes syscall)
+### Hot-path read (avoid the futimes syscall)
 
 When reading stdlib bytecode (or any path you don't need atime tracking
 on), opt out per call:

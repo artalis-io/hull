@@ -128,7 +128,7 @@ say so, asks the kernel not to either:
 
 | Host | What a `track_access = false` read requests | Can a read still move the access time? |
 |---|---|---|
-| Linux (native, or a cosmo APE on a Linux kernel built with cosmocc 5.x; 4.0.2 defined the flag as 0, so its APEs request nothing) | `O_NOATIME` (falls back to a plain open on `EPERM`: Linux allows the flag only to the file's owner or `CAP_FOWNER`) | No on a local filesystem, except on that `EPERM` fallback, where the mount's own atime policy (`relatime`, `strictatime`) applies. The flag is a request: Linux documents that it may not be effective on every filesystem (NFS, where the server keeps the access time; some FUSE and network filesystems) |
+| Linux (native, or a cosmo APE on a Linux kernel built with cosmocc 5.x; 4.0.2 defined the flag as 0, so its APEs request nothing) | `O_NOATIME` (falls back to a plain open on `EPERM`: Linux allows the flag only to the file's owner or `CAP_FOWNER`) | No on common local filesystems (ext4, xfs, btrfs, tmpfs), except on that `EPERM` fallback, where the mount's own atime policy (`relatime`, `strictatime`) applies. The flag is a request: Linux documents that it may not be effective on every filesystem (NFS, where the server keeps the access time; some FUSE and network filesystems) |
 | macOS, the BSDs | a plain open (no such flag) | only if the mount updates atime on read |
 | Windows (cosmo APE) | a plain open | only if the volume updates last-access times on a read through a descriptor. Hull cannot ask it not to. Measured in the #1375 qualification, which is not a guarantee for other volumes or settings: no, on a Windows 11 volume with `DisableLastAccess = 2` (system managed, enabled) and on the GitHub Windows runner with `3` (disabled) |
 

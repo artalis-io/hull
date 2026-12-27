@@ -782,7 +782,7 @@ int hl_blob_store_reader_open(HlBlobStore *s, const char *id, int track_access,
      * filesystem (NFS, where the server keeps atime; some FUSE).
      * Without it, the open() itself bumps atime before we get a
      * chance to apply the policy. Requested only where the running
-     * kernel honours it (hl_fs_open_noatime_flag: Linux, native or a
+     * kernel implements it (hl_fs_open_noatime_flag: Linux, native or a
      * cosmo APE on Linux); elsewhere the open is plain - cosmocc 5.x
      * defines the flag on Windows too and Windows refuses it with
      * EINVAL (#1375). Falls back to a plain open() on EPERM

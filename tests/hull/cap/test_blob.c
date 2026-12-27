@@ -799,8 +799,9 @@ UTEST(hl_cap_blob, track_access_false_preserves_atime)
 {
     if (host_moves_atime_on_read())
         UTEST_SKIP("a read moves the access time on this host whatever Hull "
-                   "asks for (no O_NOATIME here and the filesystem updates "
-                   "it): track_access = false cannot be guaranteed");
+                   "asks for (the host or filesystem moves it despite what "
+                   "Hull requests): track_access = false cannot be "
+                   "guaranteed");
 
     TestEnv e; env_init(&e);
     HlBlob *b = NULL;
