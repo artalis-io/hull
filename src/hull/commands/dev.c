@@ -121,8 +121,10 @@ static void agent_remove_last_error(const char *app_dir)
  * SIGKILL leaves its record behind). A record keys the MACs of its session's
  * sidecars; once its pid is reused by another process, the record would
  * still verify that dead session's (genuine, but stale) sidecars, so it is
- * pruned whenever a new session starts. hl_host_pid_alive, not kill(pid, 0),
- * which under Cosmopolitan on Windows terminates the process. */
+ * pruned whenever a new session starts. Only a record whose supervisor is
+ * CONFIRMED gone is removed (hl_proc_id_check, #1375): an unknown answer -
+ * a record written before identities were recorded, a process it cannot
+ * inspect - keeps it, since removing a live session's record breaks it. */
 static void dev_session_prune(void)
 {
     const char *home = hl_host_home();
@@ -130,21 +132,7 @@ static void dev_session_prune(void)
     char dir[PATH_MAX];
     int n = snprintf(dir, sizeof dir, "%s/.hull/dev-sessions", home);
     if (n < 0 || (size_t)n >= sizeof dir) return;
-    DIR *d = opendir(dir);
-    if (!d) return;
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL) {
-        const char *nm = de->d_name;
-        if (nm[0] < '1' || nm[0] > '9') continue;
-        char *end = NULL;
-        errno = 0;
-        long pid = strtol(nm, &end, 10);
-        if (errno || !end || *end || pid <= 0 || pid > INT_MAX) continue;
-        if (pid == (long)getpid()) continue;
-        if (hl_host_pid_alive(pid) != 0) continue;   /* running, or unknown */
-        (void)unlinkat(dirfd(d), nm, 0);
-    }
-    closedir(d);
+    (void)hl_dev_session_prune_dir(dir, (long)getpid());
 }
 
 static void agent_session_begin(const char *app_dir)
@@ -165,11 +153,18 @@ static void agent_session_begin(const char *app_dir)
     char sp[PATH_MAX];
     if (dev_session_path(sp, sizeof sp, 1) != 0) return;
     (void)unlink(sp);
+    /* The nonce and this supervisor's process identity (#1375): a reader in
+     * another process verifies it is THIS process still running, not a pid
+     * that a Cosmopolitan pid or a reused pid happens to name. */
+    char rec[HL_DEV_SESSION_RECORD_MAX + 1];
+    int rl = hl_dev_session_record_format(nonce, rec, sizeof rec);
+    if (rl < 0) { hl_secure_zero(nonce, sizeof nonce); return; }
     int fd = open(sp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fd < 0) return;
-    ssize_t w = write(fd, nonce, 64);
+    if (fd < 0) { hl_secure_zero(rec, sizeof rec); return; }
+    ssize_t w = write(fd, rec, (size_t)rl);
     close(fd);
-    if (w != 64) { unlink(sp); return; }
+    hl_secure_zero(rec, sizeof rec);
+    if (w != rl) { unlink(sp); return; }
     memcpy(g_dev_nonce, nonce, sizeof nonce);
     (void)setenv(HL_DEV_SESSION_ENV, g_dev_nonce, 1);
 }

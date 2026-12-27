@@ -1435,6 +1435,11 @@ When `--agent` is passed:
   (as `{error, timestamp}`) only while that session is live, so a copy that
   came with a cloned repo is ignored (audit 36).
 
+"Live" means the supervisor's recorded process identity checks alive on this
+host (pid, kernel id and creation time). It assumes one host and pid
+namespace per `$HOME`; on a host with no process start-time source no session
+reads live. See [known_limitations.md](known_limitations.md#runtime-state-under-home-one-host-one-pid-namespace).
+
 Both atomically written. Safe to poll.
 
 ### Subcommand reference

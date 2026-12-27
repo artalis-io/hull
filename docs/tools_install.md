@@ -108,6 +108,16 @@ When hull needs `wamrc` (e.g. for AOT compilation during
 The fallbacks (2) and (3) mean self-built / system-packaged wamrc
 keeps working. The new directory is just the preferred location.
 
+### Staging and concurrent installs
+
+An install extracts into `<name>.tmp.<id>` (and moves an old install aside
+as `<name>.old.<id>`) beside the destination, `<id>` being the installer's
+process identity (`hl_proc_id_format`: pid, kernel id, creation time). A
+later install removes another's leftovers only when that installer is
+confirmed dead; an unknown or live owner's directory is kept. This assumes
+one host and pid namespace per `$HOME` - see
+[known_limitations.md](known_limitations.md#runtime-state-under-home-one-host-one-pid-namespace).
+
 ## 4. Release pipeline
 
 ### New CI matrix job
