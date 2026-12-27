@@ -85,6 +85,14 @@ release-artifact layout).
   to the raised limit before its answer; on macOS, a failed registration of the interrupt pipe followed by
   a signal makes the loop spin until exit (Keel's failed-add correction is next on its main).
 ### Fixed
+- **Blob reads with `track_access = false` work again on Windows (#1375).** cosmocc 5.1.0 defines
+  `O_NOATIME` on every host (4.0.2 defined it as 0), and Windows `open()` refuses it with `EINVAL`,
+  so every such read failed and sealed code caches always missed. The flag now comes from one
+  capability, `hl_fs_open_noatime_flag()`: requested only on a Linux kernel (native, or a cosmo APE
+  on Linux), and the `EPERM` fallback runs only when it was requested. There is no `EINVAL`
+  fallback and no access-time restoration. `docs/blob.md` says what each host can and cannot
+  guarantee: Linux may ignore the flag on NFS and some FUSE filesystems, and macOS, the BSDs and
+  Windows have no such flag (on Windows a path `stat()` itself can move the access time, #1376).
 - **Build flags reach Keel under GNU make 4.4 dry runs and on Windows LTO / CFI requests.**
   - The Windows source build's toolchain probe had failed every night since the Keel `4de163fa`
     pin (#1327). It ran `make -n` with the default `CC`, which the runner does not have. Keel

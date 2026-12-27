@@ -34,25 +34,6 @@
 #include <time.h>
 #include <unistd.h>
 
-/* O_NOATIME: Linux-only flag that suppresses atime updates on read.
- * glibc only exposes the symbol when _GNU_SOURCE is defined; the
- * rest of the codebase compiles with _DEFAULT_SOURCE only, so on
- * Linux we hardcode the kernel constant directly rather than
- * conditionally widening the feature-test surface for the whole
- * translation unit. Value verified stable across all Linux archs
- * (asm-generic/fcntl.h: 01000000 octal = 0x40000 hex). On macOS,
- * BSDs, and Cosmo there is no equivalent - define to 0 so it's a
- * no-op in the open() flags. */
-#if defined(__linux__)
-#  ifndef O_NOATIME
-#    define O_NOATIME 01000000
-#  endif
-#else
-#  ifndef O_NOATIME
-#    define O_NOATIME 0
-#  endif
-#endif
-
 #define HL_BLOB_STORE_TMP_PREFIX      ".blob-"
 #define HL_BLOB_STORE_TMP_RAND_BYTES  8                                  /* 16 hex chars */
 #define HL_BLOB_STORE_TMP_RAND_HEX    (HL_BLOB_STORE_TMP_RAND_BYTES * 2) /* 16 */
@@ -794,22 +775,27 @@ int hl_blob_store_reader_open(HlBlobStore *s, const char *id, int track_access,
      * returns failure, caller falls back to fresh compile.
      *
      * O_NOATIME (track_access=0 path only): suppress kernel atime
-     * updates so the caller's track_access contract is honored
-     * even on filesystems mounted with strictatime, or with
-     * relatime when atime happens to be older than ctime/mtime.
+     * updates so the caller's track_access contract is honored on
+     * a local filesystem mounted with strictatime, or with relatime
+     * when atime happens to be older than ctime/mtime. It is a
+     * request: Linux documents it as not effective on every
+     * filesystem (NFS, where the server keeps atime; some FUSE).
      * Without it, the open() itself bumps atime before we get a
-     * chance to apply the policy. Linux-only; defined as 0 below
-     * for portability so this is a no-op elsewhere. Falls back to
-     * a plain open() on EPERM (O_NOATIME requires owner-or-CAP),
-     * since lacking permission to suppress atime updates isn't
-     * fatal - worst case the policy degrades to "best-effort". */
+     * chance to apply the policy. Requested only where the running
+     * kernel implements it (hl_fs_open_noatime_flag: Linux, native or a
+     * cosmo APE on Linux); elsewhere the open is plain - cosmocc 5.x
+     * defines the flag on Windows too and Windows refuses it with
+     * EINVAL (#1375). Falls back to a plain open() on EPERM
+     * (O_NOATIME requires owner-or-CAP), since lacking permission to
+     * suppress atime updates isn't fatal - worst case the policy
+     * degrades to "best-effort". */
     /* O_NONBLOCK, then a regular-file check: a FIFO planted at the blob
      * path otherwise blocked this open() - and the event loop - until a
      * writer turned up. Blocking mode is restored for the reads. */
     int open_flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
-    if (!track_access) open_flags |= O_NOATIME;
-    int fd = openat(shard_fd, id, open_flags);
-    if (fd < 0 && errno == EPERM && !track_access) {
+    int noatime = track_access ? 0 : hl_fs_open_noatime_flag();
+    int fd = openat(shard_fd, id, open_flags | noatime);
+    if (fd < 0 && errno == EPERM && noatime) {
         fd = openat(shard_fd, id, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     }
     close(shard_fd);
