@@ -10,6 +10,9 @@
 #            passed it - found by independent review)
 #   data     a rip-relative read of __tls_index turned into one of __hostos
 #   extra    one more instruction on the fast path
+#   nobracket every pushfq / popfq deleted, the REFERENCE built from the same
+#            mutated file: identity holds, so only the bracket check refuses it
+#            (found by independent review: identity alone passed it)
 # Needs a cosmocc 5.x toolchain (x86_64-unknown-cosmo-cc, the cosmo binutils)
 # on PATH. SPDX-License-Identifier: AGPL-3.0-or-later
 set -eu
@@ -52,6 +55,18 @@ mutate() { # NAME SED-EXPR DESCRIPTION
 mutate call1 's/call hl_cosmo_get_tls_slow\\n"/call hl_cosmo_get_tls_slow+1\\n"/' "slow-path call aimed one byte in"
 mutate data  's/2:\\tmov __tls_index(%rip)/2:\\tmov __hostos(%rip)/' "a data read of __tls_index made one of __hostos"
 mutate extra 's/^    "__get_tls_\\\\r:\\n"$/    "__get_tls_\\\\r:\\n" "\\tnop\\n"/' "one extra instruction on the fast path"
+
+# Both sides from the same mutated source: identity cannot see it.
+sed -e '/^    "\\tpushfq\\n"$/d' -e '/^    "\\tpopfq\\n"$/d' -e 's/^    "5:\\tpopfq\\n"$/    "5:\\n"/' "$SRC" > "$TMP/nobracket.c"
+if cmp -s "$SRC" "$TMP/nobracket.c" || grep -q 'pushfq\\n"\|popfq\\n"' "$TMP/nobracket.c" && ! grep -q 'hl_cosmo_get_tls_slow:' "$TMP/nobracket.c"; then
+    bad "brackets deleted: the mutation did not apply"
+else
+    "$CC" -O2 -DHL_COSMO_TLS_HELPERS -o "$TMP/nbref.com" tests/cosmo/tls_flags_reference.c "$TMP/nobracket.c"
+    build nobracket "$TMP/nobracket.c"
+    rc=0; $GATE "$TMP/nobracket.com.dbg" "$TMP/nbref.com.dbg" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -eq 1 ]; then pass "every pushfq / popfq deleted, reference from the same source: refused"
+    else bad "every pushfq / popfq deleted, reference from the same source: not refused (rc=$rc)"; fi
+fi
 
 if [ "$FAILED" -eq 0 ]; then
     echo "check_tls_identity: OK (the identity gate passes Hull's helpers and refuses every mutant)"

@@ -41,9 +41,11 @@
  *  - `scripts/check_cosmo_tls_flags.sh upstream <toolchain>/libcosmo.a`
  *    shows that every one of the toolchain's own helpers preserves EFLAGS
  *    (the cosmo CI job's "Upstream TLS helpers" step; it analyses upstream's
- *    archive members as shipped and never reads this file). The analysis
- *    fails closed: a helper it cannot judge is "unrecognised", which is not
- *    a fix. And
+ *    archive members as shipped and never reads this file) - or reports
+ *    CHANGED (no helper shown to clobber; a fix shaped like this file's, with
+ *    a register-saving slow path, lands there) and a review by hand shows
+ *    each unrecognised helper preserving it. The analysis fails closed: an
+ *    unreviewed "unrecognised" is not a fix. And
  *  - the toolchain-only build of tests/cosmo/tls_flags_repro prints "ok" on
  *    Windows (cosmocc-windows-e2e.yml, "TLS helpers on Windows"). On its own
  *    this is only a failure no longer showing - the compiler may simply have

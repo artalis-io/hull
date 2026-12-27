@@ -49,6 +49,7 @@ on:
       # jart/cosmopolitan#1558: the override, its checker, the repro, and the
       # cosmocc pin (a bump must re-run the Windows behaviour check).
       - 'src/hull/shared/cosmo_tls_flags.c'
+      - 'Makefile'   # the tlscc probe that enables the override (HL_COSMO_TLS_HELPERS)
       - 'scripts/check_cosmo_tls_flags.sh'
       - 'tests/cosmo/tls_flags_repro/**'
       - 'tests/cosmo/tls_flags_reference.c'

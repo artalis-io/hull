@@ -18,13 +18,21 @@
 #       REFERENCE, an image linked from tests/cosmo/tls_flags_reference.c and
 #       cosmo_tls_flags.c. Identity, not analysis: Hull's slow path saves and
 #       calls inside its pushf bracket, which the strict analyser below rightly
-#       refuses to judge. An IMAGE with no helpers (cosmocc 4.0.2) passes.
+#       refuses to judge. Identity alone only shows the image links whatever
+#       that file compiles to, so every __get_tls_<reg> must ALSO be bracketed:
+#       its first instruction pushfq, no other pushf, and every ret directly
+#       after a popfq (a property of the linked code, not of the source). An
+#       IMAGE with no helpers (cosmocc 4.0.2) passes.
 #   check_cosmo_tls_flags.sh upstream LIBCOSMO_A
 #       REPORT on the toolchain's OWN helpers, independently of Hull's: the
 #       archive members defining __get_tls_* are found by symbol and analysed
-#       as shipped; Hull's replacement is never read. "fixed" (a NOTE) only
-#       when every helper is shown to preserve EFLAGS; "clobbers" when one is
-#       shown to; exit 2 ("cannot establish") when any is unrecognised.
+#       as shipped; Hull's replacement is never read. "fixed" (a NOTE, exit 0)
+#       only when every helper is shown to preserve EFLAGS; "clobbers" (exit
+#       0) when one is shown to; "CHANGED" (exit 3) when none is shown to
+#       clobber but some are unrecognised - the shipped helpers no longer have
+#       the known broken shape (a fix shaped like Hull's, with a register-saving
+#       slow path, lands here), to be reviewed by hand; exit 2 when the
+#       analysis cannot run.
 #   check_cosmo_tls_flags.sh selftest FIXTURE_DIR
 #       Assembles tests/cosmo/tls_flags_fixtures/*.s (preserve_* must be shown
 #       to preserve, clobber_* to clobber, unknown_* must be judged
@@ -38,7 +46,8 @@
 #  - every instruction must be known: one that leaves EFLAGS alone (moves,
 #    lea, push / pop, nop, xchg, cmov / set / jcc, call / ret / jmp, endbr,
 #    sign extensions) or a known flag writer; anything else is unrecognised;
-#  - with no pushf open, a flag writer or a call clobbers;
+#  - with no pushf open, a flag writer clobbers; a call is never followed, so
+#    it is unrecognised (a call to a flag-preserving routine is not a clobber);
 #  - with a pushf open, nothing may touch what popf will load: a push / pop,
 #    a call, a write to memory, or a write to %rsp is unrecognised (only test /
 #    cmp / bt may name memory, which they only read);
@@ -53,8 +62,10 @@
 # The behavioural half of the upstream check is tests/cosmo/tls_flags_repro,
 # built with the toolchain alone and run on Windows by cosmocc-windows-e2e.yml.
 # Removal of the override needs BOTH positive signals: this script's
-# `upstream` mode shows every shipped helper preserving EFLAGS, AND the
-# toolchain-only repro prints ok on Windows (the repro alone is not enough).
+# `upstream` mode shows every shipped helper preserving EFLAGS - or reports
+# CHANGED and a review by hand shows each unrecognised helper preserving it -
+# AND the toolchain-only repro prints ok on Windows (the repro alone is not
+# enough).
 # See CLAUDE.md "cosmocc 5.x workarounds".
 #
 # OBJDUMP / NM / AR / AS override the binutils (default: the x86_64-linux-cosmo-*
@@ -141,7 +152,9 @@ analyse() {
                 # %gs load moves the TLS base the helpers read).
                 else if (D1 ~ /^%(cs|ds|es|fs|gs|ss)$/ || D2 ~ /^%(cs|ds|es|fs|gs|ss)$/) {
                     why = m " writing a segment register at " A[i]; kind = "unrecognised" }
-                else if (m ~ /^call/) { if (d) { why = m " at " A[i] " inside a pushf bracket"; kind = "unrecognised" } else why = "call at " A[i] " with no pushf open" }
+                # A call is never followed (what it does to EFLAGS is not in
+                # this function), so it is never evidence either way.
+                else if (m ~ /^call/) { why = m " at " A[i] (d ? " inside a pushf bracket" : " (not followed)"); kind = "unrecognised" }
                 else if (d == 0 && writes_flags(m)) why = m " at " A[i] " with no pushf open"
             }
             if (why != "") break
@@ -251,6 +264,27 @@ signatures() {
     END { flush() }'
 }
 
+# unbracketed SIGNATURES-FILE HELPER...: one line per helper that is not
+# bracketed: first instruction pushfq, exactly one pushf, and every ret directly
+# after a popfq. Read from the normalised signatures of the LINKED image.
+unbracketed() {
+    f=$1; shift
+    for h in "$@"; do
+        awk -F '\t' -v h="$h" '
+            $1 == h { n++; I[n] = $2 }
+            END {
+                if (n == 0) { print h ": not in the disassembly"; exit }
+                if (I[1] !~ /^pushfq?$/) { print h ": does not begin with pushfq (" I[1] ")"; exit }
+                np = 0
+                for (i = 1; i <= n; i++) {
+                    if (I[i] ~ /^pushf/) np++
+                    if (I[i] ~ /^ret/ && (i == 1 || I[i-1] !~ /^popfq?$/)) { print h ": ret at instruction " i " not directly after popfq"; exit }
+                }
+                if (np != 1) print h ": " np " pushf (want 1)"
+            }' "$f"
+    done
+}
+
 # A helper the symbol table defines but the disassembly did not show cannot be
 # judged, so it is unrecognised (fail closed).
 with_coverage() { # FILE, analysis
@@ -289,13 +323,18 @@ image)
   $f: differs from Hull's helper: $(diff "$tmp/r" "$tmp/i" | grep '^[<>]' | head -2 | tr '\t\n' '  ')"
         fi
     done
+    # Identity shows only that the image links what cosmo_tls_flags.c
+    # compiles to; this shows that code saves and restores EFLAGS.
+    unb=$(unbracketed "$tmp/img" $helpers)
+    [ -z "$unb" ] || bad="$bad
+$(printf '%s\n' "$unb" | sed 's/^/  /') (not bracketed by pushfq / popfq)"
     if [ -n "$bad" ]; then
         echo "check_cosmo_tls_flags: FAIL: $img does not link exactly Hull's flag-preserving TLS helpers:$bad" >&2
         echo "  (jart/cosmopolitan#1558; Hull's override is src/hull/shared/cosmo_tls_flags.c -" >&2
         echo "   was it compiled with HL_COSMO_TLS_HELPERS and linked ahead of libcosmo?)" >&2
         exit 1
     fi
-    echo "check_cosmo_tls_flags: $img: all $(printf '%s\n' $helpers | wc -l | tr -d ' ') __get_tls_* helpers and the slow path are exactly Hull's: ok"
+    echo "check_cosmo_tls_flags: $img: all $(printf '%s\n' $helpers | wc -l | tr -d ' ') __get_tls_* helpers and the slow path are exactly Hull's, every helper bracketed by pushfq / popfq: ok"
     ;;
 upstream)
     lib=${2:?usage: check_cosmo_tls_flags.sh upstream LIBCOSMO_A}
@@ -330,10 +369,14 @@ upstream)
     if [ "$nclob" -gt 0 ]; then
         echo "check_cosmo_tls_flags: upstream: $nclob of $total __get_tls_* helpers still clobber EFLAGS (jart/cosmopolitan#1558 open): keep the override"
     elif [ "$nunk" -gt 0 ]; then
-        # Not a "fixed": the helpers changed in a way the analyser does not
-        # know, so there is no positive evidence either way.
-        echo "check_cosmo_tls_flags: upstream: CANNOT ESTABLISH: $nunk of $total helpers are unrecognised; keep the override and review them by hand" >&2
-        exit 2
+        # Not a "fixed": none is shown to clobber, so the shipped helpers no
+        # longer have the known broken shape, but $nunk are not shown to
+        # preserve EFLAGS either. A fix shaped like Hull's (a register-saving
+        # slow path) lands here. Exit 3, distinct from "cannot run".
+        echo "check_cosmo_tls_flags: upstream: CHANGED: none of the $total __get_tls_* helpers is shown to clobber EFLAGS any more, $nunk unrecognised:"
+        echo "  the toolchain's helpers no longer have the jart/cosmopolitan#1558 shape. Review the unrecognised ones by hand;"
+        echo "  the override stays until that review and the toolchain-only Windows repro both say they preserve EFLAGS."
+        exit 3
     elif [ "$npres" -eq "$total" ]; then
         echo "check_cosmo_tls_flags: upstream: NOTE: all $total of the toolchain's __get_tls_* helpers are shown to preserve EFLAGS."
         echo "  That is one of the two signals the override's removal needs; the other is the"

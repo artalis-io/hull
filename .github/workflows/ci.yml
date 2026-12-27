@@ -2619,9 +2619,13 @@ jobs:
       - name: Upstream TLS helpers (jart/cosmopolitan#1558 status)
         if: always()
         run: |
-          out=$(sh scripts/check_cosmo_tls_flags.sh upstream /opt/cosmo/x86_64-linux-cosmo/lib/libcosmo.a) || {
-            echo "::warning::could not analyse the toolchain's TLS helpers (see the log)"; printf '%s\n' "$out"; exit 0; }
+          rc=0; out=$(sh scripts/check_cosmo_tls_flags.sh upstream /opt/cosmo/x86_64-linux-cosmo/lib/libcosmo.a) || rc=$?
           printf '%s\n' "$out"
+          if [ "$rc" -eq 3 ]; then
+            echo "::notice::cosmocc's own TLS helpers changed: none is shown to clobber EFLAGS (jart/cosmopolitan#1558 may be fixed); review the unrecognised ones by hand and check the Windows repro before removing cosmo_tls_flags.c"
+            exit 0
+          fi
+          [ "$rc" -eq 0 ] || { echo "::warning::could not analyse the toolchain's TLS helpers (see the log)"; exit 0; }
           if printf '%s' "$out" | grep -q 'upstream: NOTE:'; then
             echo "::notice::cosmocc's own TLS helpers now preserve EFLAGS; check the Windows repro before removing cosmo_tls_flags.c"
           fi

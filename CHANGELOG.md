@@ -302,7 +302,20 @@ release-artifact layout).
     address), and a write to a segment register is refused (`%fs` / `%gs` move the TLS base).
   - Absolute and segment-relative memory destinations count as memory writes, and every
     `__get_tls_*` name is analysed, not only `__get_tls_r<reg>`.
-  - 29 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser, each `unknown_*` one for
+  - A call is never followed, so a call with no pushf open is unrecognised, not a clobber: a
+    fixed helper calling a flag-preserving local routine read as #1558 still open.
+  - `upstream` reports CHANGED (exit 3, a CI notice) when no shipped helper is shown to clobber
+    EFLAGS but some are unrecognised. A fix shaped like Hull's own (a register-saving slow path)
+    can never be shown to preserve, so "every helper preserves" alone made the removal signal
+    unreachable; measured: Hull's helpers as an upstream archive read CHANGED. Today's libcosmo
+    still reads 15 of 16 clobbering.
+- **The image gate checks that Hull's helpers save EFLAGS, not only that they are Hull's.** Its
+  reference is built from the same `cosmo_tls_flags.c`, so identity alone passed a change that
+  deleted every `pushfq` / `popfq`. Every linked `__get_tls_<reg>` must also begin with `pushfq`,
+  hold one, and return only directly after a `popfq`; `tests/cosmo/check_tls_identity.sh` adds
+  that mutant (both sides built from it), refused only by the new check.
+  - 29 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser (no fixture depends on
+    the assembler: a jump outside the function targets a file-local label), each `unknown_*` one for
     its specific reason, including the shapes an independent review found it had accepted.
   - `tests/cosmo/tls_flags_repro` is built twice in the cosmocc Windows E2E and run on Windows.
     With Hull's helpers it must print `ok`; that is the override's regression test. With the
