@@ -1,0 +1,122 @@
+# DIAGNOSTIC ONLY (issue #1375). Lives on branch diag/windows-hosted-volume and
+# is never merged. It captures what the hosted Windows runner does differently
+# from a single-volume Windows 11 desktop for the two hosted-only failures
+# (host.path_covers_home_sub, hl_cap_db.database_file_reads_are_refused), and
+# the runner's access-time behaviour for the O_NOATIME qualification. Nothing
+# under src/ is changed; the two test files carry DIAG prints only.
+name: diag-windows-volume
+
+on:
+  push:
+    branches: [diag/windows-hosted-volume]
+
+permissions:
+  contents: read
+
+env:
+  COSMOCC_VERSION: 5.1.0
+  COSMOCC_SHA256: 5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69
+
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884  # v2.32.0
+        with:
+          msystem: MSYS
+          update: false
+          install: >-
+            make
+            binutils
+            vim
+            git
+
+      - name: Fetch + verify cosmocc
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 3 -o cosmocc.zip "https://github.com/jart/cosmopolitan/releases/download/$env:COSMOCC_VERSION/cosmocc-$env:COSMOCC_VERSION.zip"
+          if ($LASTEXITCODE -ne 0) { throw "cosmocc download failed" }
+          $h = (Get-FileHash cosmocc.zip -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne $env:COSMOCC_SHA256) { throw "cosmocc sha mismatch: got $h" }
+          New-Item -ItemType Directory -Force -Path cosmo | Out-Null
+          tar.exe -xpf cosmocc.zip -C cosmo
+
+      - name: Volume layout and environment
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path diag-out | Out-Null
+          & {
+            "== Get-Volume"; Get-Volume | Format-Table -AutoSize DriveLetter,FileSystem,FileSystemType,DriveType,Size,SizeRemaining | Out-String -Width 200
+            "== Get-PSDrive"; Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize Name,Root | Out-String -Width 200
+            "== Get-Partition"; Get-Partition | Format-Table -AutoSize DiskNumber,PartitionNumber,DriveLetter,Size,Type | Out-String -Width 200
+            "== fsutil disablelastaccess"; fsutil behavior query disablelastaccess
+            foreach ($d in 'C:','D:') { "== fsutil fsinfo volumeinfo $d"; fsutil fsinfo volumeinfo $d }
+            "== environment"
+            foreach ($v in 'HOME','USERPROFILE','HOMEDRIVE','HOMEPATH','TEMP','TMP','RUNNER_TEMP','GITHUB_WORKSPACE','SystemDrive','ProgramData') {
+              "{0}={1}" -f $v, [Environment]::GetEnvironmentVariable($v) }
+            "PWD=$PWD"
+            "== ProgramData\cosmo"; Test-Path C:\ProgramData\cosmo
+          } 2>&1 | Tee-Object diag-out/layout.txt
+
+      - name: Build the diagnostic tests and probes (cosmocc 5.1.0)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export PATH="$PATH:$PWD/cosmo/bin"
+          export MAKE_BIN=$(command -v make)
+          case "$MAKE_BIN" in */cosmo/bin/*) echo "FAIL APE make"; exit 1 ;; esac
+          bash .github/scripts/make-watched.sh "diag-tests" diag-out/build.log CC=cosmocc AR=ar HL_OPT=-O0 HL_ENABLE_WASM=1 -j2 build/test_host build/test_db build/test_blob
+          mkdir -p diag-bin
+          cp .github/diag/*.c diag-bin/
+          for f in root_resolution atime_observer; do cosmocc -O0 -o diag-bin/$f.com diag-bin/$f.c; done
+
+      - name: Run the diagnostics on the workspace volume and on drive C
+        shell: msys2 {0}
+        run: |
+          set -uo pipefail
+          ws=$PWD
+          mkdir -p /c/diagws/tmp /c/diagws/home
+          cp diag-bin/*.com build/
+          cp build/test_host build/test_db build/test_blob diag-bin/*.com /c/diagws/
+          run_set() {   # <label> <dir> <TMP> <HOME>
+            local label=$1 dir=$2 tmp=$3 home=$4
+            echo "######## $label: cwd=$dir TMP=$tmp HOME=$home"
+            ( cd "$dir" && export TMP="$tmp" TEMP="$tmp" HOME="$home"
+              "$5/root_resolution.com"
+              "$5/test_host" --filter='diag.*' 2>&1 | grep -E 'DIAG|OK \]|FAILED'
+              "$5/test_host" --filter='host.path_covers_home_sub' 2>&1 | grep -E 'Failure|Expected|Actual|OK \]|FAILED  \] h'
+              "$5/test_db" --filter='hl_cap_db.database_file_reads_are_refused' 2>&1 | grep -E 'DIAG|Failure|Expected|Actual|OK \]|FAILED  \] h' )
+          }
+          {
+            run_set "A workspace(D:)+D:temp+runner HOME" "$ws" "${TMP:-}" "${HOME:-}" "$ws/build"
+            run_set "B workspace(D:)+C:temp+C:home" "$ws" 'C:\diagws\tmp' 'C:\diagws\home' "$ws/build"
+            run_set "C C:+C:temp+C:home" /c/diagws 'C:\diagws\tmp' 'C:\diagws\home' /c/diagws
+            run_set "D C:+D:temp+runner HOME" /c/diagws "${TMP:-}" "${HOME:-}" /c/diagws
+          } 2>&1 | tee diag-out/resolution.txt
+
+      - name: Access-time behaviour on drive C and the workspace volume
+        shell: pwsh
+        run: |
+          & {
+            foreach ($dir in "$PWD\diag-atime", 'C:\diagws\atime') {
+              New-Item -ItemType Directory -Force -Path $dir | Out-Null
+              "######## $dir"
+              & pwsh -NoProfile -File .github/diag/atime_observer.ps1 -exe "C:\diagws\atime_observer.com" -dir $dir
+            }
+            "######## blob suite (track_access_false_preserves_atime), workspace volume"
+            & .\build\test_blob --filter='hl_cap_blob.track_access_false_preserves_atime' 2>&1
+          } 2>&1 | Tee-Object diag-out/atime.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: always()
+        with:
+          name: diag-windows-volume
+          path: diag-out/

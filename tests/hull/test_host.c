@@ -1093,4 +1093,44 @@ UTEST(host, home_is_read_only_through_hl_host_home)
     if (bad[0]) printf("  raw home read: %s\n", bad);
 }
 
+
+/* -- DIAGNOSTIC (diag/windows-hosted-volume; never merged) -- */
+#include <limits.h>
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+static void diag_rp(const char *tag, const char *p)
+{
+    char out[PATH_MAX], norm[HL_HOST_PATH_MAX];
+    int n = p ? hl_host_normalize_path(p, norm, sizeof norm) : -1;
+    printf("DIAG host: %-14s %-40s normalize=%s realpath=%s\n", tag, p ? p : "(null)",
+           n >= 0 ? norm : "FAIL", p && realpath(p, out) ? out : "FAIL");
+}
+UTEST(diag, root_home_resolution)
+{
+    char cw[PATH_MAX];
+    printf("DIAG host: cwd=%s is_windows=%d\n", getcwd(cw, sizeof cw) ? cw : "?", hl_host_is_windows());
+    diag_rp("root", "/");
+    diag_rp("root-dot", "/.");
+    diag_rp("cwd", ".");
+    diag_rp("HOME", getenv("HOME"));
+    diag_rp("USERPROFILE", getenv("USERPROFILE"));
+    diag_rp("TMP", getenv("TMP"));
+    diag_rp("TEMP", getenv("TEMP"));
+    diag_rp("/C", "/C");
+    diag_rp("/D", "/D");
+    diag_rp("/tmp", "/tmp");
+    diag_rp("host_home", hl_host_home());
+    printf("DIAG host: covers_home('/', .hull)=%d covers_home('/', NULL)=%d too_broad('/')=%d\n",
+           hl_host_path_covers_home("/", ".hull"), hl_host_path_covers_home("/", NULL),
+           hl_host_path_too_broad("/"));
+    BroadEnv e;
+    ASSERT_EQ(broad_enter(&e), 0);
+    diag_rp("broad-HOME", e.dir);
+    printf("DIAG host: broad: covers_home('/', .hull)=%d covers_home(dir, .hull)=%d too_broad('/')=%d\n",
+           hl_host_path_covers_home("/", ".hull"), hl_host_path_covers_home(e.dir, ".hull"),
+           hl_host_path_too_broad("/"));
+    broad_leave(&e);
+}
+
 UTEST_MAIN()

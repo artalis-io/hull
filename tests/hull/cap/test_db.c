@@ -1947,8 +1947,13 @@ UTEST(hl_cap_db, database_file_reads_are_refused)
         "COPY (SELECT 1) TO $$x.csv$$",
         "COPY t FROM 'a.csv'\n'b'",
     };
-    for (size_t i = 0; i < sizeof hit_b / sizeof hit_b[0]; i++)
-        EXPECT_EQ(1, hl_cap_db_sql_reaches_db_files(hit_b[i], 0, protect));
+    { char cw[PATH_MAX]; printf("DIAG db: real=%s protect=%s cwd=%s HOME=%s\n", real, protect,
+              getcwd(cw, sizeof cw) ? cw : "?", getenv("HOME") ? getenv("HOME") : "(unset)"); }
+    for (size_t i = 0; i < sizeof hit_b / sizeof hit_b[0]; i++) {
+        int got = hl_cap_db_sql_reaches_db_files(hit_b[i], 0, protect);
+        if (got != 1) printf("DIAG db: hit_b[%zu] NOT refused (got %d): %s\n", i, got, hit_b[i]);
+        EXPECT_EQ(1, got);
+    }
 
     /* Globs whose directory reaches the database directory. */
     char sql[3 * PATH_MAX];
