@@ -268,7 +268,9 @@ load(code)()
 ```
 
 Default ON keeps LRU policy honest for the cases that need it; opt-out
-skips the syscall.
+skips the syscall. It does not guarantee the access time stays put: the
+kernel or filesystem may still move it on read (see docs/blob.md, "Can a
+read still move the access time?").
 
 ## Sandbox interaction
 
