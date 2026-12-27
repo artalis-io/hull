@@ -14,7 +14,7 @@
 #include "internal.h"
 
 #include "hull/shared/dev_session.h"
-#include "hull/shared/host.h"   /* hl_host_home, hl_host_pid_alive */
+#include "hull/shared/host.h"   /* hl_host_home, hl_proc_id_check */
 #include "hull/utils/secure_zero.h"
 
 #include <errno.h>
@@ -106,12 +106,11 @@ int hl_agent_dev_session(const char *app_dir, char *nonce_out,
     int n = snprintf(kp, sizeof kp, "%s/.hull/dev-sessions/%ld", home, sp);
     if (n < 0 || (size_t)n >= sizeof kp) return -1;
     size_t kl = 0;
-    char *kept = hl_agent_read_sidecar(kp, 128, &kl);
+    char *kept = hl_agent_read_sidecar(kp, HL_DEV_SESSION_RECORD_MAX, &kl);
     char nonce[HL_DEV_SESSION_NONCE_LEN + 1] = "";
-    if (kept && kl == HL_DEV_SESSION_NONCE_LEN) {
-        memcpy(nonce, kept, HL_DEV_SESSION_NONCE_LEN);
-        nonce[HL_DEV_SESSION_NONCE_LEN] = '\0';
-    }
+    HlProcId sup;
+    memset(&sup, 0, sizeof sup);
+    if (kept) (void)hl_dev_session_record_parse(kept, kl, sp, nonce, &sup);
     if (kept) { hl_secure_zero(kept, kl); free(kept); }
     if (!hl_dev_session_nonce_valid(nonce)) return -1;
 
@@ -131,10 +130,11 @@ int hl_agent_dev_session(const char *app_dir, char *nonce_out,
 
     /* The supervisor must still be running: one that was killed (no chance
      * to remove its $HOME record) left a record that verified its stale
-     * sidecars. hl_host_pid_alive asks Win32 on Windows, where kill(pid, 0)
-     * would terminate it (the check was skipped there). Only a pid known to
-     * be running passes, as before. */
-    if (hl_host_pid_alive(sp) != 1) {
+     * sidecars. Checked against the identity the record holds (#1375): a
+     * pid alone named another process once reused, and under Cosmopolitan
+     * 5.x on Windows it is not the Win32 id at all. Only CONFIRMED alive
+     * passes; a record without an identity (written before) does not. */
+    if (hl_proc_id_check(&sup) != HL_PROC_ALIVE) {
         hl_secure_zero(nonce, sizeof nonce);
         return -1;
     }

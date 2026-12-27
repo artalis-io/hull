@@ -31,7 +31,7 @@
 
 #include <limits.h>
 
-#include "hull/shared/host.h" /* hl_host_canon_drive */
+#include "hull/shared/host.h" /* hl_host_canon_drive, HlProcId */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -93,6 +93,53 @@ static inline int hl_dev_session_nonce_valid(const char *s)
         if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
     }
     return s[HL_DEV_SESSION_NONCE_LEN] == '\0';
+}
+
+/* The session record, $HOME/.hull/dev-sessions/<supervisor pid>: the nonce,
+ * then "\n" + the supervisor's process-identity token (hl_proc_id_format)
+ * + "\n" (#1375). A record of exactly the nonce, written before, names no
+ * identity: its supervisor can be shown gone, never live. */
+#define HL_DEV_SESSION_RECORD_MAX (HL_DEV_SESSION_NONCE_LEN + HL_PROC_ID_TOKEN_MAX + 2)
+
+/* Format this process's record into @p out. Its length, or -1. */
+static inline int hl_dev_session_record_format(const char *nonce, char *out, size_t n)
+{
+    HlProcId self;
+    char tok[HL_PROC_ID_TOKEN_MAX];
+    if (!hl_dev_session_nonce_valid(nonce) || hl_proc_id_self(&self) != 0 ||
+        hl_proc_id_format(&self, tok, sizeof tok) != 0)
+        return -1;
+    int w = snprintf(out, n, "%s\n%s\n", nonce, tok);
+    return (w < 0 || (size_t)w >= n) ? -1 : w;
+}
+
+/* Parse a record read from the file named @p file_pid: the nonce into
+ * @p nonce (65 bytes) and the supervisor identity into @p id. A legacy
+ * nonce-only record gives {file_pid, 0, 0}. A token whose pid is not the
+ * file's is refused. 0 / -1 (and @p nonce "" on -1). */
+static inline int hl_dev_session_record_parse(const char *buf, size_t len,
+                                              long file_pid,
+                                              char nonce[HL_DEV_SESSION_NONCE_LEN + 1],
+                                              HlProcId *id)
+{
+    nonce[0] = '\0';
+    if (!buf || !id || len < HL_DEV_SESSION_NONCE_LEN) return -1;
+    memset(id, 0, sizeof *id);
+    char nn[HL_DEV_SESSION_NONCE_LEN + 1];
+    memcpy(nn, buf, HL_DEV_SESSION_NONCE_LEN);
+    nn[HL_DEV_SESSION_NONCE_LEN] = '\0';
+    if (!hl_dev_session_nonce_valid(nn)) return -1;
+    if (len == HL_DEV_SESSION_NONCE_LEN) {
+        id->pid = file_pid;
+    } else {
+        const char *t = buf + HL_DEV_SESSION_NONCE_LEN;
+        size_t tl = len - HL_DEV_SESSION_NONCE_LEN;
+        if (tl < 3 || t[0] != '\n' || t[tl - 1] != '\n') return -1;
+        if (hl_proc_id_parse(t + 1, tl - 2, id) != 0 || id->pid != file_pid) return -1;
+    }
+    memcpy(nonce, nn, sizeof nn);
+    hl_secure_zero(nn, sizeof nn);
+    return 0;
 }
 
 /* Take the session nonce out of the environment: copy it to @p out (65
