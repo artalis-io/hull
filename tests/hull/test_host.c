@@ -892,6 +892,86 @@ UTEST(host, proc_id_without_procfs_is_not_dead)
 #endif
 }
 
+/* Linux reports a start time shifted by the READER's time-namespace
+ * boottime offset. Hull takes its own offset off every start time it reads,
+ * so a record compares the same from any time namespace; an offset it cannot
+ * read exactly leaves the start unread - unknown, never dead. Modelled with a
+ * fake /proc holding this process's stat and a self/timens_offsets. */
+#if defined(__linux__) || defined(__COSMOPOLITAN__)
+static int fake_proc_write(const char *root, const char *off)
+{
+    char d[HL_TEST_PATH_MAX], f[HL_TEST_PATH_MAX];
+    snprintf(d, sizeof d, "%s/%ld", root, (long)getpid());
+    if (mkdir(d, 0700) != 0 && errno != EEXIST) return -1;
+    snprintf(f, sizeof f, "%s/stat", d);
+    FILE *fp = fopen(f, "w");
+    if (!fp) return -1;
+    fprintf(fp, "%ld (a) b) S", (long)getpid());
+    for (int i = 4; i < 22; i++) fprintf(fp, " 0");
+    fprintf(fp, " 50000 0 0\n");
+    fclose(fp);
+    snprintf(d, sizeof d, "%s/self", root);
+    if (mkdir(d, 0700) != 0 && errno != EEXIST) return -1;
+    snprintf(f, sizeof f, "%s/self/timens_offsets", root);
+    if (!off) { unlink(f); return 0; }
+    if (!(fp = fopen(f, "w"))) return -1;
+    fputs(off, fp);
+    fclose(fp);
+    return 0;
+}
+#endif
+
+UTEST(host, proc_id_start_time_is_time_namespace_independent)
+{
+#if defined(__linux__) || defined(__COSMOPOLITAN__)
+    if (hl_host_is_windows()) UTEST_SKIP("not probed through /proc");
+    HlProcId self;
+    ASSERT_EQ(0, hl_proc_id_self(&self));
+    if (self.start == 0) UTEST_SKIP("no /proc start-time source here");
+    long tck = sysconf(_SC_CLK_TCK);
+    ASSERT_GT(tck, 0);
+    char root[HL_TEST_PATH_MAX];
+    ASSERT_TRUE(hl_test_mkdtemp(root, sizeof root, "hull_timens") != NULL);
+    hl_host_test_proc_root(root);
+    long me = (long)getpid();
+    HlProcId raw = { me, me, 50000 };
+    HlProcId shifted = { me, me, (unsigned long long)(50000 - 3 * tck) };
+
+    ASSERT_EQ(0, fake_proc_write(root, NULL));              /* no time namespaces */
+    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&raw));
+    ASSERT_EQ(0, fake_proc_write(root, "monotonic 0 0\nboottime 0 0\n"));
+    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&raw));
+    /* A reader whose namespace boots 3 s later sees 50000 for the process a
+     * reader with no offset recorded as 50000 - 3 s: the same instance. */
+    ASSERT_EQ(0, fake_proc_write(root, "monotonic 0 0\nboottime 3 0\n"));
+    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&shifted));
+    HlProcId now;
+    ASSERT_EQ(0, hl_proc_id_self(&now));                    /* what it records */
+    EXPECT_EQ(shifted.start, now.start);
+    EXPECT_EQ(HL_PROC_DEAD, hl_proc_id_check(&raw));        /* another instance */
+    ASSERT_EQ(0, fake_proc_write(root, "monotonic 0 0\nboottime -3 0\n"));
+    HlProcId ahead = { me, me, (unsigned long long)(50000 + 3 * tck) };
+    EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&ahead));
+    /* An offset that is not a whole tick, or unreadable: unknown, not dead. */
+    if (1000000000L % tck == 0 && 1000000000L / tck > 1) {
+        ASSERT_EQ(0, fake_proc_write(root, "monotonic 0 0\nboottime 0 1\n"));
+        EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&raw));
+        EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&shifted));
+    }
+    ASSERT_EQ(0, fake_proc_write(root, "garbage\n"));
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&raw));
+    hl_host_test_proc_root(NULL);
+    char f[HL_TEST_PATH_MAX];
+    snprintf(f, sizeof f, "%s/self/timens_offsets", root); unlink(f);
+    snprintf(f, sizeof f, "%s/self", root); rmdir(f);
+    snprintf(f, sizeof f, "%s/%ld/stat", root, me); unlink(f);
+    snprintf(f, sizeof f, "%s/%ld", root, me); rmdir(f);
+    EXPECT_EQ(0, rmdir(root));
+#else
+    UTEST_SKIP("no procfs probe on this host");
+#endif
+}
+
 UTEST(host, proc_id_decision_table)
 {
     HlProcId rec = { 100, 200, 555 };

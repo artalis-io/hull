@@ -681,6 +681,37 @@ static void proc_probe_win32(long native, HlProcProbe *p)
 #endif
 
 #if defined(__linux__) || defined(__COSMOPOLITAN__)
+/* Linux 5.6+: /proc/<pid>/stat reports a start time shifted by the READER's
+ * time-namespace boottime offset, so a reader in another time namespace sees
+ * another value for the same process. Every start time Hull records or
+ * compares has the reader's own offset taken off (this namespace's offset,
+ * from <root>/self/timens_offsets), which makes it the same in every time
+ * namespace. No file (an older kernel, no CONFIG_TIME_NS): offset 0. -1 when
+ * the offset cannot be read or is not a whole number of clock ticks - the
+ * start time is then not read, and the record reads unknown. */
+static int proc_boottime_offset_ticks(const char *root, long long *ticks)
+{
+    char path[PATH_MAX], buf[256];
+    *ticks = 0;
+    snprintf(path, sizeof path, "%s/self/timens_offsets", root);
+    FILE *f = fopen(path, "r");
+    if (!f) return errno == ENOENT ? 0 : -1;
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    const char *l = strstr(buf, "boottime ");
+    if (!l || (l != buf && l[-1] != '\n')) return -1;
+    long long sec = 0, nsec = 0;
+    if (sscanf(l + 9, "%lld %lld", &sec, &nsec) != 2) return -1;
+    long tck = sysconf(_SC_CLK_TCK);
+    if (tck <= 0 || tck > 1000000000L || nsec < 0 || nsec >= 1000000000LL) return -1;
+    long long tick_ns = 1000000000LL / tck;
+    if (1000000000LL % tck != 0 || nsec % tick_ns != 0) return -1;
+    if (sec > LLONG_MAX / tck || sec < LLONG_MIN / tck) return -1;
+    *ticks = sec * tck + nsec / tick_ns;
+    return 0;
+}
+
 /* Linux: /proc/<pid>/stat - field 22 the start time in clock ticks since
  * boot, field 3 the state. -1 when /proc cannot answer. */
 static int proc_probe_procfs(long pid, HlProcProbe *p)
@@ -719,9 +750,13 @@ static int proc_probe_procfs(long pid, HlProcProbe *p)
     unsigned long long st = strtoull(q, &end, 10);
     if (errno || end == q) return -1;
     p->exists = 1;
-    p->start = st;
     p->active = (state == 'Z' || state == 'X' || state == 'x') ? 0 : 1;
-    return 0;
+    long long off = 0;
+    const long long lim = 1LL << 62;                      /* st - off cannot wrap */
+    if (proc_boottime_offset_ticks(root, &off) == 0 && st < (unsigned long long)lim &&
+        off > -lim && off < lim && (long long)st - off > 0)
+        p->start = (unsigned long long)((long long)st - off);
+    return 0;                       /* start 0 = not read: unknown, not dead */
 }
 #endif
 
@@ -757,7 +792,8 @@ static void proc_probe(const HlProcId *id, HlProcProbe *p)
 {
     p->exists = -1; p->start = 0; p->active = -1;
 #ifdef HL_HOST_TEST_HOOKS
-    if (g_no_start_source) {
+    /* Never on Windows, which is not probed with kill(2). */
+    if (g_no_start_source && !hl_host_is_windows()) {
         proc_probe_kill(id->native_pid > 0 ? id->native_pid : id->pid, p);
         return;
     }
