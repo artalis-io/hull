@@ -53,7 +53,9 @@ tick could read alive. Linux time namespaces sharing the pid namespace are
 handled: a reader takes its own time-namespace boottime offset off every start
 time it reads, so a record compares the same from each of them. A start it cannot
 place reads unknown: an offset it cannot read exactly, a namespace switch still
-pending (`unshare(CLONE_NEWTIME)` before the fork), or a process older than the
+pending (`unshare(CLONE_NEWTIME)` before the fork; before Linux 6.0 also after an
+exec, so a command run by `unshare --time` without `--fork` reads every record
+unknown there), or a process older than the
 reader's namespace's boot, whose start the kernel reports wrapped. Shared runtime state across such environments is not
 supported; give each host or container its own `$HOME` (or at least its own
 `$HOME/.hull`). Tracked in #1380: persisted process identity across hosts, boots and

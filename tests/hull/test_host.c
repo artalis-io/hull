@@ -985,7 +985,8 @@ UTEST(host, proc_id_start_time_is_time_namespace_independent)
     ASSERT_EQ(0, symlink("time:[4026532999]", l2));
     ASSERT_EQ(0, fake_proc_write(root, "monotonic 0 0\nboottime 3 0\n"));
     EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&shifted));
-    ASSERT_EQ(0, unlink(l2));
+    ASSERT_EQ(0, unlink(l2));                               /* one link: */
+    EXPECT_EQ(HL_PROC_UNKNOWN, hl_proc_id_check(&shifted)); /* cannot judge */
     ASSERT_EQ(0, symlink("time:[4026531834]", l2));        /* same: applies */
     EXPECT_EQ(HL_PROC_ALIVE, hl_proc_id_check(&shifted));
     unlink(l1); unlink(l2); rmdir(nsd);
@@ -1175,13 +1176,15 @@ UTEST(host, dev_session_prune_removes_only_confirmed_dead_records)
     fputs("not a record\n", jf);
     fclose(jf);
 
+    /* gone2's record has no start time: it is removable only while no other
+     * process holds its pid, probed before and after the prune. */
+    int gone2_free = win || (kill((pid_t)gone2.pid, 0) != 0 && errno == ESRCH);
     int removed = hl_dev_session_prune_dir(dir, -1);
+    gone2_free = gone2_free && (win || (kill((pid_t)gone2.pid, 0) != 0 && errno == ESRCH));
     EXPECT_TRUE(dev_rec_exists(dir, live.pid));
     EXPECT_TRUE(dev_rec_exists(dir, 1));
     EXPECT_FALSE(dev_rec_exists(dir, gone1.pid));
-    /* A legacy record carries no Win32 id, so Windows never probes it.
-     * (Off Windows, only if no other process took gone2's pid since.) */
-    int gone2_free = win || (kill((pid_t)gone2.pid, 0) != 0 && errno == ESRCH);
+    /* A legacy record carries no Win32 id, so Windows never probes it. */
     if (gone2_free) EXPECT_EQ(win, dev_rec_exists(dir, gone2.pid));
     /* A record of this pid with another start time names another instance:
      * dead where there is a start-time source; a legacy one stays. */

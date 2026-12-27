@@ -694,15 +694,25 @@ static int proc_boottime_offset_ticks(const char *root, long long *ticks)
     char path[PATH_MAX], buf[256];
     *ticks = 0;
     /* timens_offsets describes the namespace this process's CHILDREN get.
-     * After an unshare(CLONE_NEWTIME) not yet followed by a fork (or, before
-     * Linux 6.0, by an exec) that is not the one its stat values are shifted
-     * by: the two links differ, and the offset does not apply. */
+     * After an unshare(CLONE_NEWTIME), until a fork - or, since Linux 6.0,
+     * an exec - moves the process into it, that is not the namespace its
+     * stat values are shifted by: the two links differ, and the offset does
+     * not apply. Both links missing (ENOENT) means no time namespaces;
+     * any other failure, or only one link, cannot be judged. */
     char l1[128], l2[128];
     snprintf(path, sizeof path, "%s/self/ns/time", root);
-    ssize_t n1 = readlink(path, l1, sizeof l1 - 1);
+    ssize_t n1 = readlink(path, l1, sizeof l1);
+    int e1 = errno;
     snprintf(path, sizeof path, "%s/self/ns/time_for_children", root);
-    ssize_t n2 = readlink(path, l2, sizeof l2 - 1);
-    if (n1 > 0 && n2 > 0 && (n1 != n2 || memcmp(l1, l2, (size_t)n1) != 0)) return -1;
+    ssize_t n2 = readlink(path, l2, sizeof l2);
+    int e2 = errno;
+    if (n1 < 0 && n2 < 0 && e1 == ENOENT && e2 == ENOENT) {
+        /* no time namespaces: the offsets file is checked below */
+    } else if (n1 <= 0 || n2 <= 0 || n1 >= (ssize_t)sizeof l1 ||
+               n2 >= (ssize_t)sizeof l2 || n1 != n2 ||
+               memcmp(l1, l2, (size_t)n1) != 0) {
+        return -1;
+    }
     snprintf(path, sizeof path, "%s/self/timens_offsets", root);
     FILE *f = fopen(path, "r");
     if (!f) return errno == ENOENT ? 0 : -1;
