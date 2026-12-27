@@ -941,9 +941,7 @@ UTEST(host, proc_id_token_round_trips_and_refuses_junk)
  * conclusively absent pid (ESRCH) is dead. */
 UTEST(host, proc_id_without_start_source_is_never_alive)
 {
-#if defined(__COSMOPOLITAN__)
-    if (IsWindows()) UTEST_SKIP("Windows has a start-time source");
-#endif
+    if (hl_host_is_windows()) UTEST_SKIP("Windows has a start-time source");
     int rel = -1;
     HlProcId kid;
     pid_t c = spawn_identified(&kid, &rel, 0);
@@ -969,9 +967,7 @@ UTEST(host, proc_id_without_start_source_is_never_alive)
  * dead, so a planted token cannot be swept as gone. */
 UTEST(host, proc_id_native_id_past_int_max_is_unknown)
 {
-#if defined(__COSMOPOLITAN__)
-    if (IsWindows()) UTEST_SKIP("a Win32 id is 32-bit unsigned");
-#endif
+    if (hl_host_is_windows()) UTEST_SKIP("a Win32 id is 32-bit unsigned");
     HlProcId self, id;
     ASSERT_EQ(0, hl_proc_id_self(&self));
     ASSERT_EQ(0, hl_proc_id_parse("5-4294967295-1", 14, &id));
