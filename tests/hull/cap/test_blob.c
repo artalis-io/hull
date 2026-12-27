@@ -20,6 +20,7 @@
 #include "hull/cap/crypto.h"
 #include "hull/cap/fs_policy.h"
 #include "hull/shared/blob_store.h"
+#include "hull/shared/fs_util.h"
 #include "hull/utils/alloc.h"
 #include <dirent.h>
 #include <errno.h>
@@ -32,6 +33,9 @@
 #include <time.h>
 #include <unistd.h>
 #include "../test_tmpdir.h"
+#if defined(__COSMOPOLITAN__)
+#include <cosmo.h>   /* IsLinux */
+#endif
 
 /* ── Test fixture: per-test isolated temp directory + fs_cfg ─────── */
 
@@ -705,95 +709,197 @@ UTEST(hl_cap_blob, rejects_invalid_id)
 
 /* ── track_access opt-out ────────────────────────────────────────── */
 
-/* Mirrors blob_store.c: O_NOATIME is the Linux-only flag that suppresses
- * atime updates on read; elsewhere it is 0 and the open is plain. */
-#if defined(__linux__)
-#  ifndef O_NOATIME
-#    define O_NOATIME 01000000
-#  endif
+/*
+ * The access time as the filesystem holds it, observed without moving it.
+ *
+ * Not stat(): under Cosmopolitan on Windows a path stat() itself updates the
+ * NTFS last-access time (measured with Windows as the observer, cosmocc 4.0.2
+ * and 5.1.0 alike; docs/qualification/windows-cosmocc-5.1.0), so a test that
+ * observed through it measured its own observation - and skipped. An open
+ * with no read plus fstat() moves it nowhere measured (Linux updates atime on
+ * read only).
+ */
+static int64_t atime_of(const char *path)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    int rc = fstat(fd, &st);
+    close(fd);
+    return rc == 0 ? (int64_t)st.st_atime : -1;
+}
+
+static int backdate(const char *path, time_t by)
+{
+    struct timeval tv[2] = {{ time(NULL) - by, 0 }, { time(NULL) - by, 0 }};
+    return utimes(path, tv);
+}
+
+/* The capability rule itself: O_NOATIME is requested on a Linux kernel only.
+ * cosmocc 5.x defines it on every host and Windows refuses it (EINVAL, #1375). */
+UTEST(hl_fs_noatime, requested_only_on_a_linux_kernel)
+{
+    int f = hl_fs_open_noatime_flag();
+#if defined(__COSMOPOLITAN__)
+    if (IsLinux()) EXPECT_NE(0, f);
+    else           EXPECT_EQ(0, f);
+#elif defined(__linux__)
+    EXPECT_EQ(01000000, f);
 #else
-#  ifndef O_NOATIME
-#    define O_NOATIME 0
-#  endif
+    EXPECT_EQ(0, f);
 #endif
+    /* Whatever it is, the running kernel takes it. */
+    char p[HL_TEST_PATH_MAX];
+    int fd = hl_test_mkstemp(p, sizeof p, "hull_noatime_flag", NULL);
+    ASSERT_GE(fd, 0);
+    close(fd);
+    fd = open(p, O_RDONLY | O_CLOEXEC | f);
+    EXPECT_GE(fd, 0);
+    if (fd >= 0) close(fd);
+    unlink(p);
+}
 
 /*
- * Can this host suppress the atime update that a read would otherwise cause?
- *
- * hl_cap_blob_get(track_access=0) opens with O_NOATIME (falling back to a
- * plain open on EPERM), so the contract holds wherever the kernel honours
- * that flag - Linux does, including under relatime. Where it does not,
- * atime moves no matter what Hull asks for, and the assertion below stops
- * being a statement about Hull: on Windows 11 with cosmocc 4.0.2, O_NOATIME
- * is 0 and a measured read restores a backdated atime to now.
- *
- * So probe the ACTUAL production open, not a naive read - an earlier version
- * of this used a plain open() and skipped on ordinary relatime Linux, where
- * O_NOATIME works fine and the test is meaningful.
+ * Does a read through the blob reader's own open move the access time here?
+ * Where hl_fs_open_noatime_flag() is O_NOATIME (Linux) it must not, whatever
+ * the mount (strictatime, relatime with atime older than mtime). Where it is
+ * 0, whether a read moves it is the filesystem's own policy - Windows: the
+ * volume's last-access setting - which Hull does not override. A host where a
+ * read moves it anyway cannot give the documented guarantee; the test says so
+ * (skip, naming the host) rather than pass.
  */
-static int host_cannot_suppress_atime(void)
+static int host_moves_atime_on_read(void)
 {
     char probe[HL_TEST_PATH_MAX];
     int fd = hl_test_mkstemp(probe, sizeof probe, "hull_atime_probe", NULL);
     if (fd < 0) return 0;              /* cannot tell - do not skip */
     if (write(fd, "x", 1) != 1) { close(fd); unlink(probe); return 0; }
     close(fd);
+    if (backdate(probe, 3600) != 0) { unlink(probe); return 0; }
+    int64_t before = atime_of(probe);
 
-    struct timeval back[2] = {{ time(NULL) - 3600, 0 },
-                              { time(NULL) - 3600, 0 }};
-    if (utimes(probe, back) != 0) { unlink(probe); return 0; }
-
-    struct stat pst;
-    if (stat(probe, &pst) != 0) { unlink(probe); return 0; }
-    time_t before = pst.st_atime;
-
-    fd = open(probe, O_RDONLY | O_NOATIME);
-    if (fd < 0 && errno == EPERM) fd = open(probe, O_RDONLY);
+    int fl = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    int na = hl_fs_open_noatime_flag();
+    fd = open(probe, fl | na);
+    if (fd < 0 && errno == EPERM && na) fd = open(probe, fl);
     if (fd >= 0) { char c; ssize_t r = read(fd, &c, 1); (void)r; close(fd); }
 
-    int bumped = 0;
-    if (stat(probe, &pst) == 0)
-        bumped = pst.st_atime > before + 1;
+    int64_t after = atime_of(probe);
     unlink(probe);
-    return bumped;
+    return before >= 0 && after > before + 1;
 }
 
 UTEST(hl_cap_blob, track_access_false_preserves_atime)
 {
-    if (host_cannot_suppress_atime())
-        UTEST_SKIP("host does not honour O_NOATIME; atime moves on read "
-                   "whatever Hull asks for");
+    if (host_moves_atime_on_read())
+        UTEST_SKIP("a read moves the access time on this host whatever Hull "
+                   "asks for (no O_NOATIME here and the filesystem updates "
+                   "it): track_access = false cannot be guaranteed");
 
     TestEnv e; env_init(&e);
     HlBlob *b = NULL;
-    hl_cap_blob_init(&b, &e.fs_cfg, &e.alloc, "blobs", 1, 0);
+    ASSERT_EQ(0, hl_cap_blob_init(&b, &e.fs_cfg, &e.alloc, "blobs", 1, 0));
 
     const char *msg = "atime test";
     char id[HL_BLOB_ID_BUF_SIZE];
-    hl_cap_blob_put(b, (const uint8_t *)msg, strlen(msg), NULL, id);
+    ASSERT_EQ(0, hl_cap_blob_put(b, (const uint8_t *)msg, strlen(msg), NULL, id));
 
-    /* Backdate the file's atime via utimes(). */
     char path[512];
     snprintf(path, sizeof(path), "%s/blobs/blobs/%c%c/%s",
              e.base_dir, id[0], id[1], id);
-    struct timeval old_tv[2] = {{ time(NULL) - 3600, 0 },
-                                  { time(NULL) - 3600, 0 }};
-    ASSERT_EQ(utimes(path, old_tv), 0);
+    ASSERT_EQ(backdate(path, 3600), 0);
+    int64_t before = atime_of(path);
+    ASSERT_GT(before, 0);
 
-    int64_t before = 0;
-    ASSERT_EQ(hl_cap_blob_stat(b, id, NULL, &before), 0);
-
-    /* Read with track_access=0 - atime must NOT be bumped. */
+    /* Whole-object read and the streaming reader, track_access = 0: both
+     * succeed, return the bytes, and leave the access time where it was. */
     uint8_t *got = NULL; size_t got_len = 0;
     ASSERT_EQ(hl_cap_blob_get(b, id, 0, &got, &got_len), 0);
+    ASSERT_EQ(got_len, strlen(msg));
+    EXPECT_EQ(0, memcmp(got, msg, got_len));
     hl_alloc_free(&e.alloc, got, got_len);
 
-    int64_t after = 0;
-    ASSERT_EQ(hl_cap_blob_stat(b, id, NULL, &after), 0);
-    /* Some filesystems (relatime, noatime) may already not bump on read.
-     * The contract is: track_access=0 must NEVER bump. Tolerate equal,
-     * fail if after > before. */
-    ASSERT_TRUE(after <= before + 1);
+    HlBlobReader *r = NULL;
+    ASSERT_EQ(0, hl_cap_blob_reader_open(b, id, 0, &r));
+    uint8_t buf[32]; size_t n = 0;
+    ASSERT_EQ(0, hl_cap_blob_reader_read(r, buf, sizeof buf, &n));
+    EXPECT_EQ(n, strlen(msg));
+    hl_cap_blob_reader_close(r);
+
+    int64_t after = atime_of(path);
+    EXPECT_TRUE(after <= before + 1);
+
+    /* And track_access = 1 still moves it (the LRU signal). */
+    ASSERT_EQ(hl_cap_blob_get(b, id, 1, &got, &got_len), 0);
+    hl_alloc_free(&e.alloc, got, got_len);
+    EXPECT_GT(atime_of(path), before + 60);
+
+    hl_cap_blob_free(b);
+    env_free(&e);
+}
+
+/* Concurrent readers, track_access = 0: threads in one process and separate
+ * processes reading one blob at once all get its bytes, and the access time
+ * stays put where the host can keep it. Every read failed on Windows under
+ * cosmocc 5.1.0 (#1375). */
+#include <pthread.h>
+#include <sys/wait.h>
+typedef struct { HlBlob *b; HlAllocator *a; const char *id; const char *want; int fails; } ReadJob;
+static void *read_loop(void *arg)
+{
+    ReadJob *j = arg;
+    for (int i = 0; i < 100; i++) {
+        uint8_t *got = NULL; size_t len = 0;
+        if (hl_cap_blob_get(j->b, j->id, 0, &got, &len) != 0 ||
+            len != strlen(j->want) || memcmp(got, j->want, len) != 0)
+            j->fails++;
+        if (got) hl_alloc_free(j->a, got, len);
+    }
+    return NULL;
+}
+
+UTEST(hl_cap_blob, concurrent_readers_track_access_false)
+{
+    TestEnv e; env_init(&e);
+    HlBlob *b = NULL;
+    ASSERT_EQ(0, hl_cap_blob_init(&b, &e.fs_cfg, &e.alloc, "blobs", 1, 0));
+    const char *msg = "read by many at once";
+    char id[HL_BLOB_ID_BUF_SIZE];
+    ASSERT_EQ(0, hl_cap_blob_put(b, (const uint8_t *)msg, strlen(msg), NULL, id));
+    char path[512];
+    snprintf(path, sizeof(path), "%s/blobs/blobs/%c%c/%s",
+             e.base_dir, id[0], id[1], id);
+    ASSERT_EQ(backdate(path, 3600), 0);
+    int64_t before = atime_of(path);
+    int keeps = !host_moves_atime_on_read();
+
+    enum { NT = 8, NP = 4 };
+    /* Processes first: no thread may exist when fork() runs. */
+    pid_t kids[NP];
+    for (int i = 0; i < NP; i++) {
+        kids[i] = fork();
+        ASSERT_GE(kids[i], 0);
+        if (kids[i] == 0) {
+            ReadJob j = { b, &e.alloc, id, msg, 0 };
+            read_loop(&j);
+            _exit(j.fails ? 1 : 0);
+        }
+    }
+    pthread_t t[NT];
+    ReadJob jobs[NT];
+    for (int i = 0; i < NT; i++) {
+        jobs[i] = (ReadJob){ b, &e.alloc, id, msg, 0 };
+        ASSERT_EQ(0, pthread_create(&t[i], NULL, read_loop, &jobs[i]));
+    }
+    int fails = 0;
+    for (int i = 0; i < NT; i++) { pthread_join(t[i], NULL); fails += jobs[i].fails; }
+    for (int i = 0; i < NP; i++) {
+        int st = 0;
+        ASSERT_EQ(kids[i], waitpid(kids[i], &st, 0));
+        EXPECT_TRUE(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    }
+    EXPECT_EQ(0, fails);
+    if (keeps) EXPECT_TRUE(atime_of(path) <= before + 1);
 
     hl_cap_blob_free(b);
     env_free(&e);
