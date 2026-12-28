@@ -9,6 +9,57 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Changed
+- **Cosmopolitan builds use cosmocc 5.1.0** (from 4.0.2): GCC 16.2 and LLVM 23. This affects only
+  cosmo builds, in the Makefile (`make fetch-cosmocc`), the reproducible build container, the
+  release's `hull-cosmocc` bundle, and the Windows and probe workflows. Every pin is SHA-256
+  `5b315854...`, published by the GitHub release and served the same from cosmo.zip. These 5.x
+  changes reached Hull:
+  - The per-architecture archivers were renamed from `x86_64-unknown-cosmo-ar` /
+    `aarch64-unknown-cosmo-ar` to `x86_64-linux-cosmo-ar` / `aarch64-linux-cosmo-ar`. Hull's
+    `platform-cosmo` passes and the fat `libhull.a` use the new names. For a `CC=cosmocc` build,
+    Keel's fat-archive rule still names the old ones and Keel is vendored unchanged, so
+    `mk/vendor/keel.mk` puts two wrappers under the old names on that sub-make's PATH.
+  - `closefrom()` now returns `void` and is declared only under `_COSMO_SOURCE`. On a cosmo build,
+    the helper-process code (`shared/child_channel.c`) now calls `close_range()`, which still
+    reports failure. When that fails it runs cosmo's `closefrom()`, then the bounded loop it used
+    before. cosmo's own fallback stops at the soft `RLIMIT_NOFILE`, which would let descriptors
+    above it reach the child (audit 50).
+  - With cosmocc 5.0.0 and 5.1.0 on Windows, an x86_64 assembly file compiled through the
+    driver goes through `tlscc` and writes no valid object, exiting with an arbitrary status and
+    no message (jart/cosmopolitan#1560). gcc without `tlscc`, and `as` run directly, work. On
+    cosmo builds, WAMR's native-call stub is now preprocessed by the
+    driver (`-E`) and assembled by calling `x86_64-linux-cosmo-as` / `aarch64-linux-cosmo-as`
+    with the flags the drivers pass. It is the only assembly file Hull builds.
+  - On Windows, 5.x makes `/` the system drive's root: `getcwd()` and `realpath()` of a relative
+    path answer `/msys64/x`, where the environment (HOME, TEMP, PATH) and 4.0.2 say `/C/msys64/x`.
+    `realpath()` also refuses `C:/x` and reads `C:\x` as a relative name, though `open()` takes
+    both. Hull compares canonical paths in its tool and fs grants, so a Windows `hull build`
+    found no source next to `app.lua`, and the TypeScript pipeline could not make its temp
+    directory. Every cosmo-built file now force-includes `include/hull/shared/cosmo_path.h`:
+    inline `realpath()` / `getcwd()` wrappers that, on a Windows host only, take the DOS
+    spellings and answer the drive-qualified `/C/...` form. 5.x also reads `/tmp` as `C:\tmp`,
+    which does not exist (4.0.2 mapped it to the Windows temp directory), so the build
+    pipeline's generation file now goes under `$TMPDIR`, `$TEMP` or `$TMP` (a `C:/` value
+    counts) before `/tmp`.
+  - On x86_64, 5.x rewrites every thread-local load into a call to a libcosmo helper
+    (`__get_tls_<reg>`) that changes the CPU flags, while GCC still treats the load as leaving
+    them alone. A branch the compiler scheduled across one went the wrong way
+    (jart/cosmopolitan#1558). In Hull this hit the fs charge and the JS binding dispatcher, so on
+    Windows every `fs.*` and `blob.*` call failed as over its instruction budget. Cosmo builds now
+    link `src/hull/shared/cosmo_tls_flags.c`: the same helpers, saving and restoring the flags,
+    which replace libcosmo's in the hull binary, the platform archives and every app linked
+    against them. The cosmo CI job checks the linked binary with
+    `scripts/check_cosmo_tls_flags.sh`, which also reports once the toolchain's own helpers are
+    safe and the override can go.
+  - On Windows, a 5.x program passes its descriptor table to a child in `_COSMO_FDS_V2`. The
+    bundled busybox is not a cosmo program and passes the variable on, so the cosmo programs the
+    cosmocc driver runs under busybox used hull's descriptors instead of their own. The driver's
+    `out2=$(mktemper)` came back empty, and every `hull build` failed with "can't create :
+    nonexistent directory". The busybox command that runs the driver now unsets `_COSMO_FDS_V2`
+    and `_COSMO_FDS` first (jart/cosmopolitan#1559).
+  - The release's trimmed `hull-cosmocc` bundle also drops 5.x's new `lib/tinylinux/` variant.
+    Its objects are symlinks into the dropped `optlinux/`, and the trim refuses a dangling link.
+    The bundle is 421 MB, from 1372 MB extracted.
 - **Keel is pinned to main snapshot `4de163fa`** (from `82cc487d`), a signed commit the Keel
   maintainer qualified for Hull. It carries the fixes that were on Keel main but not on the old pin,
   among them the body-copy use-after-free fixed in Keel 3.6.5 (GHSA-569v) and the driving-frame
@@ -34,6 +85,60 @@ release-artifact layout).
   to the raised limit before its answer; on macOS, a failed registration of the interrupt pipe followed by
   a signal makes the loop spin until exit (Keel's failed-add correction is next on its main).
 ### Fixed
+- **Blob reads with `track_access = false` work again on Windows (#1375).** cosmocc 5.1.0 defines
+  `O_NOATIME` on every host (4.0.2 defined it as 0), and Windows `open()` refuses it with `EINVAL`,
+  so every such read failed and sealed code caches always missed. The flag now comes from one
+  capability, `hl_fs_open_noatime_flag()`: requested only on a Linux kernel (native, or a cosmo APE
+  on Linux), and the `EPERM` fallback runs only when it was requested. There is no `EINVAL`
+  fallback and no access-time restoration. `docs/blob.md` says what each host can and cannot
+  guarantee: Linux may ignore the flag on NFS and some FUSE filesystems, and macOS, the BSDs and
+  Windows have no such flag (on Windows a path `stat()` itself can move the access time, #1376).
+- **Build flags reach Keel under GNU make 4.4 dry runs and on Windows LTO / CFI requests.**
+  - The Windows source build's toolchain probe had failed every night since the Keel `4de163fa`
+    pin (#1327). It ran `make -n` with the default `CC`, which the runner does not have. Keel
+    now stops at parse time when it cannot classify a compiler's allocator, so the dry run exited
+    2 with no compile line, and the step discarded stderr. The probe now runs the shared
+    `check-keel-flags` gate with the job's own `CC=cosmocc AR=...`. That gate reports make's
+    error when make fails.
+  - The same dry run showed a real defect. GNU make 4.4 exports `MAKEFLAGS` to `$(shell)`, so the
+    parse-time Keel alignment query in `mk/vendor/keel.mk` inherited the outer `-n` (also `-t` /
+    `-q`) and the outer command-line variables. Under `make -n` the query was dry-run, Hull
+    read no `KL_ALLOC_ALIGNMENT`, and every Hull TU that includes Keel lost the alignment
+    flags. The query now runs with `MAKEFLAGS`, `GNUMAKEFLAGS` and `MFLAGS` cleared. GNU make
+    4.3 and Apple's 3.81 were not affected.
+  - Clearing those keeps what the operator chose. The query is still given `CC`, plus Keel's
+    `KEEL_ALLOC_ALIGNMENT` / `KEEL_ALLOC_GUARANTEE` (from the command line or the environment)
+    and `KEEL_ALLOC_GEN_ROOT` (from the command line, as Keel requires).
+    - Before, `make KEEL_ALLOC_ALIGNMENT=4` compiled libkeel.a with 4 and Hull's TUs with 8 on
+      GNU make 4.3 and 3.81, which do not pass command-line variables to `$(shell)`. GNU make
+      4.4.1 does, through the environment (measured).
+    - Under GNU make 4.4 a `make -n` now really runs the query, as 4.3 and 3.81 always did. It
+      writes Keel's gitignored `vendor/keel/build/alloc_config/<n>/`; Hull's own `build/` stays
+      untouched.
+  - The tree guard also treats `-q` and `-t` as runs that build nothing. Its parse-time purge had
+    fired under `-q`, so the new `check-cc-probe`'s first version deleted a developer's build.
+  - Hull's LTO and CFI probes trusted the compiler's exit status on a program read from
+    stdin. On Windows, cosmocc under MSYS2 exits 0 and compiles nothing from stdin, so
+    `-flto=thin` was found "supported". `HL_ENABLE_LTO=1` and `HL_ENABLE_CFI=1` then stopped the
+    build at parse time in Keel's allocator classification, where every other host degrades
+    to no LTO with a warning. The probes (`hl_cc_accepts`) now compile a file and accept a
+    flag only when the object was written.
+    - Each probe gets a fresh `mktemp -d` directory. With none it accepts nothing; there is no
+      fixed fallback path.
+    - A relative `CC` is made absolute first, and a multi-word `CC` is passed as given.
+  - Default builds on Linux, macOS and Windows, and default cosmo builds on Linux and macOS,
+    were not affected. Two real builds were: `make KEEL_ALLOC_ALIGNMENT=4` (or `_GUARANTEE`) on
+    GNU make 4.3 / 3.81, and `HL_ENABLE_LTO=1` / `HL_ENABLE_CFI=1` on Windows, both above.
+- **`hull build` no longer runs out of memory on a few MiB of embedded files.** A build through
+  the C compiler (any `--with` feature such as `postgres` or `mysql`, a cosmo build, or
+  `--compiler`) wrote the app registry's C source by formatting every embedded byte as `0x..`
+  text in Lua: ~24 bytes of the build tool's 64 MB heap per embedded byte, so static files,
+  templates and modules past ~2 MiB in total failed with `hull.build: not enough memory`. The
+  source is now streamed to the file in C (`tool.write_app_registry_c`), and the default
+  (compiler-free) path writes its object to the file in C instead of returning it as a second
+  in-heap copy, which had capped it at ~30 MB. Both paths build a 40 MiB embedded file. An empty
+  embedded file is now an explicit zero-length entry rather than an empty C initializer.
+  `tests/e2e_compiler_free.sh` builds a 5 MiB static file both ways and checks the served bytes.
 - **`hull agent validate` checks files with imports, and TypeScript.** QuickJS resolves every
   imported module even for a compile-only check, and validate's runtime had no module loader, so
   any JavaScript file with an `import` - every app - failed with "could not load module". Each
@@ -43,8 +148,34 @@ release-artifact layout).
   sandbox pattern scan; a construct the erasure refuses, or a syntax error, fails with its line and
   column in the TypeScript file. The MCP `hull_validate` tool gets the same. A build without the
   JavaScript frontend answers that TypeScript needs it.
+- **Process liveness checks record and compare a process identity (#1375).** Under cosmocc 5.1.0
+  on Windows `getpid()` is a Cosmopolitan pid, not the Win32 id, and `kill(pid, 0)` reported a
+  terminated process alive. `shared/host.c` now owns one identity (`HlProcId`: the platform pid,
+  the kernel's id and its creation time - Windows `GetProcessTimes`, Linux `/proc` start ticks,
+  macOS `sysctl`) and three outcomes: alive, dead, unknown. Unknown never authorises cleanup. The
+  `hull dev --agent` session record (`$HOME/.hull/dev-sessions/<pid>`) and the `hull tools
+  install` staging names carry the identity; where a start time is recorded, a reused pid reads
+  dead, not alive.
+  - An id that exists but has no start time to compare reads unknown, never alive: a record
+    written by an earlier version, and every record on a host with no start-time source (native
+    BSDs, a cosmo APE on macOS or a BSD, where `kill(pid, 0)` had decided). So an older `hull dev`
+    session is not verified by this `hull agent` (restart it), and an older `hull agent` does not
+    verify a session this `hull dev` started. A legacy record is removed only when its pid is
+    conclusively absent on this host; on Windows it names no Win32 id and is kept (not aged out).
+  - Requirement: one host and one pid namespace per `$HOME`. A record carries no host, boot or
+    namespace identity, so with a home shared across hosts or containers another environment's
+    live record can read as dead. Shared runtime state across such environments is not supported
+    (`docs/known_limitations.md`; #1380). In Linux time namespaces sharing the pid namespace,
+    each reader takes its own boottime offset off what `/proc` reports; a start it cannot place
+    (an unreadable offset, a pending namespace switch, a wrapped value) reads unknown.
 
 ### Security
+- **`hl_cap_fs_validate` refuses every dangling symbolic link, and any link resolving outside the root.**
+  `realpath()` of a dangling link fails, and the ancestor check stepped past it, so an in-root
+  link to a missing outside path passed. The validator now walks each existing component with
+  `lstat` and refuses a link that is dangling or resolves outside the root, and a component it
+  cannot inspect. Both callers (`blob.init`, `db.open`) already refused any link component, so no
+  reachable escape was found. Present under cosmocc 4.0.2 and natively; found by #1375.
 - **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check
   (`hl_macos_hardened_runtime_active`) tested `CS_HARD` (0x100), which `codesign -o hard` sets
   without the Hardened Runtime: measured, an ad-hoc `-o hard` signature reads CS_HARD=1
@@ -202,11 +333,96 @@ release-artifact layout).
   Upgrading is recommended for apps that use `hull/ssh` or `http.stream`.
 
 ### Tests
+- **The jart/cosmopolitan#1558 check** (`scripts/check_cosmo_tls_flags.sh`) has two halves.
+  - The gate on a linked hull (`image IMAGE REFERENCE`) checks IDENTITY. Every `__get_tls_*`
+    helper, and Hull's slow path, must match, instruction for instruction, a reference image
+    linked from `cosmo_tls_flags.c` (`tests/cosmo/tls_flags_reference.c`). Before, it only checked
+    that each helper's first instruction was `pushfq`.
+  - The upstream report finds the toolchain's helpers by symbol in `libcosmo.a` and analyses them
+    as shipped, independently of Hull's. It runs whether or not the gate passed.
+  - The analysis follows each helper's control flow and fails closed. It reports "unrecognised"
+    (never a pass, and "cannot establish", never "fixed", upstream) for any of these:
+    - an instruction it does not know, an indirect jump or call, or a relocated jump or call
+      (in an object file its target is not in the disassembly);
+    - a jump outside the function, or falling off the end;
+    - inside a `pushf` bracket, a push, pop or call, or a write to memory or `%rsp` (anything that
+      could change what `popf` loads);
+    - a helper the symbol table defines but the disassembly does not show.
+  - Identity is judged by exact addresses, never by objdump's nearest-label text.
+    - A call must reach the start of a compared function, or the slow path's weak
+      `__tls_foreign_slow`. A rip-relative operand must be exactly `__tls_foreign`, `__hostos` or
+      `__tls_index`. Anything else renders as unresolved and never matches.
+    - `tests/cosmo/check_tls_identity.sh` links three mutants of `cosmo_tls_flags.c` and requires
+      the gate to refuse each one: a call aimed one byte in, another data operand, and an extra
+      instruction.
+    - An independent review found that a call aimed one byte in passed as "exactly Hull's".
+  - Outside a bracket too, the analyser refuses a push or pop, a write to memory or `%rsp`, and a
+    relocation on anything but a rip-relative read. `push; ret` and a return-address overwrite were
+    judged "preserves".
+  - `xchg`, `xadd` and `cmpxchg`, which also write their source operand, are outside the accepted
+    set: `xaddq %rsp,%rax` moved the stack unseen.
+  - Mnemonics are matched whole, with an optional size suffix. A prefix match let the
+    `addr32 call` / `addr32 jmp` that objdump prints for a 0x67 prefix pass as `add`, so a call or
+    jump inside a pushf bracket was never followed and a clobbering helper was judged "preserves".
+    An unstripped prefix word is now unrecognised, as is `cmpxchg` (it matched `cmp`).
+  - Only the 64-bit `pushf` / `popf` open and close a bracket, since the depth counts 8-byte saves:
+    `pushfw; pushfq; ...; popfw; popfq` balanced the stack and wiped CF / ZF / SF. A `data16`
+    prefix is no longer dropped: AMD applies it to a near jump and truncates RIP.
+  - Only a plain `ret` is accepted (`ret $n` popped the caller's stack; `retw` jumped to a 16-bit
+    address), and a write to a segment register is refused (`%fs` / `%gs` move the TLS base).
+  - Absolute and segment-relative memory destinations count as memory writes, and every
+    `__get_tls_*` name is analysed, not only `__get_tls_r<reg>`.
+  - A call is never followed, so a call with no pushf open is unrecognised, not a clobber: a
+    fixed helper calling a flag-preserving local routine read as #1558 still open.
+  - `upstream` reports CHANGED (exit 3, a CI notice) when no shipped helper is shown to clobber
+    EFLAGS but some are unrecognised. A fix shaped like Hull's own (a register-saving slow path)
+    can never be shown to preserve, so "every helper preserves" alone made the removal signal
+    unreachable; measured: Hull's helpers as an upstream archive read CHANGED. Today's libcosmo
+    still reads 15 of 16 clobbering.
+- **The image gate checks that Hull's helpers save EFLAGS, not only that they are Hull's.** Its
+  reference is built from the same `cosmo_tls_flags.c`, so identity alone passed a change that
+  deleted every `pushfq` / `popfq`. Every linked `__get_tls_<reg>` must also begin with `pushfq`,
+  hold one, and return only directly after a `popfq`; `tests/cosmo/check_tls_identity.sh` adds
+  that mutant (both sides built from it), refused only by the new check.
+  - 29 fixtures in `tests/cosmo/tls_flags_fixtures` test the analyser (no fixture depends on
+    the assembler: a jump outside the function targets a file-local label), each `unknown_*` one for
+    its specific reason, including the shapes an independent review found it had accepted.
+  - `tests/cosmo/tls_flags_repro` is built twice in the cosmocc Windows E2E and run on Windows.
+    With Hull's helpers it must print `ok`; that is the override's regression test. With the
+    toolchain alone, its result is reported only when that build is shown to link upstream's
+    own helpers.
+  - Linux x86-64 runs the toolchain-only repro correctly (measured), so the behavioural check
+    runs on Windows.
+- Each of the four cosmocc 5.x workarounds (jart/cosmopolitan#1557, #1558, #1559, #1560) now
+  records its upstream issue, its scope and a removal criterion that needs positive evidence of
+  upstream correctness, beside the code. A table in CLAUDE.md lists all four.
+- `check-keel-flags` changes:
+  - It reports a make that fails with make's own error, instead of reporting no compile lines.
+  - It checks Keel's TLS and codec adapters (`integrations/`) alongside the core and llhttp.
+  - It checks that Keel's core and adapters and Hull's Keel-including TUs carry one
+    `-DKL_ALLOC_ALIGNMENT`.
+  - It runs every configuration a second time with `MAKEFLAGS=n` exported, which reproduces
+    GNU make 4.4 on any make.
+  - It takes `KEEL_FLAGS_VARS` for a caller's toolchain.
+- The `check-keel-flags` self-test gains four negative probes:
+  - the alignment query inheriting `MAKEFLAGS`;
+  - a configuration make cannot parse;
+  - llhttp at `-O2`;
+  - the adapters alone at `-O2`.
+- New `check-cc-probe` (in `make lint`) uses two fake compilers to check that Hull's flag probes
+  accept no flag from a compiler that exits 0 and writes nothing, and every flag from one that
+  writes the object.
 - **The TLA+ models are checked in CI (Q4).** `make check-tla` (the models clean, every
   reachability predicate reached, every mutant caught; TLC pinned and SHA-256 verified) ran only by
   hand. `.github/workflows/tla.yml` runs it on every change to `docs/design/tla/`, its script or the
   workflow (92 checks, about two minutes). A model-sync gate like Keel's (the code a spec models,
   checksummed against a reviewed base) is a follow-up for the gateway work that owns that code.
+- **The `stdin_secret` tests set their own signal state.** `read_secret` leaves alone a signal its
+  caller ignores, by design, and the tests' reader inherited whatever the test binary was started
+  with: under `nohup` (SIGHUP ignored) two cases failed, with SIGINT / SIGTERM / SIGHUP ignored by
+  the launcher four did, and a blocked mask failed them too. The reader now sets every signal the
+  cases send to its default action and unblocks it before it reads, so the suite passes however
+  it is launched.
 - **`make bench-wasm` builds again and measures the workload.** It included the long-split
   `hull/limits.h`. Beyond that it measured the wrong thing: a 32 MB guest heap (pool limit 4 MB) made
   every call instantiate (a ~0.75 ms floor on every row), the timed calls' return codes were
@@ -222,6 +438,20 @@ release-artifact layout).
   through a mismatched function type anywhere in Hull or its vendored code traps. 41 test link rules
   omitted `$(LDFLAGS)`, which carries CFI's `-fuse-ld=lld`, so under CFI + LTO they linked with GNU
   ld and failed; they now link like the product does.
+- **`make e2e-vm-thread-all` passes under `make -jN`.** It ran its 11 suites through a sub-make that
+  inherited the caller's `-j`, so the suites ran in parallel. Several listen on fixed ports that overlap
+  (`e2e_examples` counts up from 19870; `e2e_http_timeout` uses 19894), and one suite's requests reached
+  another's server: `make -j12 e2e-vm-thread-all` failed with "Not Found" and "server did not
+  start". The sub-make now runs with `-j1`.
+- **Compute and span e2e suites stop their servers on every exit path.** Ten scripts started the
+  server under test as `( cd DIR && server ... ) &` and later killed `$!`. On macOS, `/bin/sh` (bash
+  3.2) does not replace that subshell with the server, so the kill reached only the subshell and the
+  server kept running, re-parented to init. A leaked server holds make's jobserver pipe:
+  `make e2e-stream-meta` passed 10/0 and then hung for hours. The subshell now `exec`s the
+  server, so `$!` is the server itself. The eight scripts without a cleanup trap now stop the
+  server on exit, failure and SIGINT / SIGTERM as well (`e2e_stream_meta`, `e2e_spans_*`,
+  `e2e_compute_{memops,memory64,aot_bounds,aot_shared_heap}`; `e2e_compiler_free` and `e2e_linker`
+  already had one).
 
 - **AddressSanitizer reaches the vendored code, nightly.** `make DEBUG=1 ASAN_VENDOR=1` instruments
   QuickJS, Lua, SQLite, mbedTLS, WAMR and the smaller vendored libraries too (DEBUG instrumented
@@ -247,6 +477,16 @@ release-artifact layout).
   `--no-sandbox` control succeeds. On Windows (no kernel sandbox) the first-run check now requires
   `--require-kernel-sandbox` and `HULL_REQUIRE_SANDBOX=1` to refuse. `e2e_compute_aot_bounds`
   requires `mdwe: on` alongside the AOT module running.
+
+- **Direct edits of Keel's response header lines are confined and documented (INV-19).** Keel has
+  no public way to remove a response header or reset the header block. So `res.json` / `html` /
+  `text`, the default Content-Type and the error answer edit `hdr_buf` / `hdr_len` directly. That
+  is now marked as a temporary workaround in `include/hull/shared/res_headers.h`, which also states
+  the call order it relies on: a derived line is removed only by an operation that then sets a body
+  (which clears Keel's stale `hdr_derived` bits), with no app code in between. The one bounded break
+  is a failed body set that app code catches. A new invariant rule (`make check-invariants`) keeps
+  any write of those lines, and any read of `hdr_derived`, inside that file. Keel plans a public
+  header removal / replacement API for 4.0.1, which will replace the workaround.
 
 ### Added
 - **The security receipt and the `hardened` profile (M3).** After phase 2 every runner logs one

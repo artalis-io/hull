@@ -123,7 +123,7 @@ const r = w.finalize();                                   // { id, size }
 
 ```lua
 local bytes = blob.get(id)                       -- nil if missing
-local bytes = blob.get(id, { track_access = false })  -- skip utimes() on hot paths
+local bytes = blob.get(id, { track_access = false })  -- skip the futimes() on hot paths
 
 local r = blob.reader(id)                        -- streaming reader
 while true do
@@ -257,7 +257,7 @@ app.daily("03:00", function()
 end)
 ```
 
-### Hot-path read (avoid utimes syscall)
+### Hot-path read (avoid the futimes syscall)
 
 When reading stdlib bytecode (or any path you don't need atime tracking
 on), opt out per call:
@@ -268,12 +268,14 @@ load(code)()
 ```
 
 Default ON keeps LRU policy honest for the cases that need it; opt-out
-skips the syscall.
+skips the syscall. It does not guarantee the access time stays put: the
+kernel or filesystem may still move it on read (see docs/blob.md, "Can a
+read still move the access time?").
 
 ## Sandbox interaction
 
-`blob.init({dir})` validates `dir` via `hl_cap_fs_validate()` against
-`manifest.fs.write`. The macOS seatbelt sandbox pre-creates declared
+`blob.init({dir})` checks `dir` with `hl_cap_fs_validate()` (traversal,
+symbolic links) and against `manifest.fs.write`. The macOS seatbelt sandbox pre-creates declared
 write directories at apply time (so realpath can canonicalize them),
 which means blob's first `mkdir_p` of the root works under the
 sandbox without any hand-mkdir from user code.

@@ -44,6 +44,12 @@ int hl_host_is_windows(void);
  * such symbol.
  */
 void hl_host_test_force_windows(int v);
+/* Test builds only: read process stat files under @p root instead of /proc
+ * (NULL = /proc), to model a host with no /proc mounted. */
+void hl_host_test_proc_root(const char *root);
+/* Test builds only: probe with kill(pid, 0) alone, as on a host with no
+ * process start-time source (native BSDs, a cosmo APE on macOS / a BSD). */
+void hl_host_test_no_start_source(int on);
 
 /**
  * @brief Would the Windows OS read @p path (an app-supplied path relative to
@@ -177,17 +183,96 @@ int hl_host_normalize_path(const char *path, char *out, size_t out_sz);
  */
 void hl_host_canon_drive(char *path);
 
+/* -- Process identity (#1375) ---------------------------------------- */
+
 /**
- * @brief Whether process @p pid exists, without signalling it.
+ * @brief The identity of a process, as another process can verify it later.
  *
- * kill(pid, 0) is POSIX's probe, but under Cosmopolitan on Windows it
- * TERMINATES a live process (measured; see agent_inspect_stream_live), so
- * the Windows checks were skipped and a dev session's record outlived its
- * supervisor. There this asks Win32 instead (OpenProcess +
- * GetExitCodeProcess). Returns 1 when it is running, 0 when there is no such
- * process (or it has exited), -1 when it cannot tell (no permission).
+ * A pid alone does not identify a process across processes:
+ *  - Under Cosmopolitan 5.x on Windows, getpid() is a Cosmopolitan pid (a
+ *    random value reserved under C:\ProgramData\cosmo\sig), not the Win32
+ *    process id. It is valid for the process's own children (waitpid,
+ *    kill), and nothing maps it to a Win32 id. Under 4.0.2 it was the Win32
+ *    id.
+ *  - Every host reuses pids.
+ * So a record that another process checks for liveness stores all three:
+ *  - @c pid: getpid(), this platform's own id (what kill / waitpid take);
+ *  - @c native_pid: the kernel's id (the Win32 id on Windows, else pid);
+ *  - @c start: the kernel's creation time for that id (Windows FILETIME,
+ *    Linux /proc start ticks, macOS start microseconds). 0 = not recorded.
+ *    Linux start ticks are taken with the reader's own time-namespace
+ *    boottime offset removed, so they compare the same from every time
+ *    namespace sharing the pid namespace; a start that cannot be placed
+ *    (an offset not read exactly, a namespace switch still pending, a
+ *    value the kernel wrapped) is left unread (unknown).
+ * The outcomes (hl_proc_id_check):
+ *  - ALIVE: the id names a running process whose creation time equals the
+ *    recorded one. Needs a recorded start time, so a legacy record (written
+ *    before #1375) and every record on a host with no start-time source
+ *    (native BSDs, a cosmo APE on macOS or a BSD, which record start 0) are
+ *    never alive.
+ *  - DEAD: the id is conclusively absent here (no such Win32 id, ESRCH, no
+ *    /proc entry with the kernel agreeing), or it names a process created at
+ *    another time (reused). Only DEAD makes a record eligible for cleanup.
+ *  - UNKNOWN: everything else - a malformed id (pid <= 0 or past INT_MAX),
+ *    an id that exists but without a start time to compare (legacy, no
+ *    source, or a time-namespace offset that cannot be read), a permission
+ *    failure, a probe that cannot answer (no /proc), a native id out of
+ *    range, and on Windows a
+ *    record with no Win32 id (pre-#1375 / 4.0.2: its pid may be either
+ *    kind, so such records are kept for good, never aged out).
+ * Every outcome is about THIS host, boot and pid namespace: a record carries
+ * no host or boot identity, so the records Hull keeps under $HOME (dev
+ * sessions, tools staging) require one host - and one pid namespace - per
+ * $HOME. With a $HOME shared across hosts or containers with their own pid
+ * namespace, a foreign live record can read as dead here; and Linux start
+ * times count from boot, so after a reboot a reused pid with the same start
+ * tick could read alive. Shared runtime state across such environments is
+ * not supported.
  */
-int hl_host_pid_alive(long pid);
+typedef struct HlProcId {
+    long pid;
+    long native_pid;
+    unsigned long long start;
+} HlProcId;
+
+typedef enum {
+    HL_PROC_UNKNOWN = -1,   /* cannot tell: never authorises cleanup or takeover */
+    HL_PROC_DEAD    = 0,    /* confirmed gone (or its id now names another process) */
+    HL_PROC_ALIVE   = 1     /* confirmed this very process, still running */
+} HlProcState;
+
+/** "<pid>-<native_pid>-<start>": digits and '-' only (a file-name component
+ *  on every host). Fits HL_PROC_ID_TOKEN_MAX with its NUL. */
+#define HL_PROC_ID_TOKEN_MAX 64
+
+/** This process's identity. -1 (and @p out zeroed) only on bad args; a
+ *  host with no start-time source gives start 0. */
+int hl_proc_id_self(HlProcId *out);
+
+/** Confirmed alive, confirmed dead, or unknown. Never signals the process
+ *  (under Cosmopolitan on Windows kill(pid, 0) can terminate it). */
+HlProcState hl_proc_id_check(const HlProcId *id);
+
+/** Write the token form of @p id. 0, or -1 when it does not fit. */
+int hl_proc_id_format(const HlProcId *id, char *buf, size_t n);
+
+/** Parse a token of exactly @p len bytes. Also takes a bare "<pid>" (the
+ *  format before this; native_pid and start 0 - insufficient). 0 / -1. */
+int hl_proc_id_parse(const char *s, size_t len, HlProcId *out);
+
+/** What the kernel said about a record's native id - the platform-neutral
+ *  half of hl_proc_id_check, exposed for tests. */
+typedef struct HlProcProbe {
+    int exists;                 /* 1 yes, 0 no such process, -1 cannot tell */
+    unsigned long long start;   /* its creation time, 0 = not read */
+    int active;                 /* 1 running, 0 exited / zombie, -1 cannot tell */
+} HlProcProbe;
+
+/** The decision table: a record without a start time is DEAD only when the
+ *  id names no process, else UNKNOWN; an id that names a process created at
+ *  another time is DEAD (reused); otherwise the probe's answer. */
+HlProcState hl_proc_id_decide(const HlProcId *rec, const HlProcProbe *probe);
 
 /**
  * @brief Find @p name as an executable on PATH, honouring host conventions.

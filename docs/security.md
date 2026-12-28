@@ -215,10 +215,11 @@ This is the primary threat model. Hull exists to make it possible to trust apps 
 **Attack: Path traversal to read /etc/passwd**
 
 - **Prevention:** `hl_cap_fs_validate()` rejects:
-  - Absolute paths (starts with `/`)
-  - `..` components
+  - An empty path, absolute paths (starts with `/`), and on Windows the forms `hl_host_path_unsafe_on_windows` refuses
+  - `..` components, and a first component `.hull` in any letter case (reserved)
   - Any path that resolves outside the app's base directory via `realpath()` ancestor check
-  - Symlink escapes (realpath resolves symlinks before checking)
+  - Symlink escapes: each existing component is `lstat`ed from the root, and a symbolic link must resolve to an existing path inside it. A dangling link is refused even when its target would lie inside (the target made later would not be checked), and so is a component whose `lstat` fails other than ENOENT / ENOTDIR (EACCES, EIO, ...); a link whose target cannot be resolved (a loop, an unreadable directory) is refused as an escape. A component that does not exist yet, or sits under a non-directory (ENOENT / ENOTDIR), ends the walk, accepted.
+  - Limit: the check runs once, before the caller opens the path, so a link planted between the check and the open is not seen. Its two callers (`blob.init`, `db.open`) open by absolute path and each makes its own link check first, also before the open; the window is not closed for them. The fs capability's own operations (`fs.read` / `fs.write` / ...) do not use this function: they resolve descriptor-relative through `fs_resolve`, which checks each step as it opens it.
 - Kernel unveil() also blocks access to undeclared paths.
 
 **Attack: Inject native code at runtime via JIT, dlopen, or mmap(W|X)**
@@ -753,7 +754,7 @@ Seatbelt's other rules and the C-level capability layer apply as
 described above.
 
 **Active C-level defenses (defense-in-depth):**
-- `hl_cap_fs_validate()` rejects path traversal (absolute paths, `..`, symlink escapes via realpath)
+- `hl_cap_fs_validate()` rejects path traversal (absolute paths, `..`, and any dangling symbolic link or one resolving outside the root, found by walking each component with `lstat`), for the callers that open by absolute path
 - `hl_cap_env_get()` enforces allowlist
 - `hl_cap_db_query()` uses parameterized binding
 - `hl_cap_http_request()` validates host allowlist
@@ -1537,9 +1538,10 @@ no longer vendored by Keel; Hull now vendors its own copy under
 manifest/VFS sealer, depends on it).
 
 What the loss does **not** weaken: the sealed manifest capability
-grants. `hl_cap_fs_validate` / `hl_cap_http_request` / `hl_cap_env_get`
-check the argument they are actually handed against the §4b sealed
-`fs` / `hosts` / `env` allowlists, so a corrupted request cannot widen
+grants. The fs policy (`hl_fs_policy_select`) / `hl_cap_http_request` /
+`hl_cap_env_get` check the argument they are actually handed against the
+§4b sealed `fs` / `hosts` / `env` allowlists (`hl_cap_fs_validate` is a
+containment check only and applies no allowlist), so a corrupted request cannot widen
 a capability grant. The allowlists live in the sealed manifest, not
 the request, and the check is on the final argument regardless of
 where it came from.

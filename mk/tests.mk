@@ -1827,8 +1827,12 @@ e2e-vm-thread: $(BUILDDIR)/hull
 VM_THREAD_ALL_SUITES := e2e-examples e2e-http e2e-js-runs e2e-timers \
 	e2e-teardown e2e-cli e2e-multipart e2e-refusal-codes e2e-http-timeout \
 	e2e-http-stream e2e-res-authority
+# The suites run one after another (-j1) whatever -j the caller gave: several
+# listen on fixed ports that overlap (e2e_examples counts up from 19870, which
+# e2e_http_timeout's 19894 falls inside), and run in parallel one suite's
+# requests reached another's server ("Not Found", "server did not start").
 e2e-vm-thread-all: $(BUILDDIR)/hull
-	HULL_VM_THREAD=1 $(MAKE) --no-print-directory $(VM_THREAD_ALL_SUITES)
+	HULL_VM_THREAD=1 $(MAKE) -j1 --no-print-directory $(VM_THREAD_ALL_SUITES)
 # A run is answered with its own outcome: 503 for its time limit, whichever
 # continuation finishes it and whatever ran meanwhile (review F2).
 .PHONY: e2e-hold-outcome

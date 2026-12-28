@@ -90,6 +90,25 @@ CFLAGS  += -Werror=unused-function -Werror=unused-variable
 # Vendored TUs compile with their own relaxed *_CFLAGS, so this is
 # Hull-source-only.
 CFLAGS  += -Werror=cast-qual
+# cosmocc 5.x answers getcwd() / realpath() on Windows in a drive-less
+# spelling (/msys64/x) the environment and the rest of Hull do not use
+# (/C/msys64/x), and realpath() refuses a C:/ path: this header gives every
+# Hull TU one drive-qualified spelling (no-op off Windows). See the header.
+ifdef COSMO
+CFLAGS  += -include include/hull/shared/cosmo_path.h
+endif
+# cosmocc 5.x rewrites x86_64 TLS loads into calls to libcosmo helpers that
+# clobber EFLAGS, so a branch GCC scheduled across one goes the wrong way
+# (jart/cosmopolitan#1558). src/hull/shared/cosmo_tls_flags.c defines
+# flag-preserving replacements; it is live only when the toolchain has tlscc
+# (5.x), and a 4.0.2 build compiles it empty. scripts/check_cosmo_tls_flags.sh
+# checks the linked binary.
+ifdef COSMO
+COSMO_TLSCC := $(wildcard $(dir $(shell command -v $(CC) 2>/dev/null))tlscc)
+ifneq ($(COSMO_TLSCC),)
+CFLAGS  += -DHL_COSMO_TLS_HELPERS
+endif
+endif
 LDFLAGS :=
 
 # Header-dependency tracking. -MMD writes a sibling .d file listing every
@@ -519,6 +538,37 @@ WAMR_CFLAGS      += $(VENDOR_HARDEN)
 # Phase 1 audit (2026-06-19, Apple clang 17 arm64) confirmed clean
 # across all vendor TUs including byte-reproducible builds.  See
 # docs/security.md § 4c for the threat-model framing.
+
+# $(call hl_cc_accepts,FLAGS): FLAGS if $(CC) compiles a trivial TU with them,
+# else empty. The verdict is the OBJECT, not only the exit status: cosmocc's
+# fat driver under MSYS2 on Windows exits 0 whatever happens, and it compiles
+# nothing from stdin at all (it exited 0 for `-x c -` with any flag, an unknown
+# one included). The old stdin probes therefore found -flto=thin "supported"
+# by cosmocc on Windows only, Keel's allocator classification then failed on
+# the -flto it was handed, and HL_ENABLE_LTO=1 / HL_ENABLE_CFI=1 stopped the
+# build at parse time where every other host degrades with a warning. The TU
+# is a file compiled by relative name from its own temp directory (cosmocc 5.x
+# reads an absolute /tmp as C:\tmp on Windows), outside the source tree, so
+# `make -n` still changes nothing.
+#
+# Fresh output only: each probe gets its own new mktemp -d directory, the
+# object must not exist before the compile runs, and a probe that cannot get
+# such a directory accepts nothing (no fixed fallback path another run, or
+# another user, could have left an object in).
+#
+# The compile runs inside that directory, so a CC given by relative path
+# (CC=toolchain/bin/clang, CC=./cc-wrapper) is made absolute against the
+# source directory first; a bare name is still found on PATH, and CC's other
+# words (CC="ccache cc", CC="clang --target=...") are passed as they are. Only
+# the FIRST word is resolved: a relative path in a later word
+# (CC="ccache bin/clang") is not found from the temp directory, so the flag
+# reads as unsupported - give the wrapped compiler an absolute path.
+hl_cc_accepts = $(shell d="$$(mktemp -d 2>/dev/null)"; [ -n "$$d" ] && [ -d "$$d" ] || exit 0; \
+    c='$(firstword $(CC))'; case "$$c" in (/*) ;; (*/*) c="$$PWD/$$c" ;; esac; \
+    ( cd "$$d" && [ ! -e p.o ] && printf 'int main(void){return 0;}\n' > p.c && \
+      "$$c" $(wordlist 2,999,$(CC)) -Werror $(1) -c -o p.o p.c >/dev/null 2>&1 && test -s p.o ) && echo "$(1)"; \
+    rm -rf "$$d")
+
 # HL_ENABLE_CFI implies HL_ENABLE_LTO (CFI needs LTO bitcode).
 ifeq ($(HL_ENABLE_CFI),1)
   HL_ENABLE_LTO := 1
@@ -527,15 +577,9 @@ endif
 ifeq ($(HL_ENABLE_LTO),1)
   # Self-contained probe (doesn't depend on the hardening block's
   # hl_have_cflag, which is gated on HULL_DISABLE_HARDENING).
-  HL_LTO_CFLAG := $(shell tmp="$$(mktemp 2>/dev/null || echo /tmp/hlltoprobe$$$$.o)"; \
-      printf 'int main(void){return 0;}\n' \
-      | $(CC) -Werror -flto=thin -x c -c -o "$$tmp" - >/dev/null 2>&1 \
-      && echo "-flto=thin"; rm -f "$$tmp")
+  HL_LTO_CFLAG := $(call hl_cc_accepts,-flto=thin)
   ifeq ($(HL_LTO_CFLAG),)
-    HL_LTO_CFLAG := $(shell tmp="$$(mktemp 2>/dev/null || echo /tmp/hlltoprobe$$$$.o)"; \
-        printf 'int main(void){return 0;}\n' \
-        | $(CC) -Werror -flto -x c -c -o "$$tmp" - >/dev/null 2>&1 \
-        && echo "-flto"; rm -f "$$tmp")
+    HL_LTO_CFLAG := $(call hl_cc_accepts,-flto)
   endif
   ifneq ($(HL_LTO_CFLAG),)
     # LTO bitcode archives need a bitcode-aware ar (default GNU ar only
@@ -664,11 +708,7 @@ ifeq ($(HL_ENABLE_CFI),1)
   # Probe -fsanitize=cfi-icall.  Requires LTO bitcode at compile
   # time, so probe with -flto=thin too - a compiler that accepts
   # cfi-icall but rejects LTO is no use here.
-  HL_CFI_CFLAG := $(shell tmp="$$(mktemp 2>/dev/null || echo /tmp/hlcfiprobe$$$$.o)"; \
-      printf 'int main(void){return 0;}\n' \
-      | $(CC) -Werror -flto=thin -fsanitize=cfi-icall \
-              -x c -c -o "$$tmp" - >/dev/null 2>&1 \
-      && echo "-fsanitize=cfi-icall"; rm -f "$$tmp")
+  HL_CFI_CFLAG := $(if $(call hl_cc_accepts,-flto=thin -fsanitize=cfi-icall),-fsanitize=cfi-icall)
   ifneq ($(HL_CFI_CFLAG),)
     # Trap-on-violation in release; recover-with-diagnostic in debug.
     # Release behaviour defends; debug behaviour lets developers see
@@ -1252,6 +1292,14 @@ CAP_OBJS += $(TYPE_CHECK_OBJ)
 # platform gap 4). libc + termios; rides CAP_OBJS like host.
 STDIN_SECRET_OBJ := $(BUILDDIR)/stdin_secret.o
 CAP_OBJS += $(STDIN_SECRET_OBJ)
+# cosmo_tls_flags: the flag-preserving cosmocc 5.x TLS helpers (see the
+# HL_COSMO_TLS_HELPERS probe above). Cosmo only; rides CAP_OBJS so the platform
+# lib carries it and every app link resolves the helpers to it, never to
+# libcosmo's tlsasm.o.
+ifdef COSMO
+COSMO_TLS_FLAGS_OBJ := $(BUILDDIR)/cosmo_tls_flags.o
+CAP_OBJS += $(COSMO_TLS_FLAGS_OBJ)
+endif
 CAP_TOOL_OBJ := $(BUILDDIR)/cap_tool.o
 # cap/test.c is the in-process HTTP test harness - depends on KlRouter
 # and the rest of Keel's request/response machinery. Server-only.
@@ -1289,19 +1337,6 @@ ifeq ($(URL_ENABLED),1)
     $(error URL requires URL_SEARCH_PARAMS)
   endif
   CFLAGS += -DHL_ENABLE_URL
-endif
-HL_ENABLE_BLOB ?= 0
-BLOB_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_BLOB)))
-ifeq ($(HL_ENABLE_BLOB),1)
-  CFLAGS += -DHL_ENABLE_BLOB
-endif
-HL_ENABLE_FILE ?= 0
-FILE_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_FILE)))
-ifeq ($(HL_ENABLE_FILE),1)
-  ifneq ($(HL_ENABLE_BLOB),1)
-    $(error FILE requires BLOB)
-  endif
-  CFLAGS += -DHL_ENABLE_FILE
 endif
 HL_ENABLE_FORM_DATA ?= 0
 FORM_DATA_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_FORM_DATA)))
@@ -1414,6 +1449,20 @@ ifeq ($(HL_ENABLE_STREAM_PIPE_THROUGH),1)
     $(error ReadableStream.pipeThrough requires pipeTo)
   endif
   CFLAGS += -DHL_ENABLE_STREAM_PIPE_THROUGH
+endif
+# Synchronous File API foundation, default off and independently composable.
+HL_ENABLE_BLOB ?= 0
+BLOB_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_BLOB)))
+ifeq ($(HL_ENABLE_BLOB),1)
+  CFLAGS += -DHL_ENABLE_BLOB
+endif
+HL_ENABLE_FILE ?= 0
+FILE_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_FILE)))
+ifeq ($(HL_ENABLE_FILE),1)
+  ifneq ($(HL_ENABLE_BLOB),1)
+    $(error HL_ENABLE_FILE=1 requires HL_ENABLE_BLOB=1)
+  endif
+  CFLAGS += -DHL_ENABLE_FILE
 endif
 
 # JS runtime sources
@@ -2090,12 +2139,6 @@ endif
 ifneq ($(BLOB_ENABLED)$(TEXT_DECODER_ENABLED),11)
   TYPES_FILES := $(filter-out types/hwpp/blob-text.d.ts,$(TYPES_FILES))
 endif
-ifneq ($(BLOB_ENABLED),1)
-  TYPES_FILES := $(filter-out types/hwpp/blob.d.ts,$(TYPES_FILES))
-endif
-ifneq ($(FILE_ENABLED),1)
-  TYPES_FILES := $(filter-out types/hwpp/file.d.ts,$(TYPES_FILES))
-endif
 ifneq ($(FORM_DATA_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/form-data.d.ts,$(TYPES_FILES))
 endif
@@ -2137,6 +2180,12 @@ ifneq ($(TRANSFORM_STREAM_ENABLED),1)
 endif
 ifneq ($(STREAM_PIPE_THROUGH_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/stream-pipe-through.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(BLOB_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/blob.d.ts,$(TYPES_FILES))
+endif
+ifneq ($(FILE_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/file.d.ts,$(TYPES_FILES))
 endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
@@ -2627,8 +2676,6 @@ BUILD_FINGERPRINT := \
   HEADERS=$(HL_ENABLE_HEADERS)|\
   URL_SEARCH_PARAMS=$(HL_ENABLE_URL_SEARCH_PARAMS)|\
   URL=$(HL_ENABLE_URL)|\
-  BLOB=$(HL_ENABLE_BLOB)|\
-  FILE=$(HL_ENABLE_FILE)|\
   FORM_DATA=$(HL_ENABLE_FORM_DATA)|\
   EVENT_TARGET=$(HL_ENABLE_EVENT_TARGET)|\
   STRUCTURED_CLONE=$(HL_ENABLE_STRUCTURED_CLONE)|\
@@ -2643,6 +2690,8 @@ BUILD_FINGERPRINT := \
   STREAM_PIPE_TO=$(HL_ENABLE_STREAM_PIPE_TO)|\
   TRANSFORM_STREAM=$(HL_ENABLE_TRANSFORM_STREAM)|\
   STREAM_PIPE_THROUGH=$(HL_ENABLE_STREAM_PIPE_THROUGH)|\
+  BLOB=$(HL_ENABLE_BLOB)|\
+  FILE=$(HL_ENABLE_FILE)|\
   HTTP_SERVER=$(HL_ENABLE_HTTP_SERVER)|\
   HTTP_CLIENT=$(HL_ENABLE_HTTP_CLIENT)|\
   DB=$(HL_ENABLE_DB)|\
@@ -2690,10 +2739,15 @@ BUILD_FINGERPRINT := \
 # separate dash-prefixed words. So a first word that carries no dash is the
 # short-option set, and an `n` in it means -n. No other make short option
 # contains an `n`, and checking for the dash keeps `--no-print-directory` -
-# which does contain one - from reading as a dry run.
+# which does contain one - from reading as a dry run. -q (question: runs no
+# recipe) and -t (touch: marks targets up to date without building them) are
+# the same kind of run: a purge there deletes objects a -q answer is about, or
+# that -t then marks current, empty. check-cc-probe's inner make ran with -q
+# and wiped a developer's build this way. `q` and `t` are, like `n`, no other
+# short option's letter.
 HL_MAKE_SHORT_OPTS := $(firstword $(MAKEFLAGS))
 ifeq ($(findstring -,$(HL_MAKE_SHORT_OPTS)),)
-HL_DRY_RUN := $(findstring n,$(HL_MAKE_SHORT_OPTS))
+HL_DRY_RUN := $(findstring n,$(HL_MAKE_SHORT_OPTS))$(findstring q,$(HL_MAKE_SHORT_OPTS))$(findstring t,$(HL_MAKE_SHORT_OPTS))
 endif
 
 # Goals that BUILD NOTHING must not fire it either. The purge exists to stop a
@@ -2838,7 +2892,7 @@ endif
 
 # ── Targets ─────────────────────────────────────────────────────────
 
-.PHONY: all clean test debug msan tsan tsan-shared-heap fuzz fuzz-run e2e e2e-build e2e-postgres e2e-mysql e2e-valkey e2e-feature-valkey e2e-http e2e-sandbox e2e-examples e2e-cli e2e-migrate e2e-templates e2e-agent e2e-context e2e-mcp e2e-agent-api e2e-compute e2e-stream-meta e2e-compute-async-trap e2e-sync-spans e2e-compute-aot-shared-heap e2e-compute-memory64 e2e-compute-headers e2e-spans-example e2e-spans-multi e2e-spans-hugefile e2e-compute-dev e2e-aot-cache e2e-cache e2e-cache-concurrent e2e-cache-cosmo e2e-named-connections e2e-dynamic-connections e2e-db-internal e2e-internal-db e2e-http-redirect e2e-http-timeout e2e-http-stream e2e-refusal-codes e2e-timers e2e-js-runs e2e-manifest-isolation e2e-compiler-free e2e-linker e2e-linker-zig e2e-cross-build e2e-musl e2e-musl-cross floor-musl e2e-build-flavor e2e-install e2e-ca-bundle e2e-update e2e-tools e2e-multipart e2e-ssh-tunnel e2e-ssh-parity e2e-ssh-key-passphrase e2e-attachment e2e-text-storage e2e-blob e2e-test-harness e2e-test-cli e2e-jobs e2e-hypermedia-photos-upload e2e-jwt-asym e2e-path-parity hull-test-examples self-build check analyze cppcheck bench bench-template bench-wasm bench-wasm-aot bench-mapped-span bench-gpu bench-bytecode-cache wamrc wamrc-configure coverage lint-lua lint-js lint check-sdk-headers check-sdk-headers-selftest check-wamr-msan-annotation check-docs-integrity check-docs-integrity-selftest check-no-emdash check-no-emdash-selftest check-no-milestone-narration check-no-milestone-narration-selftest check-module-deps check-module-deps-selftest check-keel-flags check-keel-flags-selftest check-vendor-hardening check-site-consistency check-site-consistency-selftest check-cosmo-fat-repair check-dry-run-inert platform platform-cosmo hardening check-hardening
+.PHONY: all clean test debug msan tsan tsan-shared-heap fuzz fuzz-run e2e e2e-build e2e-postgres e2e-mysql e2e-valkey e2e-feature-valkey e2e-http e2e-sandbox e2e-examples e2e-cli e2e-migrate e2e-templates e2e-agent e2e-context e2e-mcp e2e-agent-api e2e-compute e2e-stream-meta e2e-compute-async-trap e2e-sync-spans e2e-compute-aot-shared-heap e2e-compute-memory64 e2e-compute-headers e2e-spans-example e2e-spans-multi e2e-spans-hugefile e2e-compute-dev e2e-aot-cache e2e-cache e2e-cache-concurrent e2e-cache-cosmo e2e-named-connections e2e-dynamic-connections e2e-db-internal e2e-internal-db e2e-http-redirect e2e-http-timeout e2e-http-stream e2e-refusal-codes e2e-timers e2e-js-runs e2e-manifest-isolation e2e-compiler-free e2e-linker e2e-linker-zig e2e-cross-build e2e-musl e2e-musl-cross floor-musl e2e-build-flavor e2e-install e2e-ca-bundle e2e-update e2e-tools e2e-multipart e2e-ssh-tunnel e2e-ssh-parity e2e-ssh-key-passphrase e2e-attachment e2e-text-storage e2e-blob e2e-test-harness e2e-test-cli e2e-jobs e2e-hypermedia-photos-upload e2e-jwt-asym e2e-path-parity hull-test-examples self-build check analyze cppcheck bench bench-template bench-wasm bench-wasm-aot bench-mapped-span bench-gpu bench-bytecode-cache wamrc wamrc-configure coverage lint-lua lint-js lint check-sdk-headers check-sdk-headers-selftest check-wamr-msan-annotation check-docs-integrity check-docs-integrity-selftest check-no-emdash check-no-emdash-selftest check-no-milestone-narration check-no-milestone-narration-selftest check-module-deps check-module-deps-selftest check-keel-flags check-keel-flags-selftest check-cc-probe check-vendor-hardening check-site-consistency check-site-consistency-selftest check-cosmo-fat-repair check-dry-run-inert platform platform-cosmo hardening check-hardening
 
 all: $(BUILDDIR)/hull
 
@@ -3333,20 +3387,20 @@ platform-cosmo:
 	@rm -rf $(COSMO_STAGE) && mkdir -p $(COSMO_STAGE)
 	@echo "=== Building x86_64-cosmo platform ==="
 	$(MAKE) clean
-	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-unknown-cosmo-ar)
-	$(MAKE) platform CC=x86_64-unknown-cosmo-cc AR=x86_64-unknown-cosmo-ar
+	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-linux-cosmo-ar)
+	$(MAKE) platform CC=x86_64-unknown-cosmo-cc AR=x86_64-linux-cosmo-ar
 	cp $(BUILDDIR)/libhull_platform.a $(COSMO_STAGE)/libhull_platform.x86_64-cosmo.a
 	cp $(BUILDDIR)/platform_canary_hash $(COSMO_STAGE)/platform_canary_hash.x86_64-cosmo
 	@echo "=== Building aarch64-cosmo platform ==="
 	$(MAKE) clean
 	@# x86_64 on purpose, not a copy-paste slip: what is on disk here is what
 	@# the pass above built, and a clean must match the objects it removes.
-	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-unknown-cosmo-ar)
-	$(MAKE) platform CC=aarch64-unknown-cosmo-cc AR=aarch64-unknown-cosmo-ar
+	$(call keel-clean,x86_64-unknown-cosmo-cc,x86_64-linux-cosmo-ar)
+	$(MAKE) platform CC=aarch64-unknown-cosmo-cc AR=aarch64-linux-cosmo-ar
 	cp $(BUILDDIR)/libhull_platform.a $(COSMO_STAGE)/libhull_platform.aarch64-cosmo.a
 	cp $(BUILDDIR)/platform_canary_hash $(COSMO_STAGE)/platform_canary_hash.aarch64-cosmo
 	$(MAKE) clean
-	$(call keel-clean,aarch64-unknown-cosmo-cc,aarch64-unknown-cosmo-ar)
+	$(call keel-clean,aarch64-unknown-cosmo-cc,aarch64-linux-cosmo-ar)
 	mkdir -p $(BUILDDIR)
 	cp $(COSMO_STAGE)/* $(BUILDDIR)/
 	echo "cosmocc" > $(BUILDDIR)/platform_cc
@@ -3532,16 +3586,6 @@ $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/web_boot.h
 $(BUILDDIR)/web_boot.h: $(WEB_PARTS) $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char web_boot[] = {'; cat $(WEB_PARTS) | xxd -i; echo ', 0 };'; } > $@
 endif
-ifeq ($(BLOB_ENABLED),1)
-$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/blob_boot.h
-$(BUILDDIR)/blob_boot.h: $(SRCDIR)/hull/runtime/js/blob.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
-	@{ echo 'static const unsigned char blob_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
-endif
-ifeq ($(FILE_ENABLED),1)
-$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/file_boot.h
-$(BUILDDIR)/file_boot.h: $(SRCDIR)/hull/runtime/js/file.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
-	@{ echo 'static const unsigned char file_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
-endif
 ifeq ($(FORM_DATA_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/form_data_boot.h
 $(BUILDDIR)/form_data_boot.h: $(SRCDIR)/hull/runtime/js/form_data.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
@@ -3591,6 +3635,16 @@ ifeq ($(TRANSFORM_STREAM_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/transform_stream_boot.h
 $(BUILDDIR)/transform_stream_boot.h: $(SRCDIR)/hull/runtime/js/transform_stream.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char transform_stream_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(BLOB_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/blob_boot.h
+$(BUILDDIR)/blob_boot.h: $(SRCDIR)/hull/runtime/js/blob.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char blob_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(FILE_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/file_boot.h
+$(BUILDDIR)/file_boot.h: $(SRCDIR)/hull/runtime/js/file.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char file_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 
 # JS runtime sources
@@ -3964,6 +4018,9 @@ $(TYPE_CHECK_OBJ): $(SRCDIR)/hull/shared/type_check.c $(INCDIR)/hull/shared/type
 $(STDIN_SECRET_OBJ): $(SRCDIR)/hull/shared/stdin_secret.c $(INCDIR)/hull/shared/stdin_secret.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
+$(BUILDDIR)/cosmo_tls_flags.o: $(SRCDIR)/hull/shared/cosmo_tls_flags.c | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
 $(GENERATION_OBJ): $(SRCDIR)/hull/shared/generation.c $(INCDIR)/hull/shared/generation.h $(INCDIR)/hull/vfs.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
@@ -4009,11 +4066,34 @@ ifeq ($(HL_ENABLE_WASM),1)
 $(BUILDDIR)/wamr_%.o: $(WAMR_DIR)/%.c | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(WAMR_CFLAGS) -c -o $@ $<
+# On cosmo, the invoker is preprocessed by the driver (-E) and assembled by
+# calling <arch>-linux-cosmo-as directly. Upstream: jart/cosmopolitan#1560. With
+# cosmocc 5.0.0 and 5.1.0 on Windows, an x86_64 assembly file compiled through
+# the driver goes through tlscc and writes no valid object, exiting with an
+# arbitrary nonzero status and no message (0/10 under MSYS2; from PowerShell
+# tlscc wrote the object but returned a nonsense status). gcc without tlscc, -E,
+# and `as` run directly work. The flags are what the drivers pass. The stubs read
+# no TLS through %fs / %gs, so skipping tlscc loses no rewrite.
+# Scope: every cosmo build (both arches; aarch64 is not affected, and the direct
+# route is the same work). Remove when a cosmocc release (as the Makefile pins
+# it) passes #1560's repro on Windows - valid objects and exit 0 for
+# `x86_64-unknown-cosmo-cc -c t.s` and `-c t.S`, under MSYS2 and PowerShell -
+# and the Windows source build passes compiling this stub through the driver.
+COSMO_AS_FLAGS_x86_64  := --64
+COSMO_AS_FLAGS_aarch64 := -EL -mabi=lp64
+# cosmo_invoke ARCH SRC OBJ
+define cosmo_invoke
+	$(1)-unknown-cosmo-cc $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -MT $(3) -E -o $(basename $(3)).i $(2)
+	$(1)-linux-cosmo-as $(COSMO_AS_FLAGS_$(1)) -o $(3) $(basename $(3)).i
+endef
+WAMR_COSMO_ARCH := $(patsubst %-unknown-cosmo-cc,%,$(filter %-unknown-cosmo-cc,$(notdir $(CC))))
 $(WAMR_INVOKE_OBJ): $(WAMR_INVOKE_SRC) | $(BUILDDIR)
 ifeq ($(notdir $(CC)),cosmocc)
-	x86_64-unknown-cosmo-cc $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -c -o $@ $<
+	$(call cosmo_invoke,x86_64,$<,$@)
 	@mkdir -p $(BUILDDIR)/.aarch64
-	aarch64-unknown-cosmo-cc $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -c -o $(WAMR_INVOKE_OBJ_ARM64) $(WAMR_INVOKE_SRC_ARM64)
+	$(call cosmo_invoke,aarch64,$(WAMR_INVOKE_SRC_ARM64),$(WAMR_INVOKE_OBJ_ARM64))
+else ifneq ($(WAMR_COSMO_ARCH),)
+	$(call cosmo_invoke,$(WAMR_COSMO_ARCH),$<,$@)
 else
 	$(CC) $(WAMR_CFLAGS) $(WAMR_INVOKE_FLAGS) -c -o $@ $<
 endif
@@ -4377,6 +4457,12 @@ check-vendor-hardening:
 check-keel-flags-selftest:
 	sh tests/check_keel_flag_propagation_selftest.sh
 
+# Compiler-flag probes (hl_cc_accepts: LTO, CFI) judge the object the compiler
+# writes, not its exit status: cosmocc under MSYS2 exits 0 for anything. Fake
+# compilers, no toolchain needed. See the script header.
+check-cc-probe:
+	sh tests/check_cc_probe.sh
+
 # Site-consistency gate: the marketing site (site/index.html) advertises the
 # current CHANGELOG version (JSON-LD + data-hull-version markers) and keeps its
 # Linux/macOS/Windows install tabs + the Windows installer. See the script.
@@ -4432,7 +4518,7 @@ check-invariants-selftest:                  ## prove each invariant rule bites o
 check-tla:                                  ## model-check docs/design/tla (models clean, mutants caught)
 	@sh scripts/check_tla.sh
 
-lint: lint-lua lint-js check-sdk-headers check-docs-integrity check-no-emdash check-no-milestone-narration check-site-consistency check-keel-flags check-vendor-hardening check-cosmo-fat-repair check-dry-run-inert check-module-deps check-invariants
+lint: lint-lua lint-js check-sdk-headers check-docs-integrity check-no-emdash check-no-milestone-narration check-site-consistency check-keel-flags check-cc-probe check-vendor-hardening check-cosmo-fat-repair check-dry-run-inert check-module-deps check-invariants
 
 # ── API documentation (two-tier: source comments + generated HTML) ──
 #

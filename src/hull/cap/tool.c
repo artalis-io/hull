@@ -44,48 +44,40 @@ void hl_tool_unveil_init(HlToolUnveilCtx *ctx)
     memset(ctx, 0, sizeof(*ctx));
 }
 
+static int tool_canonical_path(const char *path, char out[PATH_MAX]);
+
 int hl_tool_unveil_add(HlToolUnveilCtx *ctx, const char *path, const char *perms)
 {
     if (!ctx || !path || !perms) return -1;
     if (ctx->sealed) return -1;
     if (ctx->count >= HL_TOOL_MAX_UNVEILED) return -1;
 
-    /* Resolve to absolute path if possible */
-    char resolved[PATH_MAX];
-    const char *use_path = path;
-    int resolved_differs = 0;
-    if (realpath(path, resolved) != NULL) {
-        if (strcmp(resolved, path) != 0)
-            resolved_differs = 1;
-        use_path = resolved;
-    }
+    /* A grant is stored in exactly the form hl_tool_unveil_check compares
+     * against: the canonical path from the same function (realpath when it
+     * exists, else its nearest existing ancestor's realpath plus a tail with
+     * no "." / ".." / symlink). A grant that cannot be canonicalised is not
+     * stored, so it permits nothing.
+     *
+     * This used to store realpath() when the grant existed and the RAW
+     * spelling when it did not, plus the raw spelling beside a resolved one.
+     * A missing grant's raw spelling then never matched a checked path below
+     * it whenever the existing ancestor resolved to another spelling: the
+     * check canonicalises through that ancestor (/tmp -> /private/tmp on
+     * macOS; under cosmocc 5.x on Windows "/" -> "/C", so a missing "/tmp"
+     * grant - C:\tmp - denied "/tmp/foo", which is "/C/tmp/foo"). And a raw
+     * spelling naming a symlink would match its own path again once the link
+     * was replaced by a directory, a location the grant never resolved to. */
+    char canon[PATH_MAX];
+    if (tool_canonical_path(path, canon) != 0) return -1;
 
-    /* Store the resolved copy */
-    char *dup = strdup(use_path);
+    char *dup = strdup(canon);
     if (!dup) return -1;
-
     char *perms_dup = strdup(perms);
     if (!perms_dup) { free(dup); return -1; }
 
     ctx->entries[ctx->count].path = dup;
     ctx->entries[ctx->count].perms = perms_dup;
     ctx->count++;
-
-    /* If resolved path differs (e.g. /tmp → /private/tmp on macOS),
-     * also store the original path for prefix matching */
-    if (resolved_differs && ctx->count < HL_TOOL_MAX_UNVEILED) {
-        char *dup_orig = strdup(path);
-        char *perms_dup2 = strdup(perms);
-        if (dup_orig && perms_dup2) {
-            ctx->entries[ctx->count].path = dup_orig;
-            ctx->entries[ctx->count].perms = perms_dup2;
-            ctx->count++;
-        } else {
-            free(dup_orig);
-            free(perms_dup2);
-        }
-    }
-
     return 0;
 }
 
@@ -829,13 +821,31 @@ static const char **build_shell_argv(const char *shell, const char *driver,
          * it as a child (as §0.6's working recipe did) keeps busybox as the
          * parent + the pipes intact. The sh exit code is the driver's (last
          * command), so the return still propagates. */
-        argv[i++] = "D=$(printf '%s' \"$1\" | tr '\\\\' /); mkdir -p \"$D\"; "
+        /* `unset _COSMO_FDS_V2 _COSMO_FDS` first: a cosmocc 5.x parent (this
+         * hull) hands its child its fd table in _COSMO_FDS_V2, busybox is not a
+         * cosmo program and passes it on, and the driver's mktemper - a cosmo
+         * APE - then trusts the stale table and writes to hull's stdout instead
+         * of busybox's $(...) pipe: out2=$(mktemper) came back empty and every
+         * fat compile failed ("can't create : nonexistent directory"). 4.0.2
+         * parents were not affected. Measured on Windows 11, both mktemper
+         * versions.
+         * Upstream: jart/cosmopolitan#1559. Scope: a cosmo hull on a Windows
+         * host running the cosmocc driver through busybox (the only route to
+         * here, hl_tool_cosmo_shell); the two variables mean nothing to the
+         * native busybox, so unsetting them has no other effect. Remove when a
+         * cosmocc release (as the Makefile pins it) passes the issue's repro -
+         * a spawner built with that cosmocc, busybox sh -c, and a cosmo APE in
+         * $(...) captures the APE's output - and the Windows source build's
+         * "builds + runs an app" job and the cosmocc Windows E2E's `hull build`
+         * steps pass without the unset. */
+        argv[i++] = "unset _COSMO_FDS_V2 _COSMO_FDS; "
+                    "D=$(printf '%s' \"$1\" | tr '\\\\' /); mkdir -p \"$D\"; "
                     "export TMPDIR=\"$D\" TMP=\"$D\" TEMP=\"$D\"; shift; "
                     "\"$0\" \"$@\"";
         argv[i++] = driver;
         argv[i++] = tmpdir;
     } else {
-        argv[i++] = "\"$0\" \"$@\"";
+        argv[i++] = "unset _COSMO_FDS_V2 _COSMO_FDS; \"$0\" \"$@\"";
         argv[i++] = driver;
     }
     for (size_t j = 0; j < nargs; j++) argv[i++] = args[j];

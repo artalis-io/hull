@@ -42,6 +42,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include "test_tmpdir.h"
 
 /* ── Fixture: per-test sandbox under /tmp ───────────────────────────── */
@@ -791,6 +792,89 @@ UTEST_F(tools_fixture, lookup_finds_a_tool_on_a_host_shaped_path) {
      * stays POSIX-shaped on every host - these paths get printed (hull doctor,
      * hull tools list) and a mixed `.../pathdir\wamrc` reads like a bug. */
     ASSERT_TRUE(strstr(out, "pathdir/wamrc") != NULL);
+}
+
+/* -- Staging debris and concurrent installs (#1375) -- */
+
+/* A second installer, alive until released; reports its identity token. */
+static pid_t staging_owner(char tok[HL_PROC_ID_TOKEN_MAX], int *release_fd)
+{
+    int up[2], down[2];
+    if (pipe(up) != 0 || pipe(down) != 0) return -1;
+    pid_t c = fork();
+    if (c < 0) return -1;
+    if (c == 0) {
+        close(up[0]); close(down[1]);
+        HlProcId me; char t[HL_PROC_ID_TOKEN_MAX];
+        hl_proc_id_self(&me);
+        hl_proc_id_format(&me, t, sizeof t);
+        ssize_t w = write(up[1], t, sizeof t); (void)w;
+        char b; ssize_t r = read(down[0], &b, 1); (void)r;
+        _exit(0);
+    }
+    close(up[1]); close(down[0]);
+    ssize_t r = read(up[0], tok, HL_PROC_ID_TOKEN_MAX);
+    close(up[0]);
+    *release_fd = down[1];
+    return r == HL_PROC_ID_TOKEN_MAX ? c : -1;
+}
+
+UTEST(tools_staging, a_concurrent_installs_staging_is_kept_until_it_is_gone)
+{
+    char name[256], tok[HL_PROC_ID_TOKEN_MAX];
+    int rel = -1;
+    pid_t c = staging_owner(tok, &rel);
+    ASSERT_GT(c, 0);
+    snprintf(name, sizeof name, "zig.tmp.%s", tok);
+    EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", name));   /* running */
+    snprintf(name, sizeof name, "zig.old.%s", tok);
+    EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", name));
+    close(rel);
+    int st = 0;
+    ASSERT_EQ(c, waitpid(c, &st, 0));
+    snprintf(name, sizeof name, "zig.tmp.%s", tok);
+    EXPECT_EQ(1, hl_tools_staging_owner_gone("zig", name));   /* gone */
+    snprintf(name, sizeof name, "zig.old.%s", tok);
+    EXPECT_EQ(1, hl_tools_staging_owner_gone("zig", name));
+}
+
+UTEST(tools_staging, own_unknown_and_unrelated_names_are_never_removed)
+{
+    HlProcId self; char tok[HL_PROC_ID_TOKEN_MAX], name[256];
+    ASSERT_EQ(0, hl_proc_id_self(&self));
+    ASSERT_EQ(0, hl_proc_id_format(&self, tok, sizeof tok));
+    snprintf(name, sizeof name, "zig.tmp.%s", tok);
+    EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", name));   /* this process */
+    snprintf(name, sizeof name, "zig.tmp.%ld", (long)getpid());
+    EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", name));   /* legacy, live */
+    /* A reused id (same pid, another start) is another process: gone. */
+    if (self.start != 0) {
+        HlProcId other = self; other.start++;
+        ASSERT_EQ(0, hl_proc_id_format(&other, tok, sizeof tok));
+        snprintf(name, sizeof name, "zig.tmp.%s", tok);
+        /* our pid, another start: an earlier process that had our pid */
+        EXPECT_EQ(1, hl_tools_staging_owner_gone("zig", name));
+    }
+    EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", "zig"));
+    EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", "zig.tmp."));
+    EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", "zig.bak.1-2-3"));
+    EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", "other.tmp.1-2-3"));
+    EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", "zig.tmp.1-2-3-junk"));
+    EXPECT_EQ(0, hl_tools_staging_owner_gone("zig", "zig.tmp.x"));
+}
+
+UTEST(tools_staging, a_legacy_bare_pid_name_is_removed_only_where_dead_is_provable)
+{
+    char tok[HL_PROC_ID_TOKEN_MAX], name[256];
+    int rel = -1;
+    pid_t c = staging_owner(tok, &rel);
+    ASSERT_GT(c, 0);
+    close(rel);
+    int st = 0;
+    ASSERT_EQ(c, waitpid(c, &st, 0));
+    snprintf(name, sizeof name, "zig.tmp.%ld", (long)c);
+    /* Windows: a bare pid may be a Cosmopolitan or a Win32 id - kept. */
+    EXPECT_EQ(hl_host_is_windows() ? 0 : 1, hl_tools_staging_owner_gone("zig", name));
 }
 
 UTEST_MAIN()

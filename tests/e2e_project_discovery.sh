@@ -579,7 +579,29 @@ PY
 NHOME="$TMP/nonce_home"
 NONCE=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 mkdir -p "$NHOME/.hull/dev-sessions"
+# The record names its supervisor by process identity (#1375): "<pid>-<native
+# pid>-<start>", the start time as hl_proc_id_self reads it (Linux: /proc stat
+# field 22; macOS: kinfo_proc p_starttime in microseconds).
+proc_token() {
+    python3 - "$1" <<'PY'
+import sys, ctypes, ctypes.util, struct
+pid = int(sys.argv[1])
+if sys.platform.startswith("linux"):
+    st = open("/proc/%d/stat" % pid).read()
+    start = int(st[st.rindex(")") + 2:].split()[19])
+else:
+    libc = ctypes.CDLL(ctypes.util.find_library("c"))
+    mib = (ctypes.c_int * 4)(1, 14, 1, pid)          # CTL_KERN KERN_PROC KERN_PROC_PID
+    buf = ctypes.create_string_buffer(1024); ln = ctypes.c_size_t(1024)
+    assert libc.sysctl(mib, 4, buf, ctypes.byref(ln), None, 0) == 0 and ln.value > 0
+    sec, usec = struct.unpack_from("<qi", buf.raw, 0)  # p_un.__p_starttime
+    start = sec * 1000000 + usec
+print("%d-%d-%d" % (pid, pid, start))
+PY
+}
+# A nonce-only record (the format before #1375) names no identity: refused.
 printf '%s' "$NONCE" > "$NHOME/.hull/dev-sessions/$$"
+printf '%s\n%s\n' "$NONCE" "$(proc_token $$)" > "$TMP/session_rec"
 printf 'port=1 pid=1 started_at=1' > "$TMP/devc"
 DMAC=$(hull_mac "$NONCE" dev.json "$MAL" "$$" "$TMP/devc")
 printf '{"port":1,"pid":1,"session_pid":%s,"started_at":1,"mac":"%s"}\n' "$$" "$DMAC" > "$MAL/.hull/dev.json"
@@ -591,6 +613,9 @@ put_generation() {
 }
 DOC7=$(printf '{"schema_version":1,"source":"dev","generation":7,"session_pid":%s,"declarations":[]}' "$$")
 put_generation "$DOC7" "$NONCE"
+OUTM6L=$(HOME="$NHOME" "$HULL" agent inspect "$MAL" 2>/dev/null)
+assert_py "nonce-only (pre-identity) session record -> standalone" "$OUTM6L" 'd["source"]=="standalone"'
+cp "$TMP/session_rec" "$NHOME/.hull/dev-sessions/$$"
 OUTM6B=$(HOME="$NHOME" "$HULL" agent inspect "$MAL" 2>/dev/null)
 assert_py "MAC'd generation + MAC'd dev.json + live PID IS served (source=dev)" "$OUTM6B" \
     'd["source"]=="dev" and d["generation"]==7 and "session_mac" not in d'

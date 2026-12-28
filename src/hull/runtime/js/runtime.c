@@ -23,9 +23,6 @@
 #ifdef HL_ENABLE_URL_SEARCH_PARAMS
 #include "web_install.h"
 #endif
-#ifdef HL_ENABLE_BLOB
-#include "blob_install.h"
-#endif
 #ifdef HL_ENABLE_EVENT_TARGET
 #include "event_target_install.h"
 #endif
@@ -43,6 +40,9 @@
 #endif
 #ifdef HL_ENABLE_QUEUING_STRATEGIES
 #include "queuing_strategies_install.h"
+#endif
+#ifdef HL_ENABLE_BLOB
+#include "blob_install.h"
 #endif
 #include "mod_buffer.h"   /* hl_js_blob_release */
 

@@ -59,8 +59,10 @@ typedef HlBlobStoreCleanupOpts HlBlobCleanupOpts;
 /**
  * @brief Initialize a blob store rooted at `dir` (manifest-gated).
  *
- * Identical semantics to the legacy entry point: validates `dir`
- * against `fs.write` via `hl_cap_fs_validate`, resolves to an
+ * Identical semantics to the legacy entry point: checks `dir` with
+ * `hl_cap_fs_validate` (traversal, symlinks) and against the `fs.write`
+ * grants (`blob_dir_granted`), refuses a root that runs through a
+ * symbolic link, resolves to an
  * absolute path under `fs_cfg->base_dir`, then opens the store via
  * `hl_blob_store_open`.
  */

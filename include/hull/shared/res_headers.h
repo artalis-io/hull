@@ -7,6 +7,47 @@
  * buffer, which holds lines appended as "Name: value\r\n" by
  * kl_http_response_header.
  *
+ * ── TEMPORARY WORKAROUND: direct edits of Keel's header lines ───────────
+ *
+ * Keel (through 4.0.0) has no public call that removes a response header or
+ * resets / restores the header block. Hull needs both: a body call drops the
+ * Content-Encoding and Vary a previous gzipped body left
+ * (hl_res_body_reencode), Hull's default Content-Type is replaced
+ * (hl_res_header_remove), and a failed entry's error answer restores the
+ * headers earlier middleware set (hl_res_error_reset_keep). These helpers
+ * therefore write hdr_buf / hdr_len directly. This is NOT a supported Keel
+ * integration technique: Keel keeps private bookkeeping about those lines
+ * (hdr_derived, the lines a body setter derived), which a direct edit does
+ * not update. Keel targets an additive public header removal / replacement
+ * API for 4.0.1; once Hull pins it, these edits are replaced by it and this
+ * block goes.
+ *
+ * Until then the edits are safe only because of the order in which Hull calls
+ * Keel, which every caller keeps:
+ *
+ *   1. A line a Keel body setter derived (Content-Encoding, Keel's
+ *      "Vary: Accept-Encoding") is removed by hand, and the whole block is
+ *      replaced, only by an operation that then sets a new body
+ *      (kl_http_response_body_copy / _borrow / _compress). The body setter
+ *      recomputes the derived lines and clears the stale bits. Between the
+ *      edit and the body setter only Hull's own Keel calls run - the status,
+ *      and the Content-Type an error answer adds - and no app code. While a
+ *      bit is stale Keel refuses an application Content-Encoding, and (from
+ *      Keel 4.0, with its 64-field bound) its application-field count reads
+ *      low by one per stale bit.
+ *   2. Hull's default Content-Type is an application line (added with
+ *      kl_http_response_header), never derived, so removing it leaves no
+ *      stale bit and may be followed by any Keel header call.
+ *   3. The one break in rule 1: when the body setter itself fails (out of
+ *      memory) the binding raises, and app code that catches it runs with
+ *      the stale bits until the next body call or the error answer: an app
+ *      Content-Encoding is refused and (Keel 4.0) one extra header per stale
+ *      bit is allowed - bounded, and no Keel state is corrupted.
+ *
+ * A new direct edit must keep this order or wait for Keel's API. Direct writes
+ * of a response's header lines, and any read of hdr_derived, are confined to
+ * this file by the invariant lint (INV-19, docs/invariants/README.md).
+ *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
@@ -77,8 +118,8 @@ static inline void hl_res_header_remove(KlHttpResponse *res, const char *name)
 /* Keel (f97bcc95) tracks which header lines a body setter derived
  * (hdr_derived). This removes lines by hand, so a removed derived line's bit
  * stays set until the Keel body setter that every caller runs next
- * (kl_http_response_body_copy / _borrow / _compress) clears it; nothing reads
- * the bits in between. An app-set Content-Encoding is not derived, so Keel
+ * (kl_http_response_body_copy / _borrow / _compress) clears it (rule 1 of
+ * the workaround block at the top of this file). An app-set Content-Encoding is not derived, so Keel
  * would keep it: removing it here is still needed.
  *
  * Called by res.json / html / text before they store (and maybe gzip) a body:

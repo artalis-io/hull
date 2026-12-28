@@ -95,11 +95,32 @@ static int raise_at_hook(int point)
     return 1;
 }
 
+/* Every signal these cases send starts at its default action and unblocked
+ * in the reader, whatever the test binary inherited: read_secret leaves a
+ * signal its caller ignores alone (by design), so under `nohup` (SIGHUP
+ * ignored) or a launcher that ignores SIGINT / SIGTERM the cases tested
+ * nothing and failed. */
+static void reset_signals(void)
+{
+    static const int sigs[] = {
+        SIGALRM, SIGHUP, SIGINT, SIGPIPE, SIGQUIT, SIGTERM,
+        SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT,
+    };
+    sigset_t set;
+    sigemptyset(&set);
+    for (size_t i = 0; i < sizeof sigs / sizeof sigs[0]; i++) {
+        (void)signal(sigs[i], SIG_DFL);
+        sigaddset(&set, sigs[i]);
+    }
+    (void)sigprocmask(SIG_UNBLOCK, &set, NULL);
+}
+
 /* The reader: one secret; exits 0 when it is "abc", 2 otherwise. With
  * @p main_signal, main_signal is installed first (and the read has no stop
  * callback, as a synchronous stretch would not see one). */
 static void child_read(int main_signal)
 {
+    reset_signals();
     struct rlimit no_core = { 0, 0 };
     (void)setrlimit(RLIMIT_CORE, &no_core);
     if (main_signal) {

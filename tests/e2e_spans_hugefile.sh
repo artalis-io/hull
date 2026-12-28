@@ -31,7 +31,14 @@ for w in "$ROOT/build/wamrc" "$ROOT/build/wamrc-build/wamrc" "$(command -v wamrc
     [ -n "$w" ] && [ -x "$w" ] && { WAMRC="$w"; break; }
 done
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"; PID=""
+# The server under test is stopped on every exit path (a failure, an
+# interrupt), not only after its checks.
+stop_server() {
+    if [ -n "$PID" ]; then kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null || true; PID=""; fi
+}
+trap 'stop_server; rm -rf "$TMP"' EXIT
+trap 'exit 1' INT TERM
 cp -r "$ROOT/tests/fixtures/spans_huge" "$TMP/app"
 
 if ! command -v python3 >/dev/null 2>&1; then skip "python3 absent"; echo "spans-hugefile: 0 passed, 0 failed (skipped)"; exit 0; fi
@@ -79,7 +86,7 @@ INSUF2="ret=3;filled=2;names=big0,big1;foffs=4294967299,4563402757;first=42;end=
 check() {  # label, workdir, launch argv...
     label="$1"; workdir="$2"; shift 2
     PORT=$((19500 + $$ % 300))
-    ( cd "$workdir" && "$@" -p "$PORT" -l debug ) >"$TMP/srv.log" 2>&1 &
+    ( cd "$workdir" && exec "$@" -p "$PORT" -l debug ) >"$TMP/srv.log" 2>&1 &
     PID=$!; sleep 2
     if ! kill -0 $PID 2>/dev/null; then fail "$label: server start"; cat "$TMP/srv.log"; return; fi
     c3=$(curl -s --max-time 6 "http://127.0.0.1:$PORT/meta?cap=3")
@@ -93,7 +100,7 @@ check() {  # label, workdir, launch argv...
     argc=$(curl -s --max-time 6 "http://127.0.0.1:$PORT/meta?cap=17")
     is_aot=0
     grep -qE "cached module 'spanmeta' \(abi=[0-9]+, aot=1" "$TMP/srv.log" && is_aot=1
-    kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
+    stop_server
     [ "$c3" = "$EXACT3" ] \
         && pass "$label: 3 distinct >4GiB windows, each exact 64-bit foffset (order) + first/end/one-past/straddle reads" \
         || fail "$label: cap3 (got: $c3)"

@@ -31,7 +31,14 @@ for w in "$ROOT/build/wamrc" "$ROOT/build/wamrc-build/wamrc" "$(command -v wamrc
     [ -n "$w" ] && [ -x "$w" ] && { WAMRC="$w"; break; }
 done
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"; PID=""
+# The server under test is stopped on every exit path (a failure, an
+# interrupt), not only after its checks.
+stop_server() {
+    if [ -n "$PID" ]; then kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null || true; PID=""; fi
+}
+trap 'stop_server; rm -rf "$TMP"' EXIT
+trap 'exit 1' INT TERM
 mkdir -p "$TMP/app/compute"
 cp "$ROOT/tests/fixtures/compute/echo64.wasm"     "$TMP/app/compute/echo64.wasm"
 cp "$ROOT/tests/fixtures/compute/spanread64.wasm" "$TMP/app/compute/spanread64.wasm"
@@ -83,14 +90,14 @@ printf '%s' "$build_out" | grep -qE "AOT compute/spanread64.wasm.*memory64" \
     && pass "hull build AOT-compiled spanread64 (memory64)" || fail "no mem64 AOT for spanread64"
 
 PORT=$((19910 + $$ % 300))
-( cd "$TMP/app" && "$BIN" -p "$PORT" -l debug >"$TMP/srv.log" 2>&1 ) &
+( cd "$TMP/app" && exec "$BIN" -p "$PORT" -l debug >"$TMP/srv.log" 2>&1 ) &
 PID=$!; sleep 2
 if ! kill -0 $PID 2>/dev/null; then
     fail "app binary failed to start"; cat "$TMP/srv.log"
 else
     echo_r=$(curl -s --max-time 6 "http://127.0.0.1:$PORT/echo")
     span=$(curl -s --max-time 6 "http://127.0.0.1:$PORT/span")
-    kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
+    stop_server
     # Both modules loaded as AOT + Memory64 (not an interpreter fallback).
     grep -qE "cached module 'echo64' \(abi=[0-9]+, aot=1, mem64=1" "$TMP/srv.log" \
         && pass "echo64 loaded as AOT + Memory64 (aot=1, mem64=1)" \
