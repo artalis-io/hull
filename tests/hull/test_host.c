@@ -1441,9 +1441,12 @@ UTEST(host, path_is_root_is_only_slash_off_windows)
     hl_host_test_force_windows(-1);
 }
 
-/* hl_host_path_too_broad's root test before #1375, verbatim. */
+/* hl_host_path_too_broad's root test before #1375, verbatim but for the
+ * empty-string guard: it ran only on a realpath answer, never "", and read
+ * rp[1] unconditionally (ASan: past the end of ""). */
 static int old_too_broad_root(const char *rp, int windows)
 {
+    if (!rp[0]) return 0;
     if (strcmp(rp, "/") == 0) return 1;
     if (windows) {
         int letter = (rp[1] >= 'A' && rp[1] <= 'Z') || (rp[1] >= 'a' && rp[1] <= 'z');
