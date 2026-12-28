@@ -374,7 +374,7 @@ The app's declared first-party module surface plus the build's capability matrix
 
 #### `hull agent validate <file>`
 
-Parse one Lua/JS file in isolation. Faster than `hull dev` + `hull agent errors` for iterative editing.
+Parse one Lua, JS or TypeScript (`.ts` / `.mts`) file in isolation, without running it. Faster than `hull dev` + `hull agent errors` for iterative editing. Imports are not followed: each resolves to an empty module, so a file's syntax is checked, not its imports' exports. TypeScript is erased by the same frontend as `hull agent inspect` (lines and columns unchanged), then checked as JavaScript; a construct the erasure refuses (an `enum`) fails with its position (`app.ts:3:1: ts.unsupported: ...`).
 
 ```json
 {"file":"app.lua","runtime":"lua","ok":true,"findings":[{"severity":"high","pattern":"loadstring(","message":"loadstring is removed in the Lua sandbox","line":42}]}

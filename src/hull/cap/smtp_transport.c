@@ -371,8 +371,15 @@ static void tp_tls_drive_handshake(HlSmtpTransport *t);
 static int stream_watch_set(HlSmtpTransport *t, KlEventMask mask)
 {
     if (!t->stream_ws.armed) {
-        if (kl_watcher_add(&t->ev, t->fd, mask, tp_read_watcher, t) != 0)
+        if (kl_watcher_add(&t->ev, t->fd, mask, tp_read_watcher, t) != 0) {
+            /* Keel f97bcc95 (interim): a failed add of an fd not yet watched can
+             * leave a kqueue READ filter tagged with Keel's freed node (never this
+             * user_data); only closing the fd removes it, so the fd is closed or the
+             * owner failed promptly. The del is a no-op there today; kept, it is
+             * what detaches once Keel's correction makes failed adds clean. */
+            kl_watcher_del(&t->ev, t->fd);
             return -1;
+        }
         t->stream_ws.armed = 1;
         t->stream_ws.mask  = mask;
         return 0;
@@ -598,8 +605,15 @@ static int tp_tls_begin_handshake(HlSmtpTransport *t, const char *host, void *tl
      * (the ClientHello is never pulled into a plaintext buffer). Client writes
      * ClientHello first, so arm WRITE; the drive loop re-arms per WANT_*. */
     stream_watch_clear(t);
-    if (kl_watcher_add(&t->ev, t->fd, KL_EVENT_WRITE, tp_tls_handshake_watcher, t) != 0)
+    if (kl_watcher_add(&t->ev, t->fd, KL_EVENT_WRITE, tp_tls_handshake_watcher, t) != 0) {
+        /* Keel f97bcc95 (interim): a failed add of an fd not yet watched can
+         * leave a kqueue READ filter tagged with Keel's freed node (never this
+         * user_data); only closing the fd removes it, so the fd is closed or the
+         * owner failed promptly. The del is a no-op there today; kept, it is
+         * what detaches once Keel's correction makes failed adds clean. */
+        kl_watcher_del(&t->ev, t->fd);
         return -1;
+    }
     t->hs_watch_armed = 1;
     return 0;
 }
@@ -733,6 +747,12 @@ static int co_start_attempt(void *ctx, int idx, int *out_err)
         return -1;   /* hard local failure: advance to the next address */
     }
     if (kl_watcher_add(&t->ev, fd, KL_EVENT_WRITE, co_connect_watcher, t) != 0) {
+        /* Keel f97bcc95 (interim): a failed add of an fd not yet watched can
+         * leave a kqueue READ filter tagged with Keel's freed node (never this
+         * user_data); only closing the fd removes it, so the fd is closed or the
+         * owner failed promptly. The del is a no-op there today; kept, it is
+         * what detaches once Keel's correction makes failed adds clean. */
+        kl_watcher_del(&t->ev, fd);
         sp_close(fd);
         *out_err = (int)KL_ERR_CONNECT;
         return -1;

@@ -79,7 +79,11 @@ const registry = lines.map((l) => JSON.parse(l).module.replace(/:/g, "/"));
 const names = registry.map(lit).join(" | ");
 out.push("// Hull.ModuleName: the registry's modules, no more and no fewer.");
 out.push(`type Registry = ${names};`);
+// These standard Web profiles add Lua semantic modules only when enabled.
+// Keep every other declared name equal to the live registry in all builds.
+out.push('type ConditionalWebModule = "hull/abort" | "hull/dom_exception";');
+out.push("export const cn: [Exclude<ConditionalWebModule, Hull.ModuleName>] extends [never] ? true : Exclude<ConditionalWebModule, Hull.ModuleName> = true; // a conditional Web module lacks a declaration");
 out.push("export const mn: [Exclude<Registry, Hull.ModuleName>] extends [never] ? true : Exclude<Registry, Hull.ModuleName> = true; // a registry module Hull.ModuleName lacks");
-out.push("export const en: [Exclude<Hull.ModuleName, Registry>] extends [never] ? true : Exclude<Hull.ModuleName, Registry> = true; // a Hull.ModuleName the registry lacks");
+out.push("export const en: [Exclude<Hull.ModuleName, Registry | ConditionalWebModule>] extends [never] ? true : Exclude<Hull.ModuleName, Registry | ConditionalWebModule> = true; // a Hull.ModuleName the registry lacks");
 writeFileSync(outPath, out.join("\n") + "\n");
 console.log(`drift.mjs: ${modules} modules, ${n} assertions -> ${outPath}`);

@@ -775,7 +775,7 @@ static void sha_hex(const void *data, size_t len, char out[65])
 /* The embedded app of a non-trivial build: a Lua entry ("./app", .lua
  * stripped), a JS module and a JSON file ("./" kept), and templates /
  * static / migrations / compute (wasm + AOT) / shaders under their BARE
- * app-relative names - exactly as build.lua's generate_app_registry names
+ * app-relative names - exactly as build.lua's collect_app_entries names
  * them. Sorted in strcmp order (HlVfs binary search). */
 static const char E_APP[]  = "app.get('/', function() end)\n";
 static const char E_JSON[] = "{\"a\":1}\n";

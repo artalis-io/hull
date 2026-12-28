@@ -21,6 +21,15 @@
 #include "hull/cap/types.h"   /* HlKV for worker dispatch op */
 #include "hull/shared/offheap.h"   /* HlOffheapHold */
 #include "hull/limits/core.h" /* HL_WORKER_ERR_SIZE */
+
+/* INV-19: the Lua twins of hl_js_async_track & co (runtime/js/internal.h). */
+struct HlAsyncCtx;
+struct HlAsyncTeardown;
+void hl_lua_async_track(HlLua *lua, struct HlAsyncCtx *actx);
+void hl_lua_teardown_link(HlLua *lua, struct HlAsyncTeardown *node);
+void hl_lua_teardown_link_unowned(HlLua *lua, struct HlAsyncTeardown *node);
+struct HlReqLife;
+void hl_lua_req_commit_hangup(HlLua *lua, struct HlReqLife *life);
 #include "lua.h"
 #include <sh_arena.h>
 
@@ -440,5 +449,19 @@ static inline int hl_lua_source_is_stdlib(const char *source)
      * this is the second line behind them. */
     return strchr(source, '/') == NULL && strchr(source, '\\') == NULL;
 }
+
+/* Keel 4.0 request owner integration for an open native response stream. */
+struct HlReqLife;
+struct KlHttpConn;
+struct KlHttpRequest;
+int hl_lua_hold_open(HlLua *lua, struct KlHttpConn *conn,
+                     struct KlHttpRequest *req, struct HlReqLife *life);
+int hl_lua_hold_commit(HlLua *lua, struct HlReqLife *life, int clean);
+void hl_lua_hold_frame_end(HlLua *lua, struct HlReqLife *life);
+int hl_lua_run_end_holder(HlLua *lua, struct HlReqLife *life, int ok);
+struct HlVmtHttp;
+int hl_lua_vmt_abandoned(HlLua *lua, struct HlReqLife *life,
+                         const struct HlVmtHttp *http);
+int hl_lua_res_stream_finish(struct HlReqLife *life, int ok);
 
 #endif /* HL_RUNTIME_LUA_INTERNAL_H */

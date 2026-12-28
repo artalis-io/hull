@@ -132,7 +132,7 @@ static int host_allowed(const HlManifestDbDynamic *policy, const char *host,
 /* 1 when any component of @p abs below its first @p base_len bytes (the app
  * directory) is a symbolic link, or the leaf or one of its SQLite sidecars
  * (-wal / -shm / -journal) is a link or not a regular file. hl_cap_fs_validate
- * only checks that the realpath stays inside the app directory and the fs.write
+ * admits an in-root link that resolves inside the app directory and the fs.write
  * policy is matched lexically, but SQLite opens the absolute path FOLLOWING
  * links, so a planted `data/x.db -> ../private/ref.db` opened a file fs.write
  * would have re-rooted or refused (audit 29). A component that does not exist

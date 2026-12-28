@@ -182,7 +182,9 @@ static int js_wire_register(KlHttpRouter *router, KlHttpServer *server,
 {
     switch (kind) {
     case JS_WIRE_ROUTE:
-        if (r->multipart_config)
+        if (r->multipart_config) {
+            /* Recorded for serve.c's check against the server body limit. */
+            hl_cap_multipart_note_route(r->multipart_config);
             return router
                 ? kl_http_router_add_streaming_async(router, r->method, r->pattern,
                                                      hl_js_keel_handler, r,
@@ -191,6 +193,7 @@ static int js_wire_register(KlHttpRouter *router, KlHttpServer *server,
                 : kl_http_server_route_streaming_async(server, r->method, r->pattern,
                                                        hl_js_keel_handler, r,
                                                        hl_js_multipart_factory);
+        }
         return router
             ? kl_http_router_add(router, r->method, r->pattern,
                                  hl_js_keel_handler, r, NULL)
@@ -752,7 +755,7 @@ int hl_js_wire_routes_server(HlJS *js, KlHttpServer *server,
                         rc = -1;
                     } else if (kl_http_server_route(server, "GET", sse_route->path,
                                                     hl_js_sse_handler, sse_route,
-                                                    NULL) != 0) {
+                                                    hl_cap_body_refuse_factory) != 0) {
                         rc = -1;
                     }
                 }

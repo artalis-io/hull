@@ -264,6 +264,12 @@ int hl_main_signal_install(HlAsyncBackendCtx *loop, HlRuntime *rt, int grace_ms)
 
     if (pipe_ensure() != 0) return -1;
     pipe_drain();
+    /* Keel f97bcc95 (interim): a failed kqueue add can leave a READ filter
+     * on the pipe that only closing it removes. The pipe is not closed here:
+     * a handler an earlier install left chained reads g_pipe_w with no lock,
+     * so a close could send its byte to a reused fd. Known limit: after a
+     * failed add (out of memory) a later signal makes that filter fire on
+     * every loop turn. */
     if (hl_async_backend()->watcher_add(loop, g_pipe_r, HL_ASYNC_READ,
                                         on_pipe_readable, NULL) != 0) {
         log_error("[hull:main] cannot watch the interrupt pipe");

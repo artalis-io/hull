@@ -169,6 +169,8 @@ static int lua_wire_register(KlHttpRouter *router, KlHttpServer *server,
     switch (kind) {
     case LUA_WIRE_ROUTE:
         if (r->multipart_config) {
+            /* Recorded for serve.c's check against the server body limit. */
+            hl_cap_multipart_note_route(r->multipart_config);
             /* streaming-async (v2.2.0+) - handler is invoked BEFORE leftover
              * body bytes are fed via on_data, so parser caps fire structured
              * 4xx responses even when the body fits in the first read. */
@@ -615,7 +617,7 @@ int hl_lua_wire_routes_server(HlLua *lua, KlHttpServer *server,
                         rc = -1;
                     } else if (kl_http_server_route(server, "GET", sse_route->path,
                                                     hl_lua_sse_handler, sse_route,
-                                                    NULL) != 0) {
+                                                    hl_cap_body_refuse_factory) != 0) {
                         rc = -1;
                     }
                 }

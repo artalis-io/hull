@@ -23,6 +23,7 @@ typedef struct HlLifecycleStats {
     long holds;          /* JS hold ops alive */
     long async_ctxs;     /* HlAsyncCtx alive */
     long stale_active;   /* an entry began with another request still active */
+    long streams;        /* res.stream() records alive (both runtimes) */
 } HlLifecycleStats;
 
 __attribute__((weak)) HlLifecycleStats hl_lifecycle;
@@ -42,8 +43,9 @@ static inline void hl_lifecycle_report_exit(void)
     const HlLifecycleStats *s = &hl_lifecycle;
     fprintf(stderr, "[hull:lifecycle] at exit: lives=%ld runs=%ld js_conts=%ld "
             "mp_conts=%ld lua_conts=%ld holds=%ld async_ctxs=%ld "
-            "unended=%ld\n", s->lives, s->runs, s->js_conts, s->mp_conts,
-            s->lua_conts, s->holds, s->async_ctxs, s->lives_made - s->lives_ended);
+            "unended=%ld streams=%ld\n", s->lives, s->runs, s->js_conts, s->mp_conts,
+            s->lua_conts, s->holds, s->async_ctxs, s->lives_made - s->lives_ended,
+            s->streams);
     fflush(stderr);
 }
 

@@ -12,6 +12,7 @@
 #include "hull/shared/build_plugin.h"   /* hl_build_plugin_fd */
 #include "hull/shared/child_channel.h"  /* hl_chan_self_exe */
 #include "hull/shared/dev_session.h"    /* HL_DEV_SESSION_ENV */
+#include "hull/shared/host.h"           /* hl_host_is_windows, hl_host_normalize_path */
 #include "hull/shared/term_escape.h"   /* hl_utf8_valid */
 #include "../utils/hex.h"
 #include "hull/vfs.h"
@@ -376,12 +377,29 @@ int hl_generation_apply(int verify_sig)
     return rc;
 }
 
+/* The directory the generation's temp file goes in: $TMPDIR when absolute,
+ * else /tmp. On Windows (a cosmo APE) a `C:/...` / `C:\...` value counts as
+ * absolute, and $TEMP / $TMP come before /tmp: since cosmocc 5.0 `/tmp` is the
+ * system drive's `\tmp`, which does not exist (4.0.2 mapped it to the Windows
+ * temp directory). */
+static const char *generation_tmp_dir(char *buf, size_t sz)
+{
+    static const char *const vars[] = { "TMPDIR", "TEMP", "TMP" };
+    size_t nv = hl_host_is_windows() ? 3 : 1;
+    for (size_t i = 0; i < nv; i++) {
+        const char *t = getenv(vars[i]);
+        if (t && hl_host_normalize_path(t, buf, sz) >= 0 && buf[0] == '/')
+            return buf;
+    }
+    return "/tmp";
+}
+
 int hl_generation_fd(const uint8_t *b, size_t len)
 {
-    const char *t = getenv("TMPDIR");
+    char dir[4096];
     char path[4096];
     int n = snprintf(path, sizeof path, "%s/hull-generation-XXXXXX",
-                     t && t[0] == '/' ? t : "/tmp");
+                     generation_tmp_dir(dir, sizeof dir));
     if (n < 0 || (size_t)n >= sizeof path) return -1;
     int fd = mkstemp(path);
     if (fd < 0) return -1;

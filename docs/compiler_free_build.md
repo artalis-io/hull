@@ -50,7 +50,7 @@ typedef struct {
 - All targets are **little-endian** (x86-64, aarch64). No big-endian
   path.
 
-Entry-name conventions (already implemented in `generate_app_registry`,
+Entry-name conventions (implemented in `build.lua`'s `collect_app_entries`,
 kept verbatim): Lua modules `./path` (no `.lua`), JS `./path.js`, JSON
 `./path.json`, `templates/…`, `static/…`, `migrations/…`, `compute/…`
 (`.wasm` + `.aot.<arch>`), `shaders/…`, plus the app signature. The
@@ -65,7 +65,7 @@ emitter does **not** decide names - Lua does - it only serializes.
               │  HlLinkerVtable (system-ld | lld | mold)                   │
               └────────────────────────────────────────────────────────────┘
                                         │
-  app tree ──► generate_app_registry ──►│ list of {entry_name, bytes}
+  app tree ──► collect_app_entries ───►│ list of {entry_name, bytes}
   (Lua, in tool VM: names only)         │
                                         ▼
                             tool.emit_app_registry(target, entries) ──► app_registry.o
@@ -81,7 +81,7 @@ emitter does **not** decide names - Lua does - it only serializes.
 
 Data flow, per `hull build`:
 
-1. **Gather** (Lua, unchanged): `generate_app_registry`'s file walk
+1. **Gather** (Lua): `collect_app_entries`'s file walk
    produces the ordered `{entry_name, file_bytes}` list. Instead of
    emitting C, it hands the list to the emitter.
 2. **Emit** (C): `tool.emit_app_registry(target, entries, out_path)`

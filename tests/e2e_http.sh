@@ -91,7 +91,14 @@ if [ ! -f "$KEEL_LIB" ]; then
     make -C "$KEEL_DIR" >/dev/null 2>&1
 fi
 
+# Keel refuses a TU that includes its headers without the configured
+# allocation alignment (mk/vendor/keel.mk does the same for make's rules).
+KEEL_ALLOC=$(make -s --no-print-directory -C "$KEEL_DIR" alloc-alignment CC="${CC:-cc}")
+KEEL_ALLOC_DEF=$(printf '%s\n' "$KEEL_ALLOC" | tr ' ' '\n' | sed -n 's/^KL_ALLOC_ALIGNMENT=//p')
+KEEL_ALLOC_DIR="$KEEL_DIR/$(printf '%s\n' "$KEEL_ALLOC" | awk 'END { print $NF }')"
+
 ${CC:-cc} -std=c11 -Wall -Wextra -O2 \
+    -I"$KEEL_ALLOC_DIR" -DKL_ALLOC_ALIGNMENT="$KEEL_ALLOC_DEF" \
     -I"$KEEL_DIR/include" \
     -o "$ECHO_BIN" \
     "$SRCDIR/tests/fixtures/http_echo_server.c" \

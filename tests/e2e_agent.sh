@@ -757,6 +757,64 @@ else
 fi
 rm -rf "$JS_APP"
 
+# ── agent validate: imports and TypeScript ───────────────────────────
+# A compile-only check resolved every import and had no module loader, so
+# every file with an import (every app) failed "could not load module"; and
+# .ts / .mts were refused as an unknown extension. Each import now resolves
+# to an empty module (the file is checked in isolation), and TypeScript is
+# erased by the same frontend as `hull agent inspect`, then compile-checked.
+
+echo ""
+echo "--- agent validate (imports, TypeScript) ---"
+VD=$(mktemp -d)
+mkdir -p "$VD/lib"
+cat > "$VD/app.js" <<'EOF'
+import { app } from "hull:app";
+import { greet } from "./lib/a.js";
+app.manifest({ modules: [] });
+app.main(() => { console.log(greet("x")); return 0; });
+EOF
+cat > "$VD/app.ts" <<'EOF'
+import { app } from "hull:app";
+import { greet } from "./lib/a.ts";
+interface Opts { name: string }
+const o: Opts = { name: "x" };
+app.manifest({ modules: [] });
+app.main((ctx): number => { console.log(greet(o.name)); return 0; });
+EOF
+printf 'export const y: string = "m";\n' > "$VD/m.mts"
+printf 'enum E { A }\nexport const x: number = 1;\n' > "$VD/enum.ts"
+printf 'export const x: number = ;\n' > "$VD/bad.ts"
+printf 'const f = (s: string): unknown => eval(s);\nexport { f };\n' > "$VD/evil.ts"
+OUT=$($HULL agent validate "$VD/app.js" 2>&1)
+case "$OUT" in
+*'"runtime":"js"'*)
+    check_contains "validate: a .js file with imports passes" "$OUT" '"ok":true'
+    OUT=$($HULL agent validate "$VD/app.ts" 2>&1)
+    case "$OUT" in
+    *'"runtime":"ts"'*)
+        check_contains "validate: a .ts app with imports and types passes" "$OUT" '"ok":true'
+        OUT=$($HULL agent validate "$VD/m.mts" 2>&1)
+        check_contains "validate: a .mts file passes" "$OUT" '"ok":true'
+        OUT=$($HULL agent validate "$VD/enum.ts" 2>&1)
+        check_contains "validate: an enum is refused with its position" "$OUT" 'enum.ts:1:1: ts.unsupported'
+        OUT=$($HULL agent validate "$VD/bad.ts" 2>&1)
+        check_contains "validate: a TypeScript syntax error fails" "$OUT" '"ok":false'
+        check_contains "validate: ... with its position in the .ts file" "$OUT" 'bad.ts:1:26'
+        OUT=$($HULL agent validate "$VD/evil.ts" 2>&1)
+        check_contains "validate: sandbox patterns are scanned in TypeScript" "$OUT" '"pattern":"eval("'
+        OUT=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hull_validate","arguments":{"file":"'"$VD/app.ts"'"}}}' |
+              $HULL mcp "$VD" 2>/dev/null)
+        check_contains "validate: MCP hull_validate takes TypeScript" "$OUT" 'runtime'
+        check_not_contains "validate: ... without the extension refusal" "$OUT" 'unsupported file extension'
+        ;;
+    *) echo "  SKIP: TypeScript validation (no JavaScript frontend in this build): $OUT" ;;
+    esac
+    ;;
+*) echo "  SKIP: JS validation (no QuickJS in this build)" ;;
+esac
+rm -rf "$VD"
+
 # ── help / usage ──────────────────────────────────────────────────────
 
 echo ""

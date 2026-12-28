@@ -850,6 +850,155 @@ UTEST(hl_cap_fs, validate_rejects_symlink_escape)
     teardown_fs();
 }
 
+/* hl_cap_fs_validate resolved only the deepest ancestor realpath could
+ * resolve, so a symlink below the root whose target does not exist was
+ * stepped past and accepted, whatever it named. Every symlink component must
+ * now resolve to an existing path inside the root. */
+static int fsval_link(const char *target, const char *name)
+{
+    char p[512];
+    snprintf(p, sizeof(p), "%s/%s", test_dir, name);
+    return symlink(target, p);
+}
+
+UTEST(fs_validate, dangling_symlink_is_refused)
+{
+    setup_fs();
+    if (fsval_link("/nonexistent_hull_fsval/deeper", "plink") != 0) {
+        teardown_fs();
+        UTEST_SKIP("symlink() unavailable (needs privilege on this host)");
+    }
+    const char *err = NULL;
+    /* Dangling absolute target, through a component. */
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "plink/some_file", &err), -1);
+    EXPECT_STREQ(err, "symlink_escape");
+    /* ... and as the leaf. */
+    err = NULL;
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "plink", &err), -1);
+    EXPECT_STREQ(err, "symlink_escape");
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "./plink/x", NULL), -1);
+
+    /* Dangling relative target that would escape the root. */
+    ASSERT_EQ(fsval_link("../../nonexistent_hull_fsval", "rel_out"), 0);
+    err = NULL;
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "rel_out/x", &err), -1);
+    EXPECT_STREQ(err, "symlink_escape");
+
+    /* Dangling relative target that would lie inside the root: refused too
+     * (nothing to resolve; a later creation is not checked here). */
+    ASSERT_EQ(fsval_link("not_yet_here", "rel_in"), 0);
+    err = NULL;
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "rel_in", &err), -1);
+    EXPECT_STREQ(err, "symlink_escape");
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "rel_in/x", NULL), -1);
+
+    /* A chain of links ending dangling, under a real subdirectory. */
+    ASSERT_EQ(fsval_link("chain2", "chain1"), 0);
+    ASSERT_EQ(fsval_link("/nonexistent_hull_fsval", "chain2"), 0);
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "chain1/x", NULL), -1);
+    ASSERT_EQ(fsval_link("../chain1", "sub/inner"), 0);
+    err = NULL;
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "sub/inner/f", &err), -1);
+    EXPECT_STREQ(err, "symlink_escape");
+
+    /* A loop: refused rather than walked for ever. */
+    ASSERT_EQ(fsval_link("loop_b", "loop_a"), 0);
+    ASSERT_EQ(fsval_link("loop_a", "loop_b"), 0);
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "loop_a/x", NULL), -1);
+    teardown_fs();
+}
+
+/* A component the walk cannot inspect (its directory is not searchable) may
+ * be a link: refused, not accepted as "not there". */
+UTEST(fs_validate, uninspectable_component_is_refused)
+{
+    setup_fs();
+    char locked[1024];
+    snprintf(locked, sizeof locked, "%s/locked", test_dir);
+    ASSERT_EQ(0, mkdir(locked, 0700));
+    char inner[1100];
+    snprintf(inner, sizeof inner, "%s/x", locked);
+    int fd = open(inner, O_CREAT | O_WRONLY, 0600);
+    ASSERT_GE(fd, 0);
+    close(fd);
+    ASSERT_EQ(0, chmod(locked, 0000));
+    struct stat st;
+    int searchable = lstat(inner, &st) == 0;   /* root, or chmod's mode bits are not the host's access control */
+    const char *err = NULL;
+    int rc = hl_cap_fs_validate(&test_cfg, "locked/x", &err);
+    chmod(locked, 0700);
+    unlink(inner);
+    rmdir(locked);
+    teardown_fs();
+    if (searchable) UTEST_SKIP("chmod 0000 does not stop the lookup here (root, or a host whose access control is not POSIX mode bits, e.g. Cosmopolitan on Windows; the test cannot set up a denying ACL)");
+    EXPECT_EQ(-1, rc);
+    EXPECT_STREQ("validate_failed", err ? err : "(null)");
+}
+
+UTEST(fs_validate, resolving_symlinks_keep_their_verdicts)
+{
+    setup_fs();
+    if (fsval_link(".", "self") != 0) {
+        teardown_fs();
+        UTEST_SKIP("symlink() unavailable (needs privilege on this host)");
+    }
+    /* Link to an existing directory inside the root: accepted. */
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "self/some_file", NULL), 0);
+    ASSERT_EQ(fsval_link("sub", "tosub"), 0);
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "tosub/new/deeper.txt", NULL), 0);
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "tosub", NULL), 0);
+    /* Through a resolved link, a dangling link below it is still caught. */
+    ASSERT_EQ(fsval_link("/nonexistent_hull_fsval", "sub/dang"), 0);
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "tosub/dang/x", NULL), -1);
+
+    /* Link to an existing directory outside the root: refused. */
+    char outside[512];
+    hl_test_path(outside, sizeof(outside), "hull_fsval_out_%d", getpid());
+    mkdir(outside, 0755);
+    ASSERT_EQ(fsval_link(outside, "out"), 0);
+    const char *err = NULL;
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "out/some_file", &err), -1);
+    EXPECT_STREQ(err, "symlink_escape");
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "out", NULL), -1);
+    rmdir(outside);
+
+    /* A plain path that does not exist yet: accepted, as before. */
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "not_there.txt", NULL), 0);
+    EXPECT_EQ(hl_cap_fs_validate(&test_cfg, "sub/a/b/c.txt", NULL), 0);
+    teardown_fs();
+}
+
+UTEST(fs_validate, state_root_dangling_symlink_is_refused)
+{
+    setup_fs();
+    char state[512];
+    hl_test_path(state, sizeof(state), "hull_fsval_state_%d", getpid());
+    mkdir(state, 0700);
+    char lp[600];
+    snprintf(lp, sizeof(lp), "%s/slink", state);
+    if (symlink("/nonexistent_hull_fsval/x", lp) != 0) {
+        rmdir(state);
+        teardown_fs();
+        UTEST_SKIP("symlink() unavailable (needs privilege on this host)");
+    }
+    char ip[600];
+    snprintf(ip, sizeof(ip), "%s/sin", state);
+    ASSERT_EQ(symlink(".", ip), 0);
+    HlFsConfig cfg = test_cfg;
+    cfg.state_dir = state;
+    cfg.state_len = strlen(state);
+    const char *err = NULL;
+    EXPECT_EQ(hl_cap_fs_validate(&cfg, "@state/slink/f", &err), -1);
+    EXPECT_STREQ(err, "symlink_escape");
+    EXPECT_EQ(hl_cap_fs_validate(&cfg, "@state/slink", NULL), -1);
+    EXPECT_EQ(hl_cap_fs_validate(&cfg, "@state/sin/f", NULL), 0);
+    EXPECT_EQ(hl_cap_fs_validate(&cfg, "@state/new.db", NULL), 0);
+    unlink(lp);
+    unlink(ip);
+    rmdir(state);
+    teardown_fs();
+}
+
 /* ── mmap tests ─────────────────────────────────────────────────────── */
 
 /* A file that shrinks under its mapping no longer kills the process: the

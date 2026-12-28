@@ -346,7 +346,7 @@ static int lua_exec_run(lua_State *L)
     } else {
         /* No request holds it: a teardown cancels it, and the op's free
          * sends KILL. */
-        hl_async_ctx_track(ctx, &lua->base.async_live);
+        hl_lua_async_track(lua, ctx);
     }
     return lua_yieldk(L, 0, (lua_KContext)op, lua_exec_k);
 }
@@ -441,7 +441,7 @@ static int stream_park(lua_State *L, HlExecStream *s, int kind, const char *what
             return luaL_error(L, "%s: failed to suspend connection", what);
         }
     } else {
-        hl_async_ctx_track(ctx, &lua->base.async_live);
+        hl_lua_async_track(lua, ctx);
     }
     return lua_yieldk(L, 0, 0, k);
 }

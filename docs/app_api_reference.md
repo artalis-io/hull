@@ -1648,6 +1648,25 @@ app.sse("/sse/events", async (req, stream) => {
 
 **Implementation:** Uses Keel's `kl_sse_begin` / `kl_sse_event` / `kl_sse_end` over chunked transfer encoding. The handler runs as a coroutine (Lua) or async function (JS) that can yield with `hull.sleep()` between events.
 
+### Streamed responses (`res.stream()`)
+
+A route may send its response head and write a body in pieces. JavaScript uses
+`const s = res.stream({ status: 200, headers: { "Content-Type": "text/event-stream" } })`
+and `await s.write(bytes)`, `await s.event(name, data, id)`, or
+`await s.comment(text)`. Lua uses `res:stream(opts)` and `s:write(data)`,
+`s:event(name, data, id)`, or `s:comment(text)`. `close()` commits a clean end;
+otherwise a successful handler run ends the stream. A failed run cuts the
+stream so clients cannot mistake a truncated body for a complete one.
+
+Each write copies its input into bounded native staging and waits for Keel
+backpressure. Only the handler's run may use the stream, and only one write
+may be outstanding. A stream does not grant network authority beyond the
+request's existing response capability. Once the client abandons the request,
+ordinary continuations from that run stay suppressed; a retained stream
+cannot write into a later request on the same connection. `res.stream()` is
+unavailable on streaming multipart routes. This is Hull's native response
+API and does not expose a standardized Web `Response` object.
+
 ### Streaming Multipart Uploads
 
 Routes can opt into streaming `multipart/form-data` parsing via `opts.multipart` on `app.<verb>(...)`. The handler runs before the body is buffered and pulls bytes out of the socket on demand via an iterator. There is no `req.body` for these routes - `req:multipart()` / `req.multipart()` is the only way to read the body.
@@ -1682,7 +1701,7 @@ app.post("/upload", async (req, res) => {
 }, { multipart: { maxPartSize: 64 * 1024 * 1024, maxTotalSize: 256 * 1024 * 1024, maxParts: 32 } });
 ```
 
-**Caps**: `max_part_size` / `maxPartSize`, `max_total_size` / `maxTotalSize`, `max_parts` / `maxParts`, `max_headers_size` / `maxHeadersSize`, `max_input_buffer` / `maxInputBuffer`. A streaming route skips the server's `-b` body limit, so a cap left unset (or `0`) takes Hull's default, never unlimited (audit 34; `hl_cap_multipart_effective_config`): headers 16 KiB per part, input buffer 1 MiB, 1000 parts, and a total of the server body limit (`-b`, 1 MB by default) raised to fit one `max_part_size` part with its headers and framing (`max_part_size` itself is bounded by that total). A route that needs more sets an explicit, larger value - one taking several big files sets `max_total_size`. Exceeding any cap raises a parser error which the handler can `pcall` / try-catch to write a structured 4xx response; uncaught errors → 500. Works for both single-read and multi-read bodies - Keel v2.2.0's streaming-async dispatch invokes the handler BEFORE feeding leftover body bytes, so the handler is alive when the cap trips in `on_data`. JS accepts both naming conventions; snake_case wins if both appear.
+**Caps**: `max_part_size` / `maxPartSize`, `max_total_size` / `maxTotalSize`, `max_parts` / `maxParts`, `max_headers_size` / `maxHeadersSize`, `max_input_buffer` / `maxInputBuffer`. The server body limit (`--body-max-size`) bounds every route; Hull raises it at startup to the largest multipart route total when that is larger, so a streaming route's caps are what bound it. A cap left unset (or `0`) takes Hull's default, never unlimited (audit 34; `hl_cap_multipart_effective_config`): headers 16 KiB per part, input buffer 1 MiB, 1000 parts, and a total of the server body limit (`--body-max-size`, 1 MB by default) raised to fit one `max_part_size` part with its headers and framing (`max_part_size` itself is bounded by that total). A route that needs more sets an explicit, larger value - one taking several big files sets `max_total_size`. Exceeding any cap raises a parser error which the handler can `pcall` / try-catch to write a structured 4xx response; uncaught errors → 500. Works for both single-read and multi-read bodies - Keel v2.2.0's streaming-async dispatch invokes the handler BEFORE feeding leftover body bytes, so the handler is alive when the cap trips in `on_data`. JS accepts both naming conventions; snake_case wins if both appear.
 
 **`read()` and the heap:** `read()` holds a whole part in memory, so a part larger than the VM heap limit fails the read (Lua raises `out of memory reading a part`; JS rejects with `multipart: part is larger than the heap limit`) and its bytes are charged to the run's instruction budget, in both runtimes (JS since audit 18: it buffered the part off the heap, uncharged). The limit holds for the parts being read at once TOGETHER as well: Lua's accumulators all sit in its VM heap, and JS's (on the server allocator) are counted per VM (`HlJS.mp_read_bytes`) - a read that would take them past the heap limit rejects with `multipart: the parts being read are larger than the heap limit together` (audit 19: per part only, concurrent slow uploads each held up to the limit). Use `chunks()` for big uploads. A size refusal is about that part only (#1014): the bytes read so far are freed, a second `read()` or a `chunks()` of the same part raises (`... read() was refused for size`), and the iterator skips the rest of the part, so later parts read normally. To make sure the client gets your 4xx, keep iterating after you catch the refusal and answer after the loop: if you answer while the body is still arriving, the server reads and discards at most 64 KiB / 500 ms of it before closing, and a client still sending can get a connection reset instead of the response. Route caps (`max_part_size` / `maxPartSize`, `max_total_size`, `max_parts`, ...) are parser errors and end the stream, so the same applies to them unless the remainder is small.
 

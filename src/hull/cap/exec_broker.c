@@ -3037,8 +3037,19 @@ static int submit_ex(HlAsyncBackendCtx *loop, const char *name, size_t name_len,
         return -1;
     }
     if (!g_loop) {
-        if (!loop || hl_async_backend()->watcher_add(loop, g_fd, HL_ASYNC_READ,
-                                                     on_ready, NULL) != 0) {
+        if (!loop) {
+            snprintf(why, why_size, "exec: cannot watch the command broker");
+            return -1;
+        }
+        if (hl_async_backend()->watcher_add(loop, g_fd, HL_ASYNC_READ,
+                                            on_ready, NULL) != 0) {
+            /* Not watched, nothing would ever read the broker's answers: drop
+             * it as a wedged one is (no call is in flight yet). Closing the
+             * channel also removes what a failed kqueue add can leave behind
+             * (Keel f97bcc95, interim: a READ filter only the fd's close
+             * removes, which spun the loop once the broker wrote). */
+            g_loop = loop;
+            hb_drop("exec: cannot watch the command broker");
             snprintf(why, why_size, "exec: cannot watch the command broker");
             return -1;
         }

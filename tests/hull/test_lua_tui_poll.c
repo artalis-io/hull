@@ -94,6 +94,14 @@ HlAsyncCtx *hl_async_ctx_create(KlHttpServer *server, HlNetBackendCtx *net,
 void hl_async_ctx_free(HlAsyncCtx *ctx) { (void)ctx; }
 void hl_async_ctx_track(HlAsyncCtx *ctx, HlAsyncTeardown **list)
 { (void)ctx; (void)list; }
+/* This isolated TUI fixture has no request life. Preserve its inert async
+ * tracking seam even when the instrumented linker retains the poll path. */
+void hl_lua_async_track(HlLua *lua, HlAsyncCtx *ctx)
+{
+    if (lua && lua->active_life) abort();
+    if (ctx) ctx->track.owner = NULL;
+    hl_async_ctx_track(ctx, NULL);
+}
 void hl_async_ctx_resume_detached(HlAsyncCtx *ctx) { (void)ctx; }
 HlAsyncCont *hl_lua_async_cont_create(HlLua *lua, HlAllocator *alloc,
                                       HlLuaPushResultFn fn)

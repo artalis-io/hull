@@ -104,6 +104,29 @@ declare namespace Hull {
         bytes(body: string | Bytes): void;
         /** Redirect to `url` (status 302 unless given). */
         redirect(url: string, status?: number): void;
+        /** Stream the body; commits the response head before writes. */
+        stream(opts?: ResponseStreamOptions): ResponseStream;
+    }
+
+    /** Options of `res.stream()`. */
+    interface ResponseStreamOptions {
+        /** 200-599, excluding 204 and 304 (default 200). */
+        status?: number;
+        /** Header name to value, added with the same validation as `res.header()`. */
+        headers?: Record<string, string>;
+    }
+
+    /** A native streamed response body, owned by its request's handler run. */
+    interface ResponseStream {
+        /** Copy and write bytes. Only one write may be in progress. */
+        write(data: string | Bytes): Promise<void>;
+        /** Write a server-sent event. */
+        event(name: string | null | undefined, data: string, id?: string | null): Promise<void>;
+        /** Write a server-sent event comment. */
+        comment(text: string): Promise<void>;
+        /** Commit a clean end. Returns false if already closed. */
+        close(): boolean;
+        readonly closed: boolean;
     }
 
     /** A route handler; a returned Promise is awaited before the response is sent. */
@@ -222,11 +245,11 @@ declare namespace Hull {
 
     /** The first-party module names a manifest may declare (`hull modules available`). */
     type ModuleName =
-        | "hull/app" | "hull/archive/tar" | "hull/attachment" | "hull/blob"
+        | "hull/app" | "hull/abort" | "hull/archive/tar" | "hull/attachment" | "hull/blob"
         | "hull/build-plugin" | "hull/cache"
         | "hull/compute" | "hull/config" | "hull/crypto" | "hull/crypto/envelope"
         | "hull/crypto/hkdf" | "hull/crypto/otp" | "hull/crypto/sealbox" | "hull/csv"
-        | "hull/db" | "hull/email" | "hull/encoding" | "hull/env" | "hull/exec" | "hull/fs" | "hull/gpu"
+        | "hull/db" | "hull/dom_exception" | "hull/email" | "hull/encoding" | "hull/env" | "hull/event" | "hull/exec" | "hull/fs" | "hull/gpu"
         | "hull/http-client" | "hull/http-server" | "hull/i18n" | "hull/image"
         | "hull/inspect" | "hull/jobs" | "hull/json" | "hull/jwt" | "hull/kv" | "hull/log"
         | "hull/logx" | "hull/mime" | "hull/net/unix-socket" | "hull/path" | "hull/qrcode" | "hull/retry"

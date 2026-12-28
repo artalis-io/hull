@@ -829,13 +829,31 @@ static const char **build_shell_argv(const char *shell, const char *driver,
          * it as a child (as §0.6's working recipe did) keeps busybox as the
          * parent + the pipes intact. The sh exit code is the driver's (last
          * command), so the return still propagates. */
-        argv[i++] = "D=$(printf '%s' \"$1\" | tr '\\\\' /); mkdir -p \"$D\"; "
+        /* `unset _COSMO_FDS_V2 _COSMO_FDS` first: a cosmocc 5.x parent (this
+         * hull) hands its child its fd table in _COSMO_FDS_V2, busybox is not a
+         * cosmo program and passes it on, and the driver's mktemper - a cosmo
+         * APE - then trusts the stale table and writes to hull's stdout instead
+         * of busybox's $(...) pipe: out2=$(mktemper) came back empty and every
+         * fat compile failed ("can't create : nonexistent directory"). 4.0.2
+         * parents were not affected. Measured on Windows 11, both mktemper
+         * versions.
+         * Upstream: jart/cosmopolitan#1559. Scope: a cosmo hull on a Windows
+         * host running the cosmocc driver through busybox (the only route to
+         * here, hl_tool_cosmo_shell); the two variables mean nothing to the
+         * native busybox, so unsetting them has no other effect. Remove when a
+         * cosmocc release (as the Makefile pins it) passes the issue's repro -
+         * a spawner built with that cosmocc, busybox sh -c, and a cosmo APE in
+         * $(...) captures the APE's output - and the Windows source build's
+         * "builds + runs an app" job and the cosmocc Windows E2E's `hull build`
+         * steps pass without the unset. */
+        argv[i++] = "unset _COSMO_FDS_V2 _COSMO_FDS; "
+                    "D=$(printf '%s' \"$1\" | tr '\\\\' /); mkdir -p \"$D\"; "
                     "export TMPDIR=\"$D\" TMP=\"$D\" TEMP=\"$D\"; shift; "
                     "\"$0\" \"$@\"";
         argv[i++] = driver;
         argv[i++] = tmpdir;
     } else {
-        argv[i++] = "\"$0\" \"$@\"";
+        argv[i++] = "unset _COSMO_FDS_V2 _COSMO_FDS; \"$0\" \"$@\"";
         argv[i++] = driver;
     }
     for (size_t j = 0; j < nargs; j++) argv[i++] = args[j];

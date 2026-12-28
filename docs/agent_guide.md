@@ -542,7 +542,8 @@ that's a bug:
    checks module name for `hull:` prefix. Stdlib bypasses transparently;
    user code is rejected.
 3. **Path traversal blocked**. `hl_cap_fs_validate()` rejects absolute paths,
-   `..` components, and symlink escapes via `realpath()` ancestor check.
+   `..` components, and symlinks that are dangling or resolve outside the
+   root (a per-component `lstat` walk).
    Plus kernel `unveil` on Linux/Cosmo.
 4. **Host allowlist enforced**. `hl_cap_http_request()` validates target
    host against manifest's `hosts` array.
@@ -1434,6 +1435,11 @@ When `--agent` is passed:
   (as `{error, timestamp}`) only while that session is live, so a copy that
   came with a cloned repo is ignored (audit 36).
 
+"Live" means the supervisor's recorded process identity checks alive on this
+host (pid, kernel id and creation time). It assumes one host and pid
+namespace per `$HOME`; on a host with no process start-time source no session
+reads live. See [known_limitations.md](known_limitations.md#runtime-state-under-home-one-host-one-pid-namespace).
+
 Both atomically written. Safe to poll.
 
 ### Subcommand reference
@@ -1527,9 +1533,11 @@ hull agent endpoint GET / examples/hello
 hull agent eval "1+1" examples/hello
 # → {"ok":true,"result":2}
 
-# Validate a file
+# Validate a file (.lua, .js, .ts or .mts; imports are not followed)
 hull agent validate examples/hello/app.lua
 # → {"file":"...","runtime":"lua","ok":true,"findings":[]}
+hull agent validate app.ts
+# → {"file":"app.ts","runtime":"ts","ok":true,"findings":[]}
 
 # Capabilities analysis
 hull agent capabilities examples/hello

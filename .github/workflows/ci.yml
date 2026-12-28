@@ -2582,6 +2582,54 @@ jobs:
       - name: Build hull
         run: make CC=cosmocc
 
+      # cosmocc 5.x's TLS helpers clobber EFLAGS (jart/cosmopolitan#1558). The
+      # gate: the linked hull's helpers are exactly Hull's flag-preserving ones
+      # (src/hull/shared/cosmo_tls_flags.c, compared with a reference image
+      # linked from them), and the platform archive apps link against carries
+      # them. The strict analyser's own fixtures run first.
+      - name: TLS helper analyser self-test (cosmocc 5.x)
+        run: sh scripts/check_cosmo_tls_flags.sh selftest tests/cosmo/tls_flags_fixtures
+
+      # The identity gate must refuse a hull whose helpers differ from Hull's in
+      # any way (a call aimed elsewhere, another data operand, an extra
+      # instruction), however objdump labels them.
+      - name: TLS identity gate self-test (cosmocc 5.x)
+        run: |
+          if [ -x /opt/cosmo/bin/tlscc ]; then sh tests/cosmo/check_tls_identity.sh; else echo "no tlscc: no helpers to compare"; fi
+
+      - name: TLS helpers preserve EFLAGS (cosmocc 5.x)
+        run: |
+          # The reference: Hull's helpers linked on their own, every one kept.
+          # Only a toolchain with tlscc has helpers to compare; without it the
+          # image has none and the gate passes before reading the reference.
+          if [ -x /opt/cosmo/bin/tlscc ]; then
+            x86_64-unknown-cosmo-cc -O2 -DHL_COSMO_TLS_HELPERS -o build/tls_flags_ref.com \
+              tests/cosmo/tls_flags_reference.c src/hull/shared/cosmo_tls_flags.c
+          fi
+          sh scripts/check_cosmo_tls_flags.sh image build/hull.com.dbg build/tls_flags_ref.com.dbg
+          if [ -x /opt/cosmo/bin/tlscc ]; then
+            x86_64-linux-cosmo-nm build/libhull_platform.x86_64-cosmo.a | grep -q ' T __get_tls_rax$' \
+              || { echo "platform archive lacks the TLS helper override" >&2; exit 1; }
+          fi
+
+      # Upstream status, from the toolchain's OWN helpers as shipped (Hull's
+      # replacement is never read). Reports, does not gate; runs even when the
+      # gate above failed. The behavioural half runs on Windows
+      # (cosmocc-windows-e2e.yml, tests/cosmo/tls_flags_repro).
+      - name: Upstream TLS helpers (jart/cosmopolitan#1558 status)
+        if: always()
+        run: |
+          rc=0; out=$(sh scripts/check_cosmo_tls_flags.sh upstream /opt/cosmo/x86_64-linux-cosmo/lib/libcosmo.a) || rc=$?
+          printf '%s\n' "$out"
+          if [ "$rc" -eq 3 ]; then
+            echo "::notice::cosmocc's own TLS helpers changed: none is shown to clobber EFLAGS (jart/cosmopolitan#1558 may be fixed); review the unrecognised ones by hand and check the Windows repro before removing cosmo_tls_flags.c"
+            exit 0
+          fi
+          [ "$rc" -eq 0 ] || { echo "::warning::could not analyse the toolchain's TLS helpers (see the log)"; exit 0; }
+          if printf '%s' "$out" | grep -q 'upstream: NOTE:'; then
+            echo "::notice::cosmocc's own TLS helpers now preserve EFLAGS; check the Windows repro before removing cosmo_tls_flags.c"
+          fi
+
       - name: Hardening summary (cosmocc)
         run: make CC=cosmocc hardening
 
@@ -2995,8 +3043,14 @@ jobs:
           sh .github/scripts/apt-fallback-mirrors.sh && sudo apt-get update && sudo apt-get install -y clang
           # Not through make: CC=clang would change the build config and
           # clean build/, taking the hull this drives with it.
+          # Keel refuses its headers without the configured allocation
+          # alignment; ask Keel for it directly (not through Hull's make).
+          KEEL_ALLOC=$(make -s --no-print-directory -C vendor/keel alloc-alignment CC=clang)
+          KEEL_ALLOC_DEF=$(printf '%s\n' "$KEEL_ALLOC" | tr ' ' '\n' | sed -n 's/^KL_ALLOC_ALIGNMENT=//p')
+          KEEL_ALLOC_DIR="vendor/keel/$(printf '%s\n' "$KEEL_ALLOC" | awk 'END { print $NF }')"
           clang -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -D_DEFAULT_SOURCE \
-              -Iinclude -Ivendor/keel/include -o fuzz/fuzz_exec_frames \
+              -Iinclude -I"$KEEL_ALLOC_DIR" -DKL_ALLOC_ALIGNMENT="$KEEL_ALLOC_DEF" \
+              -Ivendor/keel/include -o fuzz/fuzz_exec_frames \
               fuzz/fuzz_exec_frames.c src/hull/cap/exec.c fuzz/fuzz_exec_stubs.c
           ABI=$(python3 -c 'import ctypes; print(ctypes.CDLL(None, use_errno=True).syscall(444, None, 0, 1))' 2>/dev/null || echo 0)
           if [ "$ABI" -lt 6 ] 2>/dev/null; then export HULL_FUZZ_DEGRADED=1; fi
@@ -3217,6 +3271,12 @@ jobs:
 
       - name: Keel flag-propagation self-test (negative)
         run: make check-keel-flags-selftest
+
+      # Hull's LTO / CFI flag probes judge the object the compiler writes, not
+      # its status: cosmocc under MSYS2 exits 0 for anything, so a status-only
+      # probe enabled -flto there and broke Keel's allocator classification.
+      - name: Compiler-flag probe gate (artifact, not status)
+        run: make check-cc-probe
 
       - name: Site-consistency gate (version + install tabs)
         run: make check-site-consistency

@@ -977,7 +977,7 @@ jobs:
       - name: Build cosmocc bundle
         run: |
           sh scripts/build_cosmocc_bundle.sh \
-             4.0.2 85b8c37a406d862e656ad4ec14be9f6ce474c1b436b9615e91a55208aced3f44 \
+             5.1.0 5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69 \
              https://frippery.org/files/busybox/busybox-w64u-FRP-6075-g169694ebd.exe \
              6e263d154d8548d1eb936f65d1d8312c80df31c45974e48d6335e4dcc0f4f34c \
              hull-cosmocc.tar

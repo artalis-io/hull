@@ -38,6 +38,14 @@ typedef enum {
  *   HULL_OWNER_TRACE       one line per transition: "<owner> <name>", and
  *                          per note ("<owner> wait conn=1"); <owner> is an
  *                          address, 0 when the code belongs to no request
+ *   HULL_OWNER_SEQ         the same events, each "<seq> <conn> <owner> <name>"
+ *                          with a process-wide sequence number, plus Hull's
+ *                          entry events ("entry:dispatch", "entry:resume",
+ *                          "entry:sse", "entry:deadline", "entry:timer") that
+ *                          name the connection (0: none) and the request's
+ *                          owner - the A7 oracle (D1b.3): no other
+ *                          connection's event between a holder's release and
+ *                          its released
  * so a suite that only sees HTTP answers can check ownership too. */
 #include <fcntl.h>
 #include <stdio.h>
@@ -45,19 +53,35 @@ typedef enum {
 #include <unistd.h>
 /* One pair for the process (weak: every unit that includes this shares it),
  * opened once, close-on-exec: a spawned helper or command gets no copy. */
-__attribute__((weak)) int hl_owner_fds_[2] = { -1, -1 };
+__attribute__((weak)) int hl_owner_fds_[3] = { -1, -1, -1 };
 __attribute__((weak)) int hl_owner_opened_;
+__attribute__((weak)) unsigned long hl_owner_seq_n_;
 __attribute__((constructor, weak)) void hl_owner_open_(void)
 {
-    static const char *const names[2] = { "HULL_OWNER_STRICT_LOG", "HULL_OWNER_TRACE" };
+    static const char *const names[3] = { "HULL_OWNER_STRICT_LOG", "HULL_OWNER_TRACE",
+                                          "HULL_OWNER_SEQ" };
     if (hl_owner_opened_++) return;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         const char *p = getenv(names[i]);
         if (p) hl_owner_fds_[i] = open(p, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
     }
 }
+__attribute__((unused)) static void hl_owner_seq_(const void *conn, const void *o,
+                                                  const char *what, const char *pre)
+{
+    if (hl_owner_fds_[2] < 0) return;
+    char b[200];
+    unsigned long seq = __atomic_add_fetch(&hl_owner_seq_n_, 1, __ATOMIC_RELAXED);
+    int n = snprintf(b, sizeof b, "%lu %lx %lx %s%s\n", seq, (unsigned long)(size_t)conn,
+                     (unsigned long)(size_t)o, pre, what);
+    if (n > 0 && write(hl_owner_fds_[2], b, (size_t)n) < 0) {
+        close(hl_owner_fds_[2]);
+        hl_owner_fds_[2] = -1;
+    }
+}
 __attribute__((unused)) static void hl_owner_note_(const void *o, const char *what)
 {
+    hl_owner_seq_(NULL, o, what, "");
     char b[160];
     int n = hl_owner_fds_[1] < 0 ? 0 : snprintf(b, sizeof b, "%lx %s\n", (unsigned long)(size_t)o, what);
     /* A trace that cannot be written (a full disk) stops tracing; it must
@@ -81,10 +105,14 @@ __attribute__((unused)) static _Noreturn void hl_owner_strict_die_(const char *w
     do { if (!(call)) hl_owner_strict_die_(#call, __FILE__, __LINE__); } while (0)
 #define HL_OWNER_NEVER(what)   hl_owner_strict_die_(what, __FILE__, __LINE__)
 #define HL_OWNER_NOTE(o, what) hl_owner_note_(o, what)
+/* An entry of Hull's (A7): on connection @p conn (NULL: none), for the
+ * request whose owner is @p o (NULL: none). HULL_OWNER_SEQ only. */
+#define HL_OWNER_ENTRY(conn, o, kind) hl_owner_seq_(conn, o, kind, "entry:")
 #else
 #define HL_OWNER_EXPECT(call)  ((void)(call))
 #define HL_OWNER_NEVER(what)   ((void)0)
 #define HL_OWNER_NOTE(o, what) ((void)0)
+#define HL_OWNER_ENTRY(conn, o, kind) ((void)0)
 #endif
 
 /* Not a transition any caller may make by hand. */

@@ -17,6 +17,21 @@
 #include "hull/shared/main_signal.h"
 #include "hull/utils/secure_zero.h"
 #include "internal.h"
+#ifdef HL_ENABLE_EVENT_TARGET
+#include "event_target_install.h"
+#endif
+#ifdef HL_ENABLE_DOM_EXCEPTION
+#include "dom_exception_install.h"
+#endif
+#ifdef HL_ENABLE_ABORT_SIGNAL
+#include "abort_signal_install.h"
+#endif
+#if defined(HL_ENABLE_READABLE_STREAM) || defined(HL_ENABLE_WRITABLE_STREAM) || defined(HL_ENABLE_STREAM_PIPE_TO) || defined(HL_ENABLE_TRANSFORM_STREAM)
+#include "readable_stream_install.h"
+#endif
+#ifdef HL_ENABLE_QUEUING_STRATEGIES
+#include "queuing_strategies_install.h"
+#endif
 #ifdef HL_ENABLE_BLOB
 #include "blob_install.h"
 #endif
@@ -1355,6 +1370,86 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
         hl_js_free(js);
         return -1;
     }
+#ifdef HL_ENABLE_EVENT_TARGET
+    JSValue trusted_event_factory = JS_UNDEFINED;
+    if (hl_js_install_event_target(js->ctx, &trusted_event_factory) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_DOM_EXCEPTION
+    if (hl_js_install_dom_exception(js->ctx) != 0) {
+#ifdef HL_ENABLE_EVENT_TARGET
+        JS_FreeValue(js->ctx, trusted_event_factory);
+#endif
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_ABORT_SIGNAL
+    if (hl_js_install_abort_signal(js->ctx, trusted_event_factory) != 0) {
+        JS_FreeValue(js->ctx, trusted_event_factory);
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_EVENT_TARGET
+    JS_FreeValue(js->ctx, trusted_event_factory);
+#endif
+#ifdef HL_ENABLE_STREAM_PIPE_TO
+    JSValue pipe_readable_ops = JS_UNDEFINED;
+    JSValue pipe_writable_ops = JS_UNDEFINED;
+#endif
+#ifdef HL_ENABLE_READABLE_STREAM
+    if (hl_js_install_readable_stream(js->ctx,
+#ifdef HL_ENABLE_STREAM_PIPE_TO
+                                      &pipe_readable_ops
+#else
+                                      NULL
+#endif
+                                      ) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_WRITABLE_STREAM
+    if (hl_js_install_writable_stream(js->ctx,
+#ifdef HL_ENABLE_STREAM_PIPE_TO
+                                      &pipe_writable_ops
+#else
+                                      NULL
+#endif
+                                      ) != 0) {
+#ifdef HL_ENABLE_STREAM_PIPE_TO
+        JS_FreeValue(js->ctx, pipe_readable_ops);
+#endif
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_STREAM_PIPE_TO
+    if (hl_js_install_stream_pipe_to(js->ctx, pipe_readable_ops,
+                                     pipe_writable_ops) != 0) {
+        JS_FreeValue(js->ctx, pipe_readable_ops);
+        JS_FreeValue(js->ctx, pipe_writable_ops);
+        hl_js_free(js);
+        return -1;
+    }
+    JS_FreeValue(js->ctx, pipe_readable_ops);
+    JS_FreeValue(js->ctx, pipe_writable_ops);
+#endif
+#ifdef HL_ENABLE_QUEUING_STRATEGIES
+    if (hl_js_install_queuing_strategies(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+#ifdef HL_ENABLE_TRANSFORM_STREAM
+    if (hl_js_install_transform_stream(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
 
 #ifdef HL_ENABLE_BLOB
     if (hl_js_install_blob(js->ctx) != 0) {

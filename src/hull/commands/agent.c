@@ -28,7 +28,7 @@
 #include "hull/agent_lib.h"
 #include "hull/sbom.h"
 #include "hull/tool.h"
-#include "hull/shared/host.h"   /* hl_host_pid_alive: kill(pid,0) is not inert on Windows */
+#include "hull/shared/host.h"
 #include "hull/shared/dev_session.h"   /* discovery MAC (audit 37) */
 #include "hull/utils/secure_zero.h"
 #include "hull/shared/json_term_safe.h"   /* audit 44 */
@@ -734,7 +734,7 @@ static void agent_usage(void)
         "  gpu [app_dir]                  List WGSL shaders + GPU availability\n"
         "  perf [app_dir]                 Runtime stats snapshot\n"
         "  logs [app_dir] [--tail N]      No Hull-written log (a .hull/dev.log is not read)\n"
-        "  validate <file>                Parse+sandbox-check a Lua/JS file\n"
+        "  validate <file>                Parse+sandbox-check a Lua/JS/TS file\n"
         "  eval <code> [app_dir]          Run a one-shot snippet, return JSON\n"
         "  template <name> [data.json] [dir]  Render a template with data\n"
         "  compute-call <mod> <in> [dir]  Invoke a WASM module against a file\n"
@@ -766,7 +766,8 @@ static int json_document_valid(const char *buf, size_t len)
 
 /* If a LIVE dev session has published a discovery generation for `app_dir`, stream it to
  * stdout and return 0. "Live" (D9): both .hull/discovery.json and .hull/dev.json exist,
- * their session_pid values match, that supervisor PID is still alive (kill(pid,0)), AND
+ * their session_pid values match, that supervisor is confirmed alive by its recorded process
+ * identity (hl_proc_id_check, #1375), AND
  * the discovery document parses as complete valid JSON. Any mismatch / dead session /
  * missing file / malformed-or-truncated document -> -1 (caller falls back to standalone).
  * This rejects a stale/cross-reload sidecar and a corrupt/partial one. */
@@ -807,10 +808,14 @@ static int agent_inspect_stream_live(const char *app_dir)
     /* The supervisor must still be running. kill(pid, 0) is POSIX's probe,
      * but under Cosmopolitan on Windows a matching live pid TERMINATES the
      * process - `hull agent inspect` killed the dev server whose generation
-     * it was about to serve - so this goes through hl_host_pid_alive, which
-     * asks Win32 there (OpenProcess + GetExitCodeProcess). */
+     * it was about to serve - so this goes through the session's recorded
+     * process identity (hl_proc_id_check), which asks Win32 there. */
     if (sp_disc != sp_dev) { free(disc); return -1; }
-    if (hl_host_pid_alive(sp_disc) != 1) { free(disc); return -1; }
+    /* Asked again after the read: hl_agent_dev_session verifies the
+     * supervisor's recorded identity (#1375). */
+    long sp_again = 0;
+    if (hl_agent_dev_session(app_dir, NULL, &sp_again, NULL) != 0 ||
+        sp_again != sp_disc) { free(disc); return -1; }
 
     /* Only emit a COMPLETE, well-formed document. Validate + emit over the EXACT byte
      * length (not strlen): an embedded NUL must not hide trailing bytes, so `{valid}\0junk`

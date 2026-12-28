@@ -23,6 +23,21 @@
 #include "quickjs.h"
 #include "hull/shared/async.h"   /* HlAsyncCont (the run links below) */
 
+/* INV-19 (docs/design/gateway_server_gaps.md §3.1): link a detached op / a
+ * loop-bound object into the runtime's teardown list, owned by the active
+ * request when one is live - its abort then stops it. Every runtime track
+ * goes through one of these, never hl_async_ctx_track /
+ * hl_async_teardown_link directly. _unowned: an object that outlives its
+ * request by design (a ws client). */
+void hl_js_async_track(HlJS *js, HlAsyncCtx *actx);
+void hl_js_teardown_link(HlJS *js, HlAsyncTeardown *node);
+void hl_js_teardown_link_unowned(HlJS *js, HlAsyncTeardown *node);
+/* §3: the client hung up while this request's holder had the connection:
+ * commit its abort (not after an early-committed response, not at
+ * teardown). The caller then kills the life. */
+struct HlReqLife;
+void hl_js_req_commit_hangup(HlJS *js, struct HlReqLife *life);
+
 #include <stdio.h>
 #include <string.h>
 
@@ -327,6 +342,10 @@ int hl_js_init_task_module(JSContext *ctx, HlJS *js);
 /* Cancel every spawned task that has not run yet and release its function.
  * Called by hl_js_free while the context is still alive. */
 void hl_js_tasks_free(HlJS *js);
+#ifdef HL_ENABLE_ABORT_SIGNAL
+int hl_js_task_schedule_abort_timeout(HlJS *js, JSValueConst fn,
+                                      uint64_t delay_ms);
+#endif
 void hl_js_sleep_cancel_pending(HlJS *js);
 
 /* As JS_SetPropertyFunctionList, but every JS_CFUNC_DEF / JS_CFUNC_MAGIC_DEF
@@ -391,6 +410,7 @@ int hl_js_log_args(JSContext *ctx, int level, const char *file,
  * and the park each take over the connection's state). @p what names the op
  * in the error. */
 int hl_js_async_gate(JSContext *ctx, HlJS *js, const char *what);
+int hl_js_notification_gate(JSContext *ctx, HlJS *js, const char *what);
 
 /* A resume whose handler has settled while an op of its run (one it did not
  * await) still has the request's connection suspended (life->owner OP, not
@@ -444,6 +464,17 @@ struct HlReqLife;
 int hl_js_frame_may_send(HlJS *js, struct KlHttpConn *conn,
                          const struct HlReqLife *life);
 
+/* Keel 4.0 request owner integration for an open native response stream. */
+int hl_js_hold_open(HlJS *js, struct KlHttpConn *conn,
+                    struct KlHttpRequest *req, struct HlReqLife *life);
+int hl_js_hold_commit(HlJS *js, struct HlReqLife *life, int clean);
+void hl_js_hold_frame_end(HlJS *js, struct HlReqLife *life);
+int hl_js_run_end_holder(HlJS *js, struct HlReqLife *life, int ok);
+struct HlVmtHttp;
+int hl_js_vmt_abandoned(HlJS *js, struct HlReqLife *life,
+                        const struct HlVmtHttp *http);
+int hl_js_res_stream_finish(struct HlReqLife *life, int ok);
+
 /* A run is about to wait (its handler returned / re-yielded pending with a
  * continuation, or a multipart read re-parks). The creation-time check
  * (hl_js_db_refuse_wait) cannot see a transaction opened AFTER the op was
@@ -481,6 +512,13 @@ void hl_js_run_session_switch(HlJS *js);
 /* 1 when run @p tag held a transaction across a wait (above, or
  * hl_js_run_yield_check): its continuations resume without continuing it. */
 int hl_js_run_tag_failed(const HlJS *js, uint64_t tag);
+
+#ifdef HL_ENABLE_EVENT_TARGET
+typedef struct HlJsEventOwner {
+    uint64_t tag;
+    struct HlJsEventOwner *next, **link;
+} HlJsEventOwner;
+#endif
 /* Fail run @p tag outright: its pending and later promise jobs are dropped
  * unrun. For an app.main test.runMain gave up on (runtime.c). */
 void hl_js_run_tag_abandon(HlJS *js, uint64_t tag);
@@ -695,5 +733,12 @@ static inline int hl_js_opt_bool(JSContext *ctx, JSValueConst obj,
     JS_FreeValue(ctx, v);
     return b;
 }
+
+#ifdef HL_ENABLE_TEXT_ENCODER
+int hl_js_install_text_encoder(JSContext *ctx);
+#endif
+#ifdef HL_ENABLE_TEXT_DECODER
+int hl_js_install_text_decoder(JSContext *ctx);
+#endif
 
 #endif /* HL_RUNTIME_JS_INTERNAL_H */

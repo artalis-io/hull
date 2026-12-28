@@ -548,6 +548,25 @@ static int l_tool_read_file(lua_State *L)
 
 /* ── tool.write_file(path, data) ───────────────────────────────────── */
 
+/* Open a tool output for writing. O_NOFOLLOW: a package.sig (or any output)
+ * planted in an app tree as a symlink redirected this write - `hull build
+ * --sign` overwrote its target. O_NONBLOCK + regular files only: opening a
+ * planted FIFO for writing waited for a reader for ever (audit 47). The
+ * caller has already checked the path against the tool allowlist. */
+static FILE *tool_open_output(const char *path)
+{
+    int wfd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC,
+                   0644);
+    struct stat wst;
+    if (wfd >= 0 && (fstat(wfd, &wst) != 0 || !S_ISREG(wst.st_mode))) {
+        close(wfd);
+        wfd = -1;
+    }
+    FILE *f = wfd >= 0 ? fdopen(wfd, "wb") : NULL;
+    if (!f && wfd >= 0) close(wfd);
+    return f;
+}
+
 static int l_tool_write_file(lua_State *L)
 {
     const char *path = luaL_checkstring(L, 1);
@@ -560,20 +579,8 @@ static int l_tool_write_file(lua_State *L)
         return 1;
     }
 
-    /* O_NOFOLLOW: a package.sig (or any output) planted in an app tree as a
-     * symlink redirected this write - `hull build --sign` overwrote its
-     * target. O_NONBLOCK + regular files only: opening a planted FIFO for
-     * writing waited for a reader for ever (audit 47). */
-    int wfd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC,
-                   0644);
-    struct stat wst;
-    if (wfd >= 0 && (fstat(wfd, &wst) != 0 || !S_ISREG(wst.st_mode))) {
-        close(wfd);
-        wfd = -1;
-    }
-    FILE *f = wfd >= 0 ? fdopen(wfd, "wb") : NULL;
+    FILE *f = tool_open_output(path);
     if (!f) {
-        if (wfd >= 0) close(wfd);
         lua_pushboolean(L, 0);
         return 1;
     }
@@ -1307,13 +1314,17 @@ static int l_compiler_compile(lua_State *L) {
 }
 
 /*
- * tool.emit_app_registry(entries, format, arch [, elf_osabi, elf_flags]) → string|nil
+ * tool.emit_app_registry(entries, format, arch [, elf_osabi, elf_flags
+ *                        [, out_path]]) → string|true|nil
  *
  * Serialize hl_app_entries[] directly as a relocatable object (the
  * compiler-free build path). entries is an array of { name = "...",
  * data = "<bytes>" }; format ∈ "elf"|"macho"|"coff"; arch ∈
- * "x86_64"|"aarch64". Returns the object bytes as a Lua string (caller
- * writes them out), or nil + message on error. See docs/compiler_free_build.md.
+ * "x86_64"|"aarch64". Returns the object bytes as a Lua string, or, with
+ * out_path, writes them to that file and returns true; nil + message on
+ * error. hull build passes out_path: a returned string is a second copy of
+ * every embedded byte in the tool VM's 64 MB heap, which held a build to
+ * ~30 MB of embedded files. See docs/compiler_free_build.md.
  */
 static int l_emit_app_registry(lua_State *L) {
     luaL_checktype(L, 1, LUA_TTABLE);
@@ -1321,6 +1332,16 @@ static int l_emit_app_registry(lua_State *L) {
     const char *arch = luaL_checkstring(L, 3);
     int osabi = (int)luaL_optinteger(L, 4, 0);
     int flags = (int)luaL_optinteger(L, 5, 0);
+    const char *out_path = luaL_optstring(L, 6, NULL);
+    if (out_path) {
+        HlToolUnveilCtx *uctx = get_unveil_ctx(L);
+        if (uctx && (hl_tool_unveil_check(uctx, out_path, 'w') != 0 ||
+                     hl_tool_unveil_check(uctx, out_path, 'c') != 0)) {
+            lua_pushnil(L);
+            lua_pushstring(L, "path not allowed");
+            return 2;
+        }
+    }
 
     HlObjTarget tgt;
     if      (strcmp(fmt, "elf")   == 0) tgt.format = HL_OBJ_ELF;
@@ -1389,10 +1410,158 @@ static int l_emit_app_registry(lua_State *L) {
         free(obj);
         lua_pushnil(L); lua_pushstring(L, "object emit failed"); return 2;
     }
+    if (out_path) {
+        FILE *f = tool_open_output(out_path);
+        int bad = !f || fwrite(obj, 1, objlen, f) != objlen;
+        if (f && fclose(f) != 0) bad = 1;
+        free(obj);
+        if (bad) {
+            if (f) unlink(out_path);
+            lua_pushnil(L);
+            lua_pushfstring(L, "cannot write %s", out_path);
+            return 2;
+        }
+        lua_pushboolean(L, 1);
+        return 1;
+    }
     int pushed = hl_lua_pushlstring_safe(L, obj, objlen);
     free(obj);
     if (pushed != 0)
         return luaL_error(L, "tool.emit_app_registry: out of memory");
+    return 1;
+}
+
+/*
+ * tool.write_app_registry_c(path, entries) → true | nil, message
+ *
+ * Write the C source of hl_app_entries[] for the C-compiler build path:
+ * one `static const unsigned char` array per entry, then the sorted entry
+ * table. entries is the list tool.emit_app_registry takes ({ name, data },
+ * already sorted by name and free of duplicates). The source is streamed to
+ * the file here; building it as Lua strings held ~24 bytes of tool-VM heap
+ * per embedded byte, so a build past ~2 MiB of embedded files ran out of the
+ * tool VM's 64 MB (a `--with` feature or cosmo build). Each array carries
+ * its length explicitly, so an empty file is `{ 0 }` with length 0, not an
+ * empty initializer.
+ */
+static int reg_c_escape_name(FILE *f, const char *name, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        unsigned char ch = (unsigned char)name[i];
+        int rc;
+        if (ch == '"')       rc = fputs("\\\"", f);
+        else if (ch == '\\') rc = fputs("\\\\", f);
+        else if (ch < 32 || ch == '?' || ch == 127)
+            rc = fprintf(f, "\\%03o", ch);
+        else
+            rc = fputc(ch, f);
+        if (rc < 0) return -1;
+    }
+    return 0;
+}
+
+static int l_tool_write_app_registry_c(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    HlToolUnveilCtx *ctx = get_unveil_ctx(L);
+    if (ctx && (hl_tool_unveil_check(ctx, path, 'w') != 0 ||
+                hl_tool_unveil_check(ctx, path, 'c') != 0)) {
+        lua_pushnil(L);
+        lua_pushstring(L, "path not allowed");
+        return 2;
+    }
+    lua_Integer n = luaL_len(L, 2);
+    if (n < 0 || (unsigned long long)n > UINT_MAX) {
+        lua_pushnil(L);
+        lua_pushstring(L, "too many app_registry entries");
+        return 2;
+    }
+
+    /* Validate every entry before the file is created, so a bad entry
+     * neither raises with the file open nor leaves half a source behind. */
+    for (lua_Integer i = 1; i <= n; i++) {
+        lua_rawgeti(L, 2, i);
+        if (!lua_istable(L, -1)) {
+            lua_pushnil(L);
+            lua_pushfstring(L, "entry %d is not a table", (int)i);
+            return 2;
+        }
+        int tn = lua_getfield(L, -1, "name");
+        int td = lua_getfield(L, -2, "data");
+        size_t dlen = 0;
+        if (tn != LUA_TSTRING || td != LUA_TSTRING) {
+            lua_pushnil(L);
+            lua_pushfstring(L, "entry %d needs a string name and data", (int)i);
+            return 2;
+        }
+        lua_tolstring(L, -1, &dlen);
+        if (dlen > UINT_MAX) {
+            lua_pushnil(L);
+            lua_pushfstring(L, "entry %d is larger than 4 GiB", (int)i);
+            return 2;
+        }
+        lua_pop(L, 3);
+    }
+
+    FILE *f = tool_open_output(path);
+    if (!f) {
+        lua_pushnil(L);
+        lua_pushfstring(L, "cannot open %s for writing", path);
+        return 2;
+    }
+    static const char hexd[] = "0123456789abcdef";
+    int bad = fputs("/* Auto-generated unified app registry by hull build - do not edit */\n\n", f) < 0;
+
+    /* One array per entry: "  0x00, 0x01, ..." twelve bytes to a line. */
+    for (lua_Integer i = 1; i <= n && !bad; i++) {
+        lua_rawgeti(L, 2, i);
+        lua_getfield(L, -1, "data");
+        size_t dlen = 0;
+        const unsigned char *d = (const unsigned char *)lua_tolstring(L, -1, &dlen);
+        bad = fprintf(f, "static const unsigned char hl_app_e%lld[] = {\n",
+                      (long long)i) < 0;
+        if (dlen == 0 && !bad) bad = fputs("  0\n", f) < 0;
+        char line[12 * 6 + 4];
+        for (size_t off = 0; off < dlen && !bad; off += 12) {
+            size_t k = 0, end = off + 12 < dlen ? off + 12 : dlen;
+            line[k++] = ' '; line[k++] = ' ';
+            for (size_t j = off; j < end; j++) {
+                line[k++] = '0'; line[k++] = 'x';
+                line[k++] = hexd[d[j] >> 4]; line[k++] = hexd[d[j] & 15];
+                line[k++] = ',';
+                if (j + 1 < end) line[k++] = ' ';
+            }
+            line[k++] = '\n';
+            bad = fwrite(line, 1, k, f) != k;
+        }
+        if (!bad) bad = fputs("};\n\n", f) < 0;
+        lua_pop(L, 2);
+    }
+
+    if (!bad) bad = fputs("#include \"entry.h\"\nconst HlEntry hl_app_entries[] = {\n", f) < 0;
+    for (lua_Integer i = 1; i <= n && !bad; i++) {
+        lua_rawgeti(L, 2, i);
+        lua_getfield(L, -1, "name");
+        lua_getfield(L, -2, "data");
+        size_t nlen = 0, dlen = 0;
+        const char *name = lua_tolstring(L, -2, &nlen);
+        lua_tolstring(L, -1, &dlen);
+        bad = fputs("    { \"", f) < 0 ||
+              reg_c_escape_name(f, name, nlen) != 0 ||
+              fprintf(f, "\", hl_app_e%lld, %lluu },\n", (long long)i,
+                      (unsigned long long)dlen) < 0;
+        lua_pop(L, 3);
+    }
+    if (!bad) bad = fputs("    { 0, 0, 0 }\n};\n", f) < 0;
+    if (fclose(f) != 0) bad = 1;
+    if (bad) {
+        unlink(path);
+        lua_pushnil(L);
+        lua_pushfstring(L, "write to %s failed", path);
+        return 2;
+    }
+    lua_pushboolean(L, 1);
     return 1;
 }
 
@@ -2519,6 +2688,7 @@ static const luaL_Reg tool_funcs[] = {
     { "spawn",                       l_tool_spawn },
     { "sha256_file",                 l_tool_sha256_file },
     { "emit_app_registry",           l_emit_app_registry },
+    { "write_app_registry_c",        l_tool_write_app_registry_c },
     { "bundled_object",              l_tool_bundled_object },
     { "spawn_read",                  l_tool_spawn_read },
     { "find_files",                  l_tool_find_files },

@@ -590,12 +590,13 @@ that is aborted but not yet scheduled, and the table has no such row.
 | aborted, done (**the cutoff**) | ignored: nothing is stored or scheduled |
 | completed or failed | ignored; never called |
 
-- **At commit**, the notification entry is scheduled only if a callback is stored. Otherwise the stage goes straight to *done*, and nothing is allocated for a request nobody watches. A callback assigned after that is ignored (the cutoff row): register `onabort` before the request can be aborted, that is, before its first wait.
-- **The entry** calls the stored callback, if any, with the reason, then drops it, and the stage is *done*.
+- **At commit**, the notification entry is scheduled only if a callback or JavaScript `signal.promise` is stored. Otherwise the stage goes straight to *done*, and nothing is allocated for a request nobody watches. A callback assigned after that is ignored (the cutoff row): register `onabort` before the request can be aborted, that is, before its first wait.
+- **The entry** resolves the JavaScript promise, then calls the stored callback, if any, with the reason, drops both observer references, and sets the stage to *done*.
 - **Bounded:** a request schedules at most one notification entry over its whole life, whatever the app assigns, how often, or when. Repeated late registration after *done* is ignored, and so is any registration on a request that did not abort.
+- **Admission capacity:** each runtime permits at most 1024 requests with a stored abort callback or, in JavaScript, a pending `signal.promise`, including requests whose notification is already queued. The first observer reserves one slot; replacement or a second observer on the same request consumes no additional slot. Removing the last observer releases the slot while the request is active. Once a notification is queued, its slot stays reserved even if the callback is removed, until the entry runs or is canceled. Completion, failure, and shutdown also release slots. At capacity, a new observer registration fails before changing the request (`RangeError` in JavaScript; Lua error from `on_abort`). A saturated observer table does not prevent native cancellation, request terminal transition, or cleanup. It does not discard an already accepted observer; notification remains best effort if timer scheduling itself fails or the runtime shuts down.
 - **Callback failure** (it throws, trips its budget, holds a transaction) is logged once. Nothing is retried (§3.3). It cannot leak a runtime resource: those were retired at commit.
 - In Lua, `req:aborted()` is the flag, and `req:on_abort(fn)` follows the same table.
-- **There is no promise.** A handler's own code after an abort never runs (§3), so reactions it registered could not either (fourth review).
+- **JavaScript `signal.promise`** resolves with the reason in the notification entry. Ordinary promise reactions registered by the abandoned request retain that request's run tag and stay suppressed. Explicit `onabort` and live requests' independently owned reactions remain eligible.
 
 **Ordering**
 - `aborted` and `req.state` flip at commit (phase 1).

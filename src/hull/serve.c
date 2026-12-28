@@ -21,7 +21,6 @@
 
 #ifdef HL_ENABLE_JS
 #include "hull/runtime/js.h"
-#include "hull/shared/secret_env.h"   /* H9 */
 #endif
 
 #ifdef HL_ENABLE_LUA
@@ -33,6 +32,7 @@
  * runtime #ifdef - under RUNTIME=lua / HL_ENABLE_JS=0 the declaration would
  * disappear and the call become an implicit declaration (an error on GCC 14). */
 #include "hull/shared/cli_log.h"
+#include "hull/shared/secret_env.h"   /* H9 */
 #include "hull/shared/lifecycle_stats.h"
 #include "hull/shared/build_plugin.h"
 #include "hull/shared/generation.h"
@@ -3643,6 +3643,40 @@ static int hl_serve_wire_and_start(HlServerState *s)
     if (hl_serve_wire_routes(s) != 0) {
         hl_serve_undo_caps(s);
         return -1;
+    }
+
+    /* Keel's server body limit bounds every route, streaming multipart ones
+     * too (keel 32533580). A multipart route may take more than
+     * --body-max-size (its own max_total_size, or a max_part_size past it),
+     * so raise the server limit to the largest one now that every route is
+     * wired, before serving (kl_http_server_set_max_body_size refuses once a
+     * run has begun). Buffered routes keep their own reader cap, at most
+     * --body-max-size (hl_cap_body_factory), and app.sse routes refuse any
+     * body (hl_cap_body_refuse_factory). What the raised limit still reaches
+     * is the drain of a body sent to a path with no reader (a 404, a
+     * WebSocket upgrade path, a middleware-only path), so it is capped at
+     * HL_MULTIPART_SERVER_LIMIT_MAX: a route's caps are app values with no
+     * ceiling (a max_part_size of 2^62 saturates to SIZE_MAX). */
+    {
+        size_t limit = s->cfg.body_max_size > 0 ? (size_t)s->cfg.body_max_size
+                                                : (size_t)HL_BODY_MAX_SIZE;
+        size_t need = hl_cap_multipart_max_route_total();
+        if (need > HL_MULTIPART_SERVER_LIMIT_MAX) {
+            log_warn("[hull] a multipart route takes up to %zu bytes; the server "
+                     "body limit is raised only to %zu, so a larger upload is "
+                     "answered 413", need, (size_t)HL_MULTIPART_SERVER_LIMIT_MAX);
+            need = HL_MULTIPART_SERVER_LIMIT_MAX;
+        }
+        if (need > limit) {
+            if (kl_http_server_set_max_body_size(&s->server, need) != 0) {
+                log_error("[hull] could not raise the server body limit to %zu "
+                          "for a multipart route", need);
+                hl_serve_undo_caps(s);
+                return -1;
+            }
+            log_info("[hull] server body limit raised to %zu for a multipart route "
+                     "(--body-max-size is %zu; buffered routes keep it)", need, limit);
+        }
     }
 
     /* Close the registration bindings (app.get / use / use_post / ws /

@@ -242,3 +242,15 @@ export function testFile(): void {
     // @ts-expect-error - a test needs a body function
     test("missing");
 }
+
+export async function streamHandler(req: Hull.Request, res: Hull.Response): Promise<void> {
+    const s: Hull.ResponseStream = res.stream({ status: 200, headers: { "Content-Type": "text/event-stream" } });
+    await s.comment("queued");
+    await s.event("tick", "data", "1");
+    await s.event(null, "data");
+    await s.write(new Uint8Array([1, 2, 3]));
+    await s.write("text");
+    const ended: boolean = s.close();
+    const isClosed: boolean = s.closed;
+    void req; void ended; void isClosed;
+}

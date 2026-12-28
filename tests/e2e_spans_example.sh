@@ -27,7 +27,14 @@ for w in "$ROOT/build/wamrc" "$ROOT/build/wamrc-build/wamrc" "$(command -v wamrc
     [ -n "$w" ] && [ -x "$w" ] && { WAMRC="$w"; break; }
 done
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"; PID=""
+# The server under test is stopped on every exit path (a failure, an
+# interrupt), not only after its checks.
+stop_server() {
+    if [ -n "$PID" ]; then kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null || true; PID=""; fi
+}
+trap 'stop_server; rm -rf "$TMP"' EXIT
+trap 'exit 1' INT TERM
 cp -r "$ROOT/examples/mapped_spans" "$TMP/app"
 
 # Guard: the example's committed SDK header is byte-exact to the canonical
@@ -50,7 +57,7 @@ fi
 check() {
     label="$1"; workdir="$2"; shift 2
     PORT=$((19860 + $$ % 300))
-    ( cd "$workdir" && "$@" -p "$PORT" -l debug ) >"$TMP/srv.log" 2>&1 &
+    ( cd "$workdir" && exec "$@" -p "$PORT" -l debug ) >"$TMP/srv.log" 2>&1 &
     PID=$!; sleep 2
     if ! kill -0 $PID 2>/dev/null; then fail "$label: server start"; cat "$TMP/srv.log"; return; fi
     ok=$(curl -s --max-time 6 "http://127.0.0.1:$PORT/read?name=source")
@@ -59,7 +66,7 @@ check() {
     rng=$(curl -s --max-time 6 "http://127.0.0.1:$PORT/read?name=source&off=5000")
     is_aot=0
     grep -qE "cached module 'spanreader' \(abi=[0-9]+, aot=1" "$TMP/srv.log" && is_aot=1
-    kill $PID 2>/dev/null; wait $PID 2>/dev/null || true
+    stop_server
     [ "$ok" = "ok name=source len=4096 foff=8195 off=0 val=3" ] \
         && pass "$label: bounded read (name+len+foffset+value)" \
         || fail "$label: bounded read (got: $ok)"

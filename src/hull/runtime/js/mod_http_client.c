@@ -185,7 +185,9 @@ static JSValue js_http_response_charged(JSContext *ctx, KlHttpClientResponse *re
  * whatever its size: a floor charged before anything is converted (audit
  * 39 - a refused connect in a try loop ran ~10 min per budget). */
 #define JS_HTTP_CHARGE_REQUEST(ctx) \
-    do { if (hl_js_budget_charge((ctx), HL_WORK_HTTP_REQUEST_UNITS)) \
+    do { if (hl_js_notification_gate((ctx), (HlJS *)JS_GetContextOpaque(ctx), \
+                                      "http request") != 0 || \
+             hl_js_budget_charge((ctx), HL_WORK_HTTP_REQUEST_UNITS)) \
              return JS_EXCEPTION; } while (0)
 
 /* opts.timeoutMs of @p opts (if it is an object): ONE deadline for the whole
@@ -774,7 +776,7 @@ static JSValue js_http_fetch(JSContext *ctx, JSValueConst this_val,
     js->base.http_inflight++;
     /* No request holds a detached fetch: teardown cancels it (audit 14). */
     if (async_ctx->detached)
-        hl_async_ctx_track(async_ctx, &js->base.async_live);
+        hl_js_async_track(js, async_ctx);
 
     return promise;
 }
@@ -1344,7 +1346,7 @@ static JSValue hs_park(JSContext *ctx, HlJsHttpStream *o, int kind,
     actx->free_driver = hs_ctx_done;
     if (actx->detached) {
         actx->on_shutdown = hs_on_shutdown;
-        hl_async_ctx_track(actx, &js->base.async_live);
+        hl_js_async_track(js, actx);
     }
     return promise;
 }
@@ -1611,7 +1613,7 @@ static JSValue js_http_stream(JSContext *ctx, JSValueConst this_val,
     o->inflight = &js->base.http_inflight;
     js->base.http_inflight++;
     o->track.stop = hs_teardown;
-    hl_async_teardown_link(&js->base.async_live, &o->track);
+    hl_js_teardown_link(js, &o->track);
     JS_FreeCString(ctx, method);
     JS_FreeCString(ctx, url);
     js_http_body_free(ctx, &jbody);

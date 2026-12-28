@@ -868,8 +868,12 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         return;
     }
 
-    if (state == JS_PROMISE_FULFILLED || state == JS_PROMISE_REJECTED)
+    if (state == JS_PROMISE_FULFILLED || state == JS_PROMISE_REJECTED) {
+        /* §3: the run's terminal. */
+        (void)hl_req_life_commit(jc->life, state == JS_PROMISE_FULFILLED
+                                 ? HL_REQ_COMPLETED : HL_REQ_FAILED, NULL);
         hl_req_life_kill(jc->life);   /* the handler is done with its request */
+    }
 
     if (state == JS_PROMISE_FULFILLED) {
         JS_FreeValue(ctx, jc->link.handler_promise);
@@ -967,6 +971,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         if (handler_pending && conn && !rewired && jc->life &&
             hl_req_life_live(jc->life) && jc->life->owner == HL_OWNER_FREE &&
             jc->life->parked == 0 && jc->life->attached == 0) {
+            /* §3: none of the run's code runs once it is over. */
             hl_req_life_kill(jc->life);
             if (run) run->done = 1;
             /* A run the wait check above failed (it held a transaction
@@ -1060,6 +1065,7 @@ static void mp_js_cont_cancel(HlAsyncCont *self)
     hl_res_base_forget_conn(&jc->js->res_bases, jc->conn);
     jc->conn = NULL;
     mp_cont_set_parked(jc, 0, hl_owner_gone);
+    hl_js_req_commit_hangup(jc->js, jc->life);   /* §3: the client hung up */
     hl_req_life_kill(jc->life);   /* the connection, and its request, are gone */
 }
 

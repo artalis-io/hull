@@ -61,6 +61,10 @@ __attribute__((weak)) int hl_smtp_server_sweep(HlSmtpServerCtx *s)
 #include "hull/cap/body.h"
 __attribute__((weak)) void hl_cap_multipart_set_body_limit(size_t limit)
 { (void)limit; }
+/* serve.o asks it after wiring, to raise Keel's server body limit for a
+ * multipart route; without the http feature there is no route. */
+__attribute__((weak)) size_t hl_cap_multipart_max_route_total(void)
+{ return 0; }
 #endif
 
 /* Present in EVERY native base (not gated on HL_ENABLE_HTTP_SERVER): a reduced
@@ -121,6 +125,12 @@ __attribute__((weak)) void hl_lua_request_done(HlLua *lua, const KlHttpRequest *
 __attribute__((weak)) void hl_lua_ws_conns_release(HlLua *lua)
 {
     (void)lua;
+}
+struct HlReqLife;
+__attribute__((weak)) int hl_lua_res_stream_finish(struct HlReqLife *life, int ok)
+{
+    (void)life; (void)ok;
+    return -1;
 }
 #endif /* HL_ENABLE_LUA */
 
@@ -194,5 +204,10 @@ __attribute__((weak)) int hl_js_drop_unwaited_read(HlJS *js, struct HlReqLife *l
 {
     (void)js; (void)life; (void)run; (void)in_pump;
     return 0;
+}
+__attribute__((weak)) int hl_js_res_stream_finish(struct HlReqLife *life, int ok)
+{
+    (void)life; (void)ok;
+    return -1;
 }
 #endif /* HL_ENABLE_JS */

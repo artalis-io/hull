@@ -304,7 +304,7 @@ static JSValue js_unix_exchange(JSContext *ctx, JSValueConst this_val,
     } else {
         /* No request holds it: a teardown cancels it, and the exchange's
          * free closes the socket. */
-        hl_async_ctx_track(actx, &js->base.async_live);
+        hl_js_async_track(js, actx);
     }
     ret = promise;
 out:

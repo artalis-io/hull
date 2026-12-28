@@ -17,6 +17,7 @@
  */
 
 #include "mod_buffer.h"
+#include "refusal.h"
 #include "hull/shared/work_charge.h"   /* hl_work_send_units */
 #include "hull/cap/ws.h"
 #include "hull/utils/alloc.h"
@@ -113,6 +114,10 @@ static int lua_ws_conn_path(lua_State *L)
 
 static int lua_ws_conn_send(lua_State *L)
 {
+    HlLua *lua = get_hl_lua(L);
+    if (lua && lua->notification_co)
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
+                             "ws.send cannot start in an abort notification");
     HlWsConnUD *ud = (HlWsConnUD *)luaL_checkudata(L, 1, HL_WS_CONN_MT);
     if (!ud->conn || ud->conn->closed || !ud->conn->kl_ws) {
         lua_pushnil(L);
@@ -147,6 +152,10 @@ static int lua_ws_conn_send(lua_State *L)
 
 static int lua_ws_conn_send_binary(lua_State *L)
 {
+    HlLua *lua = get_hl_lua(L);
+    if (lua && lua->notification_co)
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
+                             "ws.send_binary cannot start in an abort notification");
     HlWsConnUD *ud = (HlWsConnUD *)luaL_checkudata(L, 1, HL_WS_CONN_MT);
     if (!ud->conn || ud->conn->closed || !ud->conn->kl_ws) {
         lua_pushnil(L);
@@ -191,6 +200,10 @@ static int lua_ws_conn_close(lua_State *L)
 
 static int lua_ws_conn_ping(lua_State *L)
 {
+    HlLua *lua = get_hl_lua(L);
+    if (lua && lua->notification_co)
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
+                             "ws.ping cannot start in an abort notification");
     HlWsConnUD *ud = (HlWsConnUD *)luaL_checkudata(L, 1, HL_WS_CONN_MT);
     if (!ud->conn || ud->conn->closed || !ud->conn->kl_ws)
         return 0;
@@ -284,6 +297,9 @@ void hl_lua_ws_register_conn_mt(lua_State *L)
 static int lua_ws_broadcast(lua_State *L)
 {
     HlLua *lua = get_hl_lua(L);
+    if (lua->notification_co)
+        return hl_lua_refuse(L, HL_LUA_REFUSAL_WAIT
+                             "ws.broadcast cannot start in an abort notification");
     HlWsRegistry *reg = lua->base.ws_registry;
     if (!reg) {
         lua_pushinteger(L, 0);

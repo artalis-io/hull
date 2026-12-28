@@ -143,6 +143,7 @@ typedef struct HlJS {
      * max_heap_bytes (read_buf_append, audit 19: the cap was per part, so
      * concurrent uploads held max_heap_bytes each). */
     size_t          mp_read_bytes;
+    size_t          watched_req_notifications; /* active or scheduled observers */
 
     /* Module search paths */
     const char     *app_dir;         /* application root directory */
@@ -154,6 +155,8 @@ typedef struct HlJS {
     /* Per-runtime response class (avoids global statics) */
     uint32_t        response_class_id;
     int             response_class_registered;
+    int             req_signal_class_registered;   /* req.signal (runtime/js/req_signal.c) */
+    int             res_stream_class_registered;   /* res.stream() (runtime/js/res_stream.c) */
 
     /* Manifest-extraction leniency (issue #114): a transient runtime that only
      * reads app.manifest() sets this so an unresolvable `hull:*` import (a
@@ -214,6 +217,10 @@ typedef struct HlJS {
      * a continuation created now takes a reference, and kills it when the
      * handler completes or the continuation is cancelled. */
     struct HlReqLife *active_life;
+    /* A holder due inside its own Keel frame completes at that frame's end. */
+    struct HlReqLife *frame_life;
+    int               frame_dispatch;
+    struct HlReqLife **dispatch_life_out;
     /* The run whose code the active_* fields describe (audit 30). Every
      * entry starts a run with a fresh tag (hl_js_run_tag_new), a resume
      * re-enters its continuation's (hl_js_run_tag_enter), and QuickJS runs a
@@ -223,6 +230,7 @@ typedef struct HlJS {
      * op it makes is not this entry's (hl_js_async_cont_create). */
     uint64_t        run_tag_next;   /* last tag handed out */
     uint64_t        entry_tag;      /* the active run's */
+    uint64_t        notification_tag; /* terminal callback run, while it drains */
     uint64_t        cli_main_tag;   /* app.main's own run's (0 = none) */
     /* The app's module top level (C audit L4): set while hl_js_load_app
      * evaluates it, and the tag it ran under (0 = none, or manifest
@@ -242,10 +250,12 @@ typedef struct HlJS {
      * (hl_js_run_jobs) - whenever it is queued: a reaction the run left on a
      * promise Hull does not drive can be queued long after the run was
      * answered. A tag is forgotten only once no code can run under it any
-     * more - no pending job and no reaction on a pending promise carries it
-     * (the sweep in hl_js_run_tag_fail, JS_ForEachLiveJobTag) - so no live
+     * more - no pending job, promise reaction or retained event listener
+     * carries it (the sweep in hl_js_run_tag_fail) - so no live
      * failed run is ever evicted (audit 33: a 32-slot ring overwrote, and a
      * run's slot was freed when its request was answered). */
+    /* Non-owning list of listener tags, unlinked by QuickJS finalizers. */
+    struct HlJsEventOwner *event_owners;
     uint64_t       *txn_dead_tags;
     size_t          txn_dead_len;
     size_t          txn_dead_cap;
@@ -303,6 +313,7 @@ typedef struct HlJS {
      * HlJsTask list, async.c): each holds its function until its loop turn,
      * and hl_js_free releases the ones that never got one. */
     void           *tasks;
+    size_t          abort_timeout_count; /* pending standalone timeout tasks */
     /* Detached sleep timers still holding promise references (async.c). */
     struct HlJsSleepTimer *sleep_timers;
 

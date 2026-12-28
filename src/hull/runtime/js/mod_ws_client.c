@@ -147,6 +147,8 @@ static const JSClassDef js_ws_client_conn_class = {
 static JSValue js_ws_client_send(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
+    if (hl_js_notification_gate(ctx, get_hl_js(ctx), "ws.send") != 0)
+        return JS_EXCEPTION;
     (void)argc;
     HlJSWsClientUD *ud = (HlJSWsClientUD *)JS_GetOpaque(this_val,
                                                              js_ws_client_conn_class_id);
@@ -176,6 +178,8 @@ static JSValue js_ws_client_send(JSContext *ctx, JSValueConst this_val,
 static JSValue js_ws_client_send_binary(JSContext *ctx, JSValueConst this_val,
                                           int argc, JSValueConst *argv)
 {
+    if (hl_js_notification_gate(ctx, get_hl_js(ctx), "ws.sendBinary") != 0)
+        return JS_EXCEPTION;
     (void)argc;
     HlJSWsClientUD *ud = (HlJSWsClientUD *)JS_GetOpaque(this_val,
                                                              js_ws_client_conn_class_id);
@@ -281,6 +285,8 @@ static JSValue js_ws_client_close(JSContext *ctx, JSValueConst this_val,
 static JSValue js_ws_client_ping(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
+    if (hl_js_notification_gate(ctx, get_hl_js(ctx), "ws.ping") != 0)
+        return JS_EXCEPTION;
     HlJSWsClientUD *ud = (HlJSWsClientUD *)JS_GetOpaque(this_val,
                                                              js_ws_client_conn_class_id);
     if (!ud || !ud->client || ud->closed)
@@ -675,6 +681,8 @@ static JSValue js_ws_connect(JSContext *ctx, JSValueConst this_val,
      * loses track across the early-return below. */
     /* cppcheck-suppress unreadVariable */
     HlJS *js = get_hl_js(ctx);
+    if (hl_js_notification_gate(ctx, js, "ws.connect") != 0)
+        return JS_EXCEPTION;
 
     if (argc < 2)
         return JS_ThrowTypeError(ctx, "ws.connect requires (url, handlers)");
@@ -858,7 +866,7 @@ static JSValue js_ws_connect(JSContext *ctx, JSValueConst this_val,
 
     ud->client = client;
     ud->teardown.stop = js_ws_client_teardown_stop;
-    hl_async_teardown_link(&js->base.async_live, &ud->teardown);
+    hl_js_teardown_link_unowned(js, &ud->teardown);
 
     /* Connect + handshake deadline (audit 25): the manifest's http timeout,
      * else 30 s, as http.fetch. Without one the connect is not started. */
