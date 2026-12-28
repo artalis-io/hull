@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "../test_tmpdir.h"
@@ -1101,6 +1102,154 @@ UTEST(tool, unveil_check_denied)
     /* Path outside unveiled dirs denied */
     ASSERT_NE(hl_tool_unveil_check(&ctx, "/etc/passwd", 'r'), 0);
     hl_tool_unveil_free(&ctx);
+}
+
+/* #1375: a grant that does not exist yet must be stored in the form the
+ * check compares against. The check canonicalises a missing path through its
+ * nearest existing ancestor; the grant was stored RAW, so whenever that
+ * ancestor resolved to another spelling the grant matched nothing below it:
+ * $TMPDIR (/var/folders/...) is /private/var/... on macOS, and under
+ * cosmocc 5.x on Windows "/" is "/C", so a missing "/tmp" (C:\tmp) grant
+ * denied "/tmp/foo/bar" - tool.unveil_check_allowed / _denied there. */
+UTEST(tool, unveil_missing_grant_matches_below_itself_only)
+{
+    char base[HL_TEST_PATH_MAX];
+    ASSERT_TRUE(hl_test_mkdtemp(base, sizeof base, "hull_mg") != NULL);
+    char grant[PATH_MAX], below[PATH_MAX], deep[PATH_MAX], sibling[PATH_MAX],
+         prefix[PATH_MAX], escape[PATH_MAX];
+    snprintf(grant, sizeof grant, "%s/missing", base);
+    snprintf(below, sizeof below, "%s/missing/out.o", base);
+    snprintf(deep, sizeof deep, "%s/missing/a/b/c", base);
+    snprintf(sibling, sizeof sibling, "%s/other/out.o", base);
+    snprintf(prefix, sizeof prefix, "%s/missingX/out.o", base);
+    snprintf(escape, sizeof escape, "%s/missing/../other/out.o", base);
+
+    HlToolUnveilCtx ctx;
+    hl_tool_unveil_init(&ctx);
+    ASSERT_EQ(hl_tool_unveil_add(&ctx, grant, "rwc"), 0);
+    hl_tool_unveil_seal(&ctx);
+
+    EXPECT_EQ(hl_tool_unveil_check(&ctx, grant, 'w'), 0);
+    EXPECT_EQ(hl_tool_unveil_check(&ctx, below, 'w'), 0);
+    EXPECT_EQ(hl_tool_unveil_check(&ctx, deep, 'c'), 0);
+    /* Negative controls: nothing beside, above or textually alike. */
+    EXPECT_NE(hl_tool_unveil_check(&ctx, sibling, 'r'), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, prefix, 'r'), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, base, 'r'), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, escape, 'r'), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, escape, 'w'), 0);
+
+    /* Created after the grant, the same paths still pass, and still only
+     * those: the grant names the location, not the spelling. */
+    ASSERT_EQ(mkdir(grant, 0700), 0);
+    EXPECT_EQ(hl_tool_unveil_check(&ctx, below, 'w'), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, sibling, 'w'), 0);
+
+    hl_tool_unveil_free(&ctx);
+    rmdir(grant);
+    rmdir(base);
+}
+
+/* #1375: a grant reached through a symbolic link is the link's TARGET. The
+ * raw spelling was stored beside the resolved one, so once the link was
+ * replaced by a real directory the grant matched that directory - a
+ * location it never resolved to. */
+UTEST(tool, unveil_grant_through_symlink_is_its_target_only)
+{
+    char tbase[HL_TEST_PATH_MAX];
+    ASSERT_TRUE(hl_test_mkdtemp(tbase, sizeof tbase, "hull_sg") != NULL);
+    /* Resolved, so a raw spelling of the link is also its canonical
+     * parent's spelling (on macOS $TMPDIR is under the /var symlink). */
+    char base[PATH_MAX];
+    ASSERT_TRUE(realpath(tbase, base) != NULL);
+    char target[PATH_MAX + 16], link[PATH_MAX + 16], via_link[PATH_MAX + 16],
+         via_target[PATH_MAX + 16];
+    snprintf(target, sizeof target, "%s/target", base);
+    snprintf(link, sizeof link, "%s/link", base);
+    snprintf(via_link, sizeof via_link, "%s/link/out.o", base);
+    snprintf(via_target, sizeof via_target, "%s/target/out.o", base);
+    ASSERT_EQ(mkdir(target, 0700), 0);
+    ASSERT_EQ(symlink(target, link), 0);
+
+    HlToolUnveilCtx ctx;
+    hl_tool_unveil_init(&ctx);
+    ASSERT_EQ(hl_tool_unveil_add(&ctx, link, "rwc"), 0);
+    hl_tool_unveil_seal(&ctx);
+    EXPECT_EQ(ctx.count, 1);   /* one entry: the target */
+
+    EXPECT_EQ(hl_tool_unveil_check(&ctx, via_target, 'w'), 0);
+    EXPECT_EQ(hl_tool_unveil_check(&ctx, via_link, 'w'), 0);
+
+    /* The link replaced by a directory of its own: not the granted one. */
+    ASSERT_EQ(unlink(link), 0);
+    ASSERT_EQ(mkdir(link, 0700), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, via_link, 'r'), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, via_link, 'w'), 0);
+    EXPECT_EQ(hl_tool_unveil_check(&ctx, via_target, 'w'), 0);
+
+    hl_tool_unveil_free(&ctx);
+    rmdir(link);
+    rmdir(target);
+    rmdir(base);
+}
+
+/* #1375: a grant that cannot be canonicalised is refused and permits
+ * nothing - a "." / ".." piece or a symbolic link in its missing tail, the
+ * same rules the check applies. Stored raw before, such a grant could only
+ * match by accident. */
+UTEST(tool, unveil_refuses_uncanonical_grant)
+{
+    char base[HL_TEST_PATH_MAX];
+    ASSERT_TRUE(hl_test_mkdtemp(base, sizeof base, "hull_ug") != NULL);
+    char dotdot[PATH_MAX], dangling[PATH_MAX], via_dangling[PATH_MAX],
+         inside[PATH_MAX];
+    snprintf(dotdot, sizeof dotdot, "%s/nx/../granted", base);
+    snprintf(dangling, sizeof dangling, "%s/dangling", base);
+    snprintf(via_dangling, sizeof via_dangling, "%s/dangling/sub", base);
+    snprintf(inside, sizeof inside, "%s/granted/out.o", base);
+    ASSERT_EQ(symlink("/nonexistent-hull-1375/dir", dangling), 0);
+
+    HlToolUnveilCtx ctx;
+    hl_tool_unveil_init(&ctx);
+    EXPECT_EQ(hl_tool_unveil_add(&ctx, dotdot, "rwc"), -1);
+    EXPECT_EQ(hl_tool_unveil_add(&ctx, via_dangling, "rwc"), -1);
+    EXPECT_EQ(ctx.count, 0);
+    hl_tool_unveil_seal(&ctx);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, inside, 'w'), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, base, 'r'), 0);
+
+    hl_tool_unveil_free(&ctx);
+    unlink(dangling);
+    rmdir(base);
+}
+
+/* #1375, Windows under cosmocc 5.x: "/tmp" is the system drive's C:\tmp,
+ * not the temp directory (4.0.2 mapped /tmp to GetTempPath()). A "/tmp"
+ * grant covers the paths open() reaches under that spelling and nothing in
+ * the real temp directory. Elsewhere /tmp is the temp directory. */
+UTEST(tool, unveil_tmp_grant_on_windows_is_not_the_temp_dir)
+{
+    if (!hl_host_is_windows()) UTEST_SKIP("Windows path model");
+    char td[HL_TEST_PATH_MAX];
+    ASSERT_TRUE(hl_test_mkdtemp(td, sizeof td, "hull_wt") != NULL);
+    char rtd[PATH_MAX];
+    ASSERT_TRUE(realpath(td, rtd) != NULL);
+    char rtmp[PATH_MAX];
+    if (realpath("/tmp", rtmp) != NULL &&
+        strncasecmp(rtd, rtmp, strlen(rtmp)) == 0)
+        UTEST_SKIP("this host's temp directory is under /tmp");
+    char in_td[PATH_MAX];
+    snprintf(in_td, sizeof in_td, "%s/out.o", rtd);
+
+    HlToolUnveilCtx ctx;
+    hl_tool_unveil_init(&ctx);
+    ASSERT_EQ(hl_tool_unveil_add(&ctx, "/tmp", "rwc"), 0);
+    hl_tool_unveil_seal(&ctx);
+    EXPECT_EQ(hl_tool_unveil_check(&ctx, "/tmp/hull-1375/out.o", 'w'), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, in_td, 'r'), 0);
+    EXPECT_NE(hl_tool_unveil_check(&ctx, in_td, 'w'), 0);
+    hl_tool_unveil_free(&ctx);
+    rmdir(td);
 }
 
 /* audit 8 M3: when a component is missing, realpath fails and the check

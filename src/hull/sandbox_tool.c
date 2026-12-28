@@ -237,8 +237,16 @@ int hl_tool_sandbox_plan(HlToolSandboxPlan *plan,
 
     /* Temp directory: read/write/create, and execute - the build stages
      * tooling and intermediate artifacts there. First: it doubles as the
-     * kernel probe (see hl_tool_sandbox_init). */
-    plan_add(plan, "/tmp", "rwcx", 0);
+     * kernel probe (see hl_tool_sandbox_init).
+     *
+     * Not on a Windows host (a cosmo APE there, which has no kernel tool
+     * sandbox, so no probe either). Under cosmocc 5.x "/tmp" there is the
+     * system drive's C:\tmp, not the temp directory (4.0.2 mapped it to
+     * GetTempPath()), and a build's temp directory on Windows is the shared
+     * ~/.hull/tmp granted below. Granting "/tmp" would make a write grant of
+     * a directory at the root of the system drive. */
+    if (!hl_host_is_windows())
+        plan_add(plan, "/tmp", "rwcx", 0);
 
     if (app_dir && dir_exists_p(app_dir))
         plan_add(plan, app_dir, "r", 0);

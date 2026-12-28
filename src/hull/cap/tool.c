@@ -44,48 +44,40 @@ void hl_tool_unveil_init(HlToolUnveilCtx *ctx)
     memset(ctx, 0, sizeof(*ctx));
 }
 
+static int tool_canonical_path(const char *path, char out[PATH_MAX]);
+
 int hl_tool_unveil_add(HlToolUnveilCtx *ctx, const char *path, const char *perms)
 {
     if (!ctx || !path || !perms) return -1;
     if (ctx->sealed) return -1;
     if (ctx->count >= HL_TOOL_MAX_UNVEILED) return -1;
 
-    /* Resolve to absolute path if possible */
-    char resolved[PATH_MAX];
-    const char *use_path = path;
-    int resolved_differs = 0;
-    if (realpath(path, resolved) != NULL) {
-        if (strcmp(resolved, path) != 0)
-            resolved_differs = 1;
-        use_path = resolved;
-    }
+    /* A grant is stored in exactly the form hl_tool_unveil_check compares
+     * against: the canonical path from the same function (realpath when it
+     * exists, else its nearest existing ancestor's realpath plus a tail with
+     * no "." / ".." / symlink). A grant that cannot be canonicalised is not
+     * stored, so it permits nothing.
+     *
+     * This used to store realpath() when the grant existed and the RAW
+     * spelling when it did not, plus the raw spelling beside a resolved one.
+     * A missing grant's raw spelling then never matched a checked path below
+     * it whenever the existing ancestor resolved to another spelling: the
+     * check canonicalises through that ancestor (/tmp -> /private/tmp on
+     * macOS; under cosmocc 5.x on Windows "/" -> "/C", so a missing "/tmp"
+     * grant - C:\tmp - denied "/tmp/foo", which is "/C/tmp/foo"). And a raw
+     * spelling naming a symlink would match its own path again once the link
+     * was replaced by a directory, a location the grant never resolved to. */
+    char canon[PATH_MAX];
+    if (tool_canonical_path(path, canon) != 0) return -1;
 
-    /* Store the resolved copy */
-    char *dup = strdup(use_path);
+    char *dup = strdup(canon);
     if (!dup) return -1;
-
     char *perms_dup = strdup(perms);
     if (!perms_dup) { free(dup); return -1; }
 
     ctx->entries[ctx->count].path = dup;
     ctx->entries[ctx->count].perms = perms_dup;
     ctx->count++;
-
-    /* If resolved path differs (e.g. /tmp → /private/tmp on macOS),
-     * also store the original path for prefix matching */
-    if (resolved_differs && ctx->count < HL_TOOL_MAX_UNVEILED) {
-        char *dup_orig = strdup(path);
-        char *perms_dup2 = strdup(perms);
-        if (dup_orig && perms_dup2) {
-            ctx->entries[ctx->count].path = dup_orig;
-            ctx->entries[ctx->count].perms = perms_dup2;
-            ctx->count++;
-        } else {
-            free(dup_orig);
-            free(perms_dup2);
-        }
-    }
-
     return 0;
 }
 
