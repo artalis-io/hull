@@ -56,6 +56,13 @@
  * written - the scanners refuse it either way. */
 const char *hl_host_home(void);
 const char *hl_host_home(void) { return NULL; }
+/* The glob checks' root test (shared/host.c, not linked here): the POSIX
+ * answer, the only root a fuzzed literal can resolve to on this host. */
+int hl_host_path_is_root(const char *resolved);
+int hl_host_path_is_root(const char *resolved)
+{
+    return resolved && resolved[0] == '/' && resolved[1] == '\0';
+}
 
 /* Generated line comments may end at CR (Postgres ends one there), and a
  * '"' may sit inside a literal or comment: the two defects audit 28 found
