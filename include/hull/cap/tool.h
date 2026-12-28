@@ -19,17 +19,12 @@
 
 /* ── Unveil path table ─────────────────────────────────────────────── */
 
-/* Cap on unveiled tool-mode paths. The default set already fills ~16 (each
- * add can store TWO entries when realpath differs), so keep headroom for the
- * cosmo/Windows ~/.hull/tmp entry + future additions - an over-full table
- * silently drops adds (hl_tool_unveil_add returns -1 at the cap). */
-/* Generous headroom. Each add can consume TWO slots (the resolved path plus
- * the original when realpath differs - on a usr-merged Linux /bin, /lib and
- * /lib64 are all symlinks, so those three alone take six), and an add past
- * the cap is dropped SILENTLY. At 24 the table sat one entry from full: a
- * single extra unveil pushed it over and the LAST add - the temp dir - was
- * the one lost, which broke every `hull compute test` because those run
- * entirely out of a tempdir. */
+/* Cap on unveiled tool-mode paths. Each add stores one entry (its canonical
+ * path), and an add past the cap is refused (-1): sandbox_tool.c ignores that
+ * return, so a full table drops a grant silently. Generous headroom: at 24
+ * the table (then two slots per symlinked grant) sat one entry from full, and
+ * the LAST add - the temp dir - was the one lost, which broke every
+ * `hull compute test` because those run entirely out of a tempdir. */
 #define HL_TOOL_MAX_UNVEILED 96
 
 typedef struct {
@@ -49,8 +44,11 @@ typedef struct HlToolUnveilCtx {
 void hl_tool_unveil_init(HlToolUnveilCtx *ctx);
 
 /*
- * Add a path to the unveil table. The path is resolved via realpath()
- * (or used as-is if it doesn't exist yet). Returns 0 on success, -1 if full.
+ * Add a path to the unveil table, stored in the canonical form
+ * hl_tool_unveil_check compares against (the same canonicalisation: realpath,
+ * or a missing path's nearest existing ancestor's realpath plus a tail with no
+ * "." / ".." / symlink). Returns 0 on success, -1 if sealed, full, or the path
+ * cannot be canonicalised (nothing is stored then).
  */
 int hl_tool_unveil_add(HlToolUnveilCtx *ctx, const char *path, const char *perms);
 

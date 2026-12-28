@@ -228,7 +228,10 @@ UTEST(tool_sandbox, plan_grants_hull_caches_read_only)
     EXPECT_TRUE(plan_has(&p, f.home, ".hull/blobs/tools", "rx"));
     EXPECT_TRUE(plan_has(&p, f.home, ".hull/tools", "rx"));
     EXPECT_FALSE(plan_has(&p, f.home, ".hull", "r"));
-    EXPECT_STREQ(p.g[0].path, "/tmp");        /* the kernel probe stays first */
+    if (hl_host_is_windows())                 /* #1375: C:\tmp there, not temp */
+        for (int i = 0; i < p.n; i++) EXPECT_STRNE(p.g[i].path, "/tmp");
+    else
+        EXPECT_STREQ(p.g[0].path, "/tmp");    /* the kernel probe stays first */
 
     /* Loaded into a userspace list: a feature archive is readable, not
      * writable; ~/.hull itself is not reachable. */
