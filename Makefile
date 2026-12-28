@@ -1406,6 +1406,12 @@ ifeq ($(HL_ENABLE_STREAM_PIPE_THROUGH),1)
   endif
   CFLAGS += -DHL_ENABLE_STREAM_PIPE_THROUGH
 endif
+# Synchronous File API foundation, default off and independently composable.
+HL_ENABLE_BLOB ?= 0
+BLOB_ENABLED := $(if $(filter lua,$(RUNTIME)),0,$(if $(filter 0,$(HL_ENABLE_JS)),0,$(HL_ENABLE_BLOB)))
+ifeq ($(HL_ENABLE_BLOB),1)
+  CFLAGS += -DHL_ENABLE_BLOB
+endif
 
 # JS runtime sources
 JS_RT_SRCS := $(wildcard $(SRCDIR)/hull/runtime/js/*.c)
@@ -2055,6 +2061,9 @@ endif
 ifneq ($(STREAM_PIPE_THROUGH_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/stream-pipe-through.d.ts,$(TYPES_FILES))
 endif
+ifneq ($(BLOB_ENABLED),1)
+  TYPES_FILES := $(filter-out types/hwpp/blob.d.ts,$(TYPES_FILES))
+endif
 types_hdr = $(BUILDDIR)/$(subst /,_,$(subst -,_,$(patsubst types/%.d.ts,types_%_d_ts.h,$(1))))
 TYPES_HDRS := $(foreach f,$(TYPES_FILES),$(call types_hdr,$(f)))
 define TYPES_RULE
@@ -2550,6 +2559,7 @@ BUILD_FINGERPRINT := \
   STREAM_PIPE_TO=$(HL_ENABLE_STREAM_PIPE_TO)|\
   TRANSFORM_STREAM=$(HL_ENABLE_TRANSFORM_STREAM)|\
   STREAM_PIPE_THROUGH=$(HL_ENABLE_STREAM_PIPE_THROUGH)|\
+  BLOB=$(HL_ENABLE_BLOB)|\
   HTTP_SERVER=$(HL_ENABLE_HTTP_SERVER)|\
   HTTP_CLIENT=$(HL_ENABLE_HTTP_CLIENT)|\
   DB=$(HL_ENABLE_DB)|\
@@ -3465,6 +3475,11 @@ ifeq ($(TRANSFORM_STREAM_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/transform_stream_boot.h
 $(BUILDDIR)/transform_stream_boot.h: $(SRCDIR)/hull/runtime/js/transform_stream.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char transform_stream_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
+ifeq ($(BLOB_ENABLED),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/blob_boot.h
+$(BUILDDIR)/blob_boot.h: $(SRCDIR)/hull/runtime/js/blob.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char blob_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
 endif
 
 # JS runtime sources

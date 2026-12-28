@@ -32,6 +32,9 @@
 #ifdef HL_ENABLE_QUEUING_STRATEGIES
 #include "queuing_strategies_install.h"
 #endif
+#ifdef HL_ENABLE_BLOB
+#include "blob_install.h"
+#endif
 #include "mod_buffer.h"   /* hl_js_blob_release */
 
 #include "hull/runtime/js_bytecode_cache.h"
@@ -1443,6 +1446,13 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
 #endif
 #ifdef HL_ENABLE_TRANSFORM_STREAM
     if (hl_js_install_transform_stream(js->ctx) != 0) {
+        hl_js_free(js);
+        return -1;
+    }
+#endif
+
+#ifdef HL_ENABLE_BLOB
+    if (hl_js_install_blob(js->ctx) != 0) {
         hl_js_free(js);
         return -1;
     }
