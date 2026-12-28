@@ -37,6 +37,7 @@
 #include "hull/shared/work_charge.h"   /* hl_work_bytes_units */
 
 #include <stdint.h>
+#include <time.h>
 
 /* Charge reading `in_len` bytes and writing `out_len`, before the work; the
  * count hook raises the limit here when the run is over it. */
@@ -127,6 +128,17 @@ static int l_blob_charge(lua_State *L)
 }
 #endif
 
+#ifdef HL_ENABLE_FILE
+static int l_file_now_ms(lua_State *L)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0)
+        return luaL_error(L, "Could not read current time");
+    lua_pushinteger(L, (lua_Integer)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+    return 1;
+}
+#endif
+
 static const luaL_Reg encoding_native[] = {
     { "hex_encode",    l_hex_encode },
     { "hex_decode",    l_hex_decode },
@@ -134,6 +146,9 @@ static const luaL_Reg encoding_native[] = {
     { "base64_decode", l_base64_decode },
 #ifdef HL_ENABLE_BLOB
     { "blob_charge",   l_blob_charge },
+#endif
+#ifdef HL_ENABLE_FILE
+    { "file_now_ms",   l_file_now_ms },
 #endif
     { NULL, NULL },
 };
