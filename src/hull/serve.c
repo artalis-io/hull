@@ -21,7 +21,6 @@
 
 #ifdef HL_ENABLE_JS
 #include "hull/runtime/js.h"
-#include "hull/shared/secret_env.h"   /* H9 */
 #endif
 
 #ifdef HL_ENABLE_LUA
@@ -33,6 +32,7 @@
  * runtime #ifdef - under RUNTIME=lua / HL_ENABLE_JS=0 the declaration would
  * disappear and the call become an implicit declaration (an error on GCC 14). */
 #include "hull/shared/cli_log.h"
+#include "hull/shared/secret_env.h"   /* H9 */
 #include "hull/shared/lifecycle_stats.h"
 #include "hull/shared/build_plugin.h"
 #include "hull/shared/generation.h"

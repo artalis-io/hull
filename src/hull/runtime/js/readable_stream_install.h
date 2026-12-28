@@ -156,6 +156,9 @@ static int hl_js_install_readable_stream(JSContext *ctx, JSValue *ops)
 #ifdef HL_ENABLE_READABLE_ASYNC_ITERATION
     features |= 2;
 #endif
+#ifdef HL_ENABLE_READABLE_BYTE_STREAM
+    features |= 4;
+#endif
     JSValue enabled = JS_NewInt32(ctx, features);
     if (JS_IsException(enabled)) return -1;
     int rc = hl_js_install_stream_boot(ctx, readable_stream_boot,
