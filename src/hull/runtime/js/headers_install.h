@@ -3,6 +3,9 @@
 #include "headers_boot.h"
 #ifdef HL_ENABLE_FETCH
 #include "fetch_boot.h"
+#ifdef HL_ENABLE_WEB_HANDLER
+#include "web_handler_boot.h"
+#endif
 #include "hull/cap/crypto.h"
 
 static JSValue hl_js_form_boundary(JSContext *ctx, JSValueConst self,
@@ -42,7 +45,19 @@ static int hl_js_install_headers(JSContext *ctx, JSValueConst readable_ops)
     JS_FreeValue(ctx, init);
     JS_FreeValue(ctx, result);
     if (JS_IsException(installed)) return -1;
+#ifdef HL_ENABLE_WEB_HANDLER
+    JSValue adapter = JS_Eval(ctx, (const char *)web_handler_boot,
+                              sizeof web_handler_boot - 1, "<WebHandler>",
+                              JS_EVAL_TYPE_GLOBAL);
+    JSValue ready = JS_IsException(adapter) ? JS_EXCEPTION :
+        JS_Call(ctx, adapter, JS_UNDEFINED, 1, &installed);
+    JS_FreeValue(ctx, adapter);
     JS_FreeValue(ctx, installed);
+    if (JS_IsException(ready)) return -1;
+    JS_FreeValue(ctx, ready);
+#else
+    JS_FreeValue(ctx, installed);
+#endif
 #else
     (void)readable_ops;
     JS_FreeValue(ctx, result);

@@ -14,6 +14,7 @@
     "../../examples/**/*.ts"
   ],
   "exclude": [
+    "../../examples/web_backend_ts/**",
     "../../examples/**/static/**",
     "../../examples/**/types/**",
     "../../examples/**/node_modules/**"

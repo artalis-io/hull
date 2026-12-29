@@ -269,4 +269,5 @@
         }
     }
     Object.defineProperty(globalThis, "fetch", {value:fetch, writable:true, configurable:true});
+    return {guard, requests, responses, available};
 })
