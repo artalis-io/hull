@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.examples.json",
+  "include": [
+    "../../types/hull/**/*.d.ts",
+    "../../types/hull-test/**/*.d.ts",
+    "../../types/hwpp/**/*.d.ts",
+    "../../examples/web_backend_ts/**/*.ts"
+  ],
+  "exclude": [
+    "../../examples/**/static/**",
+    "../../examples/**/types/**",
+    "../../examples/**/node_modules/**"
+  ]
+}
