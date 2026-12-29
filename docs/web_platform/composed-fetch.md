@@ -45,8 +45,11 @@ manifest. Native module admission, deadlines, buffering and host checks still
 apply. Use an absolute HTTP or HTTPS URL. An app has no browser document
 base URL. Request uploads are buffered. The response reads from the native
 stream on demand. Canceling a body closes the native stream. Abort before
-headers rejects the JavaScript promise and closes a late native response
-when it appears. There is no native pre-header cancellation handle.
+headers rejects with the signal reason. In Fetch builds the parked native
+header promise exposes cancelPending(), which closes the existing Keel
+client and returns its slot through the stream close path. The continuation
+wakes on the event loop. Once headers settle, cancellation uses the response
+handle, including when header settlement raced with the abort.
 
 This server profile does not follow redirects, implement browser origins,
 CORS enforcement, cookies, caching or browser credentials. The mode value

@@ -1279,6 +1279,22 @@ static JSValue hs_push_result(JSContext *ctx, void *driver)
     return v;
 }
 
+#ifdef HL_ENABLE_FETCH
+static JSValue js_hs_close(JSContext *, JSValueConst, int, JSValueConst *);
+
+/* Only the pending header wait can be cancelled through this promise.
+ * Retaining it must not grant control over subsequent body reads. */
+static JSValue hs_cancel_pending(JSContext *ctx, JSValueConst this_val,
+                                 int argc, JSValueConst *argv, int magic,
+                                 JSValue *data)
+{
+    (void)this_val; (void)magic;
+    HlJsHttpStream *o = JS_GetOpaque(data[0], hl_http_stream_class_id);
+    if (!o || o->kind != HS_PARK_HEAD) return JS_UNDEFINED;
+    return js_hs_close(ctx, data[0], argc, argv);
+}
+#endif
+
 /* Park the call, returning the Promise its result settles; JS_EXCEPTION when
  * the runtime refuses the wait or the park cannot be armed. */
 static JSValue hs_park(JSContext *ctx, HlJsHttpStream *o, int kind,
@@ -1300,6 +1316,20 @@ static JSValue hs_park(JSContext *ctx, HlJsHttpStream *o, int kind,
     JSValue rf[2];
     JSValue promise = JS_NewPromiseCapability(ctx, rf);
     if (JS_IsException(promise)) { hl_async_ctx_free(actx); return promise; }
+#ifdef HL_ENABLE_FETCH
+    if (kind == HS_PARK_HEAD) {
+        JSValue handle = self;
+        JSValue cancel = JS_NewCFunctionData(ctx, hs_cancel_pending, 0, 0, 1, &handle);
+        if (JS_IsException(cancel) ||
+            JS_DefinePropertyValueStr(ctx, promise, "cancelPending", cancel, 0) < 0) {
+            JS_FreeValue(ctx, rf[0]);
+            JS_FreeValue(ctx, rf[1]);
+            JS_FreeValue(ctx, promise);
+            hl_async_ctx_free(actx);
+            return JS_EXCEPTION;
+        }
+    }
+#endif
     extern HlAsyncCont *hl_js_async_cont_create(HlJS *js, JSValue resolve,
         JSValue reject, HlAllocator *alloc,
         JSValue (*push_result)(JSContext *, void *));
