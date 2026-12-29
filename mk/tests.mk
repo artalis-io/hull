@@ -883,9 +883,11 @@ $(QJS_TESTHOOK_OBJ): $(QJS_DIR)/quickjs.c $(QJS_DIR)/quickjs.h | $(BUILDDIR)
 # The raw vendored engines (Hull's patches, no Hull runtime), QuickJS with the
 # test hooks for the one forced-collision case. Not part of `make test`
 # (timing-based, ~30-60 s); CI runs it as its own job, and a QuickJS / Lua
-# upgrade must pass it.
-$(BUILDDIR)/test_complexity: $(TESTDIR)/complexity/complexity.c $(QJS_TEST_OBJS) $(LUA_OBJS) | $(BUILDDIR)
-	$(CC) $(CFLAGS) -DQJS_HULL_TEST_HOOKS -I$(QJS_DIR) -I$(LUA_DIR) -o $@ $< $(QJS_TEST_OBJS) $(LUA_OBJS) -lm -lpthread $(LDFLAGS)
+# upgrade must pass it. The DuckDB SQL-text scanners (cap/db_common.c, which
+# needs only shared/host.c) are timed here as well (#1375).
+COMPLEXITY_SQL_OBJS := $(BUILDDIR)/cap_db_common.o $(HOST_OBJ)
+$(BUILDDIR)/test_complexity: $(TESTDIR)/complexity/complexity.c $(QJS_TEST_OBJS) $(LUA_OBJS) $(COMPLEXITY_SQL_OBJS) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -DQJS_HULL_TEST_HOOKS -Iinclude -I$(QJS_DIR) -I$(LUA_DIR) -o $@ $< $(QJS_TEST_OBJS) $(LUA_OBJS) $(COMPLEXITY_SQL_OBJS) -lm -lpthread $(LDFLAGS)
 
 .PHONY: complexity
 complexity: $(BUILDDIR)/test_complexity
