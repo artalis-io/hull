@@ -75,6 +75,22 @@ not write it, before merge. The pass checks:
   image-less, single-backend) and cosmo where the change touches shared code.
 - **Docs drift**: CLAUDE.md, docs/*, CHANGELOG describe what the code now does.
 
+### 2.4 Production guards are qualified under production semantics
+
+A debug assertion can abort on the same state a production guard refuses. With
+the assertion compiled in, removing the guard changes nothing a test can see.
+
+- A change that adds or moves a guard is tested, and mutation-tested, in a
+  production build as well as in any build with assertions or sanitizers. A
+  result says which build it came from.
+- A mutant that survives is explained: equivalent, unreachable, or not tested
+  well enough. Only the last one is fixed by a test. An equivalent mutant with a
+  convincing explanation is an acceptable result.
+- Two mutations applied together can show that a guard matters once something
+  before it is wrong. Such a result is reported apart from single mutants.
+- Production protection is never removed, and code never deleted, to kill a
+  mutant. An assertion may be added beside a guard, not in its place.
+
 ## 3. Landing fixes: batch cap, solo patches, freeze
 
 - **Batch cap.** At most 5 audit fix PRs are merged per round before CI on
