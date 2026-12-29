@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Synchronous File API foundation. Backing byte arrays are private and never
+// File API foundation. Backing byte arrays are private and never
 // returned to application code. Slices and Blob parts share owned segments.
 (() => {
     "use strict";
@@ -10,6 +10,7 @@
     const AB = ArrayBuffer;
     const U8 = Uint8Array;
     const isView = AB.isView;
+    const detached = Object.getOwnPropertyDescriptor(AB.prototype, "detached").get;
     const abLength = Object.getOwnPropertyDescriptor(AB.prototype, "byteLength").get;
     const typedProto = Object.getPrototypeOf(U8.prototype);
     const typedLength = Object.getOwnPropertyDescriptor(typedProto, "byteLength").get;
@@ -71,11 +72,14 @@
             if (s.charCodeAt(i) < 0x20 || s.charCodeAt(i) > 0x7E) return "";
         return s.toLowerCase();
     }
+    function dictionary(value) {
+        if (value == null) return {};
+        if (Object(value) !== value) throw new TypeError("Expected a property bag");
+        return value;
+    }
     function options(value) {
         if (value === undefined || value === null) return { type: "", endings: "transparent" };
-        if (typeof value !== "object" && typeof value !== "function")
-            throw new TypeError("Blob options must be a dictionary");
-        const o = Object(value);
+        const o = dictionary(value);
         const rawEndings = o.endings;
         const endings = rawEndings === undefined ? "transparent" : "".concat(rawEndings);
         if (endings !== "transparent" && endings !== "native") throw new TypeError("Invalid endings");
@@ -97,10 +101,12 @@
     function part(converted, endings) {
         const { kind, value } = converted;
         if (kind === "blob") return value.parts;
+        if (value instanceof AB && detached.call(value)) return [];
         if (value instanceof AB) return [[snapshot(value, 0, abLength.call(value)), 0, abLength.call(value)]];
         if (kind === "buffer") {
             const isDataView = value instanceof DataView;
             const buffer = (isDataView ? dvBuffer : typedBuffer).call(value);
+            if (buffer instanceof AB && detached.call(buffer)) return [];
             const offset = (isDataView ? dvOffset : typedOffset).call(value);
             const length = (isDataView ? dvLength : typedLength).call(value);
             return [[snapshot(buffer, offset, length), 0, length]];
@@ -112,8 +118,7 @@
     }
     function prepareBits(bits) {
         if (bits === undefined) bits = [];
-        if (bits === null || (typeof bits !== "object" && typeof bits !== "function"))
-            throw new TypeError("Blob parts must be a sequence");
+        if (Object(bits) !== bits) throw new TypeError("Expected a sequence of Blob parts");
         // Web IDL converts the sequence before its following dictionary.
         // The iterable is acquired once, and failures close it via for-of.
         const converted = [];
@@ -140,31 +145,71 @@
         if (!r) throw new TypeError("Invalid Blob receiver");
         return r;
     }
-    function clampedSliceInteger(value, fallback) {
+    function integer(value, fallback) {
         if (value === undefined) return fallback;
         const n = +value; // Web IDL's ToNumber rejects BigInt.
-        if (Number.isNaN(n) || n === 0) return 0;
-        // [Clamp] long long rounds half to even and saturates. Blob's own
-        // bounded size lets us saturate earlier without changing slice bounds.
-        if (n >= MAX_BYTES) return MAX_BYTES;
-        if (n <= -MAX_BYTES) return -MAX_BYTES;
-        const magnitude = Math.abs(n);
-        const whole = Math.floor(magnitude);
-        const fraction = magnitude - whole;
-        const rounded = whole + (fraction > 0.5 || (fraction === 0.5 && whole % 2 === 1) ? 1 : 0);
-        return n < 0 ? -rounded : rounded;
+        // Web IDL [Clamp] rounds exact halves to the nearest even integer.
+        if (Number.isNaN(n)) return 0;
+        const floor = Math.floor(n);
+        return n - floor === 0.5 && floor % 2 === 0 ? floor : Math.round(n);
     }
     function bound(index, size) {
         return Math.min(Math.max(index < 0 ? size + index : index, 0), size);
     }
+    function copyBytes(record) {
+        charge(record.size);
+        const result = new U8(record.size);
+        let offset = 0;
+        for (const [bytes, lo, hi] of record.parts) {
+            set.call(result, new U8(bytes.buffer, lo, hi - lo), offset);
+            offset += hi - lo;
+        }
+        return result;
+    }
+
+    // Only copies leave the private segment list. Advance once per chunk,
+    // preserving decoder state across both slice and chunk boundaries.
+    function streamOf(record, text) {
+        const decoder = text ? new TextDecoder() : null;
+        let part = 0, cursor = 0;
+        return new ReadableStream({
+            type: text ? undefined : "bytes",
+            pull(controller) {
+                while (part < record.parts.length) {
+                    const [bytes, lo, hi] = record.parts[part];
+                    const start = lo + cursor;
+                    const size = Math.min(65536, hi - start);
+                    if (start + size === hi) { ++part; cursor = 0; }
+                    else cursor += size;
+                    if (!size) continue;
+                    const chunk = snapshot(bytes.buffer, start, size);
+                    const value = decoder ? decoder.decode(chunk, {stream:true}) : chunk;
+                    if (!value.length) continue;
+                    controller.enqueue(value);
+                    return;
+                }
+                if (decoder) {
+                    const tail = decoder.decode();
+                    if (tail) controller.enqueue(tail);
+                }
+                controller.close();
+                if (!text && controller.byobRequest) controller.byobRequest.respond(0);
+            }
+        });
+    }
     class Blob {
         constructor(blobParts, opts) { records.set(this, build(blobParts, opts)); }
+        async arrayBuffer() { return copyBytes(state(this)).buffer; }
+        async bytes() { return copyBytes(state(this)); }
+        async text() { return new TextDecoder().decode(copyBytes(state(this))); }
+        stream() { return streamOf(state(this), false); }
+        textStream() { return streamOf(state(this), true); }
         get size() { return state(this).size; }
         get type() { return state(this).type; }
         slice(start = 0, end, contentType = "") {
             const r = state(this);
-            const from = bound(clampedSliceInteger(start, 0), r.size);
-            const to = Math.max(from, bound(clampedSliceInteger(end, r.size), r.size));
+            const from = bound(integer(start, 0), r.size);
+            const to = Math.max(from, bound(integer(end, r.size), r.size));
             const parts = [];
             let cursor = 0;
             for (const [bytes, lo, hi] of r.parts) {
@@ -180,6 +225,14 @@
             return result;
         }
     }
+    if (typeof TextDecoder !== "function") delete Blob.prototype.text;
+    if (typeof ReadableByteStreamController !== "function") delete Blob.prototype.stream;
+    if (typeof ReadableStream !== "function" || typeof TextDecoder !== "function")
+        delete Blob.prototype.textStream;
+    for (const name of ["arrayBuffer", "bytes", "text", "stream", "textStream"]) {
+        if (Object.hasOwn(Blob.prototype, name))
+            Object.defineProperty(Blob.prototype, name, {enumerable: true});
+    }
     Object.defineProperty(Blob.prototype, Symbol.toStringTag, { value: "Blob", configurable: true });
     Object.defineProperty(Blob, "length", { value: 0 });
     Object.defineProperty(Blob.prototype, "slice", {
@@ -187,10 +240,20 @@
     });
     Object.defineProperty(Blob.prototype, "size", { ...Object.getOwnPropertyDescriptor(Blob.prototype, "size"), enumerable: true });
     Object.defineProperty(Blob.prototype, "type", { ...Object.getOwnPropertyDescriptor(Blob.prototype, "type"), enumerable: true });
-    // The install hook removes this before any application code. The optional
-    // File boot code uses it only during VM initialization.
+    // Clone from the private record. Only immutable backing segments are
+    // shared. Never consult a subclass constructor or shadowed metadata.
+    function cloneBlob(input, FileCtor) {
+        const r = records.get(input);
+        if (!r) return undefined;
+        const copy = Object.hasOwn(r, "name")
+            ? new FileCtor([], r.name, {lastModified: r.lastModified})
+            : new Blob();
+        records.set(copy, {...r});
+        return copy;
+    }
+    // Removed after File, FormData and structuredClone boot.
     Object.defineProperty(globalThis, "__hullBlobInternal", {
-        value: Object.freeze({ usv, state, prepareBits, buildConverted, mime }), configurable: true
+        value: Object.freeze({ usv, state, dictionary, prepareBits, buildConverted, mime, cloneBlob }), configurable: true
     });
     Object.defineProperty(globalThis, "Blob", { value: Blob, writable: true, configurable: true });
 })();

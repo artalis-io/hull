@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Check embedded Web API declarations in a composed or disabled build."""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path)
+    parser.add_argument("--disabled", action="store_true")
+    parser.add_argument("--tsc", default="tests/types/node_modules/.bin/tsc")
+    args = parser.parse_args()
+    registry = (args.build / "types_registry.c").read_text()
+    entries = re.findall(r'\{\s*"hwpp/([^"]+)",\s*(\w+),', registry)
+    expected = set() if args.disabled else {p.name for p in Path("types/hwpp").glob("*.d.ts")}
+    if len(entries) != len(expected) or {k for k, _ in entries} != expected:
+        raise SystemExit("Unexpected Web API declaration inventory")
+    print(f"{args.build}: {len(entries)} Web API declarations")
+    if args.disabled:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        files = []
+        for name, symbol in entries:
+            header = (args.build / (symbol + ".h")).read_text()
+            data = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", header))
+            if data != (Path("types/hwpp") / name).read_bytes():
+                raise SystemExit("Embedded declaration differs from source " + name)
+            path = Path(tmp) / name
+            path.write_bytes(data)
+            files.append(path)
+        subprocess.run([args.tsc, "--noEmit", "--strict", "--lib", "es2022",
+                        "--ignoreConfig", *files, "tests/web_platform/composed_fetch.ts"],
+                       check=True)
+
+
+if __name__ == "__main__":
+    main()

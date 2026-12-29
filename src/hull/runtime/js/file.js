@@ -2,7 +2,7 @@
 // Optional File extension; installed only after Blob and before app code.
 (() => {
     "use strict";
-    const { usv, state, prepareBits, buildConverted, mime } = globalThis.__hullBlobInternal;
+    const { usv, state, dictionary, prepareBits, buildConverted, mime } = globalThis.__hullBlobInternal;
     const files = new WeakSet();
     const now = Date.now.bind(Date);
     function fileState(value) {
@@ -17,10 +17,7 @@
             // alphabetically: endings, lastModified, type.
             const bits = prepareBits(fileBits);
             const name = usv(fileName);
-            if (opts !== undefined && opts !== null &&
-                typeof opts !== "object" && typeof opts !== "function")
-                throw new TypeError("File options must be a dictionary");
-            const o = opts === undefined || opts === null ? {} : Object(opts);
+            const o = dictionary(opts);
             const rawEndings = o.endings;
             const endings = rawEndings === undefined ? "transparent" : "".concat(rawEndings);
             if (endings !== "transparent" && endings !== "native")

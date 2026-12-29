@@ -215,6 +215,22 @@ static const HlModuleSpec REGISTRY[] = {
         .api_major = 1, .intrinsic = 0, .pure = 1,
         .required_caps = 0, .deps = {0},
     },
+#if defined(HL_ENABLE_LUA) && defined(HL_ENABLE_FILE)
+    {
+        /* File defaults lastModified to the current time. Keep that
+         * dependency off the pure encoding module and its consumers. */
+        .name = "hull/encoding/file",
+        .api_major = 1, .intrinsic = 0, .pure = 0,
+        .required_caps = 0, .deps = {"hull/encoding", "hull/time", 0},
+    },
+#ifdef HL_ENABLE_FORM_DATA
+    {
+        .name = "hull/encoding/form_data",
+        .api_major = 1, .intrinsic = 0, .pure = 0,
+        .required_caps = 0, .deps = {"hull/encoding/file", 0},
+    },
+#endif
+#endif
     {
         .name = "hull/env",
         .api_major = 1, .intrinsic = 0, .pure = 0,

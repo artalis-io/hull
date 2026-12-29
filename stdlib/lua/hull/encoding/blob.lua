@@ -1,4 +1,4 @@
--- hull.blob: synchronous immutable Blob foundation for Lua.
+-- hull.encoding.blob: synchronous immutable Blob foundation for Lua.
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 local native = require("hull.encoding._native")
 if not native.blob_charge then error("Blob feature disabled", 2) end
@@ -89,6 +89,11 @@ function M._share_record(target, source)
     records[target] = r
 end
 
+-- Internal semantic type check for FormData. It does not expose backing bytes.
+function M._is_blob(value)
+    return records[value] ~= nil
+end
+
 function methods:slice(start, finish, content_type)
     local r = records[self]
     if not r then error("Invalid Blob receiver", 2) end
@@ -115,6 +120,24 @@ function methods:slice(start, finish, content_type)
     local value = setmetatable({}, mt)
     records[value] = { parts = out, size = hi - lo, type = media(content_type) }
     return value
+end
+
+function methods:bytes()
+    local r = records[self]
+    if not r then error("Invalid Blob receiver", 2) end
+    native.blob_charge(r.size)
+    local chunks = {}
+    for i, part in ipairs(r.parts) do
+        chunks[i] = part[1]:sub(part[2] + 1, part[3])
+    end
+    return table.concat(chunks)
+end
+
+local new_decoder = require("hull.encoding").utf8.new_decoder
+if new_decoder then
+    function methods:text()
+        return new_decoder():decode(methods.bytes(self))
+    end
 end
 
 return M

@@ -1,9 +1,8 @@
 -- hull.encoding.file: synchronous File extension for Lua.
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 local blob = require("hull.encoding.blob")
-local native = require("hull.encoding._native")
-if not native.file_now_ms then error("File feature disabled", 2) end
 
+local time = require("hull.time")
 local M, methods = {}, {}
 local records = setmetatable({}, { __mode = "k" })
 local mt = {
@@ -29,7 +28,7 @@ function M.new(bits, name, options)
     options = options or {}
     local content = blob.new(bits, options)
     local modified = options.lastModified
-    if modified == nil then modified = native.file_now_ms()
+    if modified == nil then modified = time.now_ms()
     else
         modified = tonumber(modified)
         if not modified then error("Invalid lastModified", 2) end
@@ -47,6 +46,24 @@ function methods:slice(start, finish, content_type)
     local r = records[self]
     if not r then error("Invalid File receiver", 2) end
     return r.blob:slice(start, finish, content_type)
+end
+
+function methods:bytes()
+    local r = records[self]
+    if not r then error("Invalid File receiver", 2) end
+    return r.blob:bytes()
+end
+
+if require("hull.encoding").utf8.new_decoder then
+    function methods:text()
+        local r = records[self]
+        if not r then error("Invalid File receiver", 2) end
+        return r.blob:text()
+    end
+end
+
+function M._is_file(value)
+    return records[value] ~= nil
 end
 
 return M
