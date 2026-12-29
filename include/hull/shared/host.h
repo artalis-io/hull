@@ -50,6 +50,10 @@ void hl_host_test_proc_root(const char *root);
 /* Test builds only: probe with kill(pid, 0) alone, as on a host with no
  * process start-time source (native BSDs, a cosmo APE on macOS / a BSD). */
 void hl_host_test_no_start_source(int on);
+/* Test builds only: the conservative refusal predicate behind
+ * hl_host_path_covers_home / _under_home, applied to two already-resolved
+ * paths (no realpath), so Windows drive spellings can be tested anywhere. */
+int hl_host_test_rp_covers(const char *rp, const char *target);
 
 /**
  * @brief Would the Windows OS read @p path (an app-supplied path relative to
@@ -350,6 +354,24 @@ char *hl_host_path_absolute_only(const char *path_list);
 const char *hl_host_home(void);
 
 /**
+ * @brief 1 when the RESOLVED path @p resolved is a root: "/" on every host,
+ *        and on Windows also a bare drive root in any spelling Hull meets -
+ *        "/C" (cosmo's), "/C/", "C:", "C:/", C:\ (backslash), the
+ *        extended-length \\?\C:\ and "//?/C:/", either letter case.
+ *        NULL or empty is 0.
+ *
+ * Purely textual: nothing is resolved, so pass the answer of realpath (or
+ * host_realpath). A trailing separator is accepted after the drive form
+ * only. Used by the conservative refusal predicates (hl_host_path_too_broad,
+ * hl_host_path_covers_home / _under_home, the DuckDB glob checks), where a
+ * root counts as reaching every path on every drive. That is a
+ * security-policy rule, not filesystem ancestry: on Windows "/C" contains
+ * nothing on V:, and ordinary containment (same drive, component boundary)
+ * still says so. Never use a root answer to ALLOW access (#1375).
+ */
+int hl_host_path_is_root(const char *resolved);
+
+/**
  * @brief 1 when @p path names a directory a sandbox must never grant whole:
  *        the filesystem root, a bare drive root on Windows ("/C", "C:/"),
  *        or the user's home directory or any directory above it.
@@ -368,6 +390,10 @@ int hl_host_path_too_broad(const char *path);
  *        itself. $HOME/<sub> is tested both as spelled under the resolved
  *        home and, when it exists, resolved itself (a symlinked ~/.hull).
  *        Case-insensitive on Windows.
+ *
+ * A refusal predicate: any root (hl_host_path_is_root) covers every path,
+ * on every drive - a drive root on C: covers a home on V:. Any other
+ * directory covers only its own subtree on its own drive (#1375).
  */
 int hl_host_path_covers_home(const char *path, const char *sub);
 

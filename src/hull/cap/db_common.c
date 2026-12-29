@@ -15,7 +15,7 @@
 #include "hull/cap/db_budget.h"
 #include "hull/cap/db_backend.h"
 #include "hull/cap/db_sql_kw.h"
-#include "hull/shared/host.h"          /* hl_host_home */
+#include "hull/shared/host.h"          /* hl_host_home, hl_host_path_is_root */
 #include "hull/shared/work_charge.h"   /* HL_WORK_FS_LOOKUP_UNITS */
 #include <dirent.h>   /* opendir: the mode-B glob walk */
 #include <sys/stat.h> /* lstat */
@@ -1803,7 +1803,11 @@ static int fv_glob_reaches(const char *body, const char *protect_dir)
     char rp[PATH_MAX];
     if (!realpath(prefix, rp)) return 1;
     size_t rn = strlen(rp);
-    if (rn == 1 && rp[0] == '/') return 1;
+    /* Any root reaches every directory, on every drive (#1375): on Windows
+     * the root is drive-qualified ("/C"), so a literal "/" test missed it
+     * whenever the database sat on another volume. A refusal rule, not
+     * ancestry: a non-root directory still reaches only its own subtree. */
+    if (hl_host_path_is_root(rp)) return 1;
     return strncasecmp(protect_dir, rp, rn) == 0 &&
            (protect_dir[rn] == '\0' || protect_dir[rn] == '/');
 }
@@ -1967,7 +1971,7 @@ static int fv_glob_reaches_reserved(const char *s, const char *reserved)
     if (!rs) return 1;
     size_t rootlen = (size_t)(rs - reserved);
     size_t rn = strlen(rp);
-    int covers = (rn == 1 && rp[0] == '/') ||
+    int covers = hl_host_path_is_root(rp) ||   /* any drive's root (#1375) */
                  (rn <= rootlen && strncasecmp(reserved, rp, rn) == 0 &&
                   (rn == rootlen || reserved[rn] == '/'));
     if (!covers) return 0;

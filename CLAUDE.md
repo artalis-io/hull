@@ -2674,7 +2674,7 @@ implicit default database until the manifest names one, so no `data.db` is made 
 is never rootless. `tests/e2e_state_dir_built.sh` (`make e2e-state-dir-built`, needs the platform
 library) runs a built tool from a fake home and from `/`, and a stateless built app refused.
 One rule with the tool sandbox (`hl_host_path_too_broad`, `shared/host.c`): home is `$HOME`, else
-`$USERPROFILE`, compared without case on Windows, and a bare drive root (`/C`) is a root (audit 9).
+`$USERPROFILE`, compared without case on Windows, and a bare drive root (`/C`) is a root (audit 9). Every drive root, in any spelling, is a root (`hl_host_path_is_root`), and the refusal predicates built on it - `hl_host_path_covers_home` / `_under_home` and the DuckDB glob checks - take a root as reaching every path on every drive. That is a security-policy rule, not filesystem ancestry: a non-root directory still reaches only its own subtree on its own drive, so a glob or grant at `/C` is refused for a database or home on `V:` while `/C/x` is not (#1375).
 A top-level `fs.write` glob (`"*.log"`) can only be granted as the whole app directory at the kernel
 level; that is warned about, as for a top-level file that does not exist yet - put written files in a
 subdirectory.

@@ -1398,6 +1398,205 @@ UTEST(host, path_under_home_sub)
     broad_leave(&e);
 }
 
+/* -- Roots and the conservative refusal predicate (#1375) ------------
+ *
+ * On Windows every drive has a root, and cosmo's realpath spells the one "/"
+ * opens as "/C". Refusal predicates treat ANY root as reaching every path on
+ * every drive; ordinary containment (same drive, component boundary) is
+ * unchanged. The simulated tests force the host and pass resolved spellings
+ * straight to the predicates (they do not resolve here); the cross-volume
+ * tests below need a real Windows host whose temp directory is on a volume
+ * other than the system drive, and say so when they skip. */
+
+UTEST(host, path_is_root_recognizes_every_drive_root_spelling_on_windows)
+{
+    hl_host_test_force_windows(1);
+    static const char *const roots[] = {
+        "/", "/C", "/c", "/V", "/z", "/C/", "/C\\", "C:", "c:", "C:/", "V:/",
+        "C:\\", "\\\\?\\C:\\", "\\\\?\\v:", "//?/C:/", "//?/D:",
+    };
+    for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++)
+        EXPECT_EQ_MSG(1, hl_host_path_is_root(roots[i]), roots[i]);
+    static const char *const not_roots[] = {
+        "", "/C/x", "/C/x/", "/CD", "/C:", "/1", "//", "C", "C:x", "C:/x",
+        "C:\\x", "CD:/", "\\\\?\\C:\\x", "//?/C:/x", "\\\\?\\", "//?/",
+        "\\\\server\\share", "/C//", "relative",
+    };
+    for (size_t i = 0; i < sizeof not_roots / sizeof not_roots[0]; i++)
+        EXPECT_EQ_MSG(0, hl_host_path_is_root(not_roots[i]), not_roots[i]);
+    EXPECT_EQ(0, hl_host_path_is_root(NULL));
+    hl_host_test_force_windows(-1);
+}
+
+UTEST(host, path_is_root_is_only_slash_off_windows)
+{
+    hl_host_test_force_windows(0);
+    EXPECT_EQ(1, hl_host_path_is_root("/"));
+    static const char *const not_roots[] = {
+        "", "/C", "/c", "/C/", "C:", "C:/", "C:\\", "//?/C:/", "\\\\?\\C:\\",
+        "//", "/tmp", "/C/x",
+    };
+    for (size_t i = 0; i < sizeof not_roots / sizeof not_roots[0]; i++)
+        EXPECT_EQ_MSG(0, hl_host_path_is_root(not_roots[i]), not_roots[i]);
+    hl_host_test_force_windows(-1);
+}
+
+/* hl_host_path_too_broad's root test before #1375, verbatim but for the
+ * empty-string guard: it ran only on a realpath answer, never "", and read
+ * rp[1] unconditionally (ASan: past the end of ""). */
+static int old_too_broad_root(const char *rp, int windows)
+{
+    if (!rp[0]) return 0;
+    if (strcmp(rp, "/") == 0) return 1;
+    if (windows) {
+        int letter = (rp[1] >= 'A' && rp[1] <= 'Z') || (rp[1] >= 'a' && rp[1] <= 'z');
+        if (rp[0] == '/' && letter && rp[2] == '\0') return 1;
+        letter = (rp[0] >= 'A' && rp[0] <= 'Z') || (rp[0] >= 'a' && rp[0] <= 'z');
+        if (letter && rp[1] == ':' && (rp[2] == '\0' || (rp[2] == '/' && rp[3] == '\0')))
+            return 1;
+    }
+    return 0;
+}
+
+/* too_broad now asks hl_host_path_is_root. Every spelling the old test took
+ * is still a root, and the only additions carry a trailing separator after
+ * "/X", a backslash or an extended-length prefix - none of which
+ * host_realpath can answer (it strips trailing separators and the cosmo
+ * shim answers "/X/..."), so too_broad's answer is unchanged. */
+UTEST(host, path_is_root_keeps_too_broads_old_root_rule)
+{
+    static const char *const s[] = {
+        "/", "/C", "/c", "/C/", "/C\\", "C:", "c:", "C:/", "C:\\", "//?/C:/",
+        "\\\\?\\C:\\", "/C/x", "/CD", "C:x", "C:/x", "", "//", "/1", "C",
+    };
+    for (int w = 0; w < 2; w++) {
+        hl_host_test_force_windows(w);
+        for (size_t i = 0; i < sizeof s / sizeof s[0]; i++) {
+            int was = old_too_broad_root(s[i], w), now = hl_host_path_is_root(s[i]);
+            if (was) EXPECT_EQ_MSG(1, now, s[i]);
+            if (now && !was) {
+                size_t n = strlen(s[i]);
+                int unreachable = strchr(s[i], '\\') != NULL || strchr(s[i], '?') != NULL ||
+                                  (n > 1 && s[i][n - 1] == '/');
+                EXPECT_TRUE_MSG(unreachable, s[i]);
+            }
+        }
+    }
+    hl_host_test_force_windows(-1);
+}
+
+/* Conservative refusal: a root reaches every path, on every drive. */
+UTEST(host, rp_covers_root_reaches_every_drive_on_windows)
+{
+    hl_host_test_force_windows(1);
+    EXPECT_EQ(1, hl_host_test_rp_covers("/C", "/V/Users/u/.hull"));
+    EXPECT_EQ(1, hl_host_test_rp_covers("/c", "/V/Users/u/.hull"));
+    EXPECT_EQ(1, hl_host_test_rp_covers("/V", "/C/Users/u/.hull"));
+    EXPECT_EQ(1, hl_host_test_rp_covers("/", "/V/Users/u/.hull"));
+    EXPECT_EQ(1, hl_host_test_rp_covers("C:/", "/V/x"));
+    EXPECT_EQ(1, hl_host_test_rp_covers("C:", "/V/x"));
+    EXPECT_EQ(1, hl_host_test_rp_covers("//?/C:/", "/V/x"));
+    EXPECT_EQ(1, hl_host_test_rp_covers("/C", "/C/Users/u/.hull"));   /* same drive */
+    hl_host_test_force_windows(-1);
+}
+
+/* Ordinary containment is not widened: a non-root directory reaches only
+ * its own subtree on its own drive, case-insensitively. */
+UTEST(host, rp_covers_keeps_ordinary_containment_on_windows)
+{
+    hl_host_test_force_windows(1);
+    EXPECT_EQ(1, hl_host_test_rp_covers("/C/Users/u", "/C/Users/u/.hull"));
+    EXPECT_EQ(1, hl_host_test_rp_covers("/C/Users/U", "/c/users/u/.hull"));
+    EXPECT_EQ(1, hl_host_test_rp_covers("/C/Users/u", "/C/Users/u"));
+    /* no cross-volume containment */
+    EXPECT_EQ(0, hl_host_test_rp_covers("/C/Users/u", "/V/Users/u/.hull"));
+    EXPECT_EQ(0, hl_host_test_rp_covers("/C/x", "/V/x"));
+    EXPECT_EQ(0, hl_host_test_rp_covers("/V/tmp", "/C/tmp/.hull"));
+    /* component boundary, and a child never covers its parent */
+    EXPECT_EQ(0, hl_host_test_rp_covers("/C/Users/u", "/C/Users/uu/.hull"));
+    EXPECT_EQ(0, hl_host_test_rp_covers("/C/Users/u/.hull/keys", "/C/Users/u/.hull"));
+    EXPECT_EQ(0, hl_host_test_rp_covers("/C/x/", "/V/x"));
+    hl_host_test_force_windows(-1);
+}
+
+UTEST(host, rp_covers_is_unchanged_off_windows)
+{
+    hl_host_test_force_windows(0);
+    EXPECT_EQ(1, hl_host_test_rp_covers("/", "/home/u/.hull"));
+    EXPECT_EQ(1, hl_host_test_rp_covers("/home", "/home/u/.hull"));
+    EXPECT_EQ(0, hl_host_test_rp_covers("/C", "/V/x"));       /* not a root here */
+    EXPECT_EQ(0, hl_host_test_rp_covers("C:", "/V/x"));
+    EXPECT_EQ(0, hl_host_test_rp_covers("/home", "/HOME/u"));  /* case-sensitive */
+    EXPECT_EQ(0, hl_host_test_rp_covers("/home/u", "/home/uu"));
+    EXPECT_EQ(0, hl_host_test_rp_covers("/home/u/.hull", "/home/u"));
+    hl_host_test_force_windows(-1);
+}
+
+/* The system drive's root ("/C") as Hull resolves "/", and a non-root
+ * directory on that drive, when the temp directory is on another volume.
+ * Returns 0 and fills both, or names why the test cannot run. */
+static const char *xvol_layout(const char *tmp_real, char *sysroot, size_t sn,
+                               char *sysdir, size_t dn)
+{
+    if (!hl_host_is_windows()) return "not a Windows host";
+    if (!realpath("/", sysroot) || sysroot[0] != '/' || strlen(sysroot) != 2)
+        return "realpath(\"/\") is not a drive root";
+    (void)sn;
+    if (tmp_real[0] != '/' || !tmp_real[1] || tmp_real[2] != '/')
+        return "temp directory is not drive-qualified";
+    char a = sysroot[1], b = tmp_real[1];
+    if (a >= 'a' && a <= 'z') a = (char)(a - 'a' + 'A');
+    if (b >= 'a' && b <= 'z') b = (char)(b - 'a' + 'A');
+    if (a == b) return "single volume: the temp directory is on the system drive";
+    const char *sr = getenv("SystemRoot");
+    if (!sr || !*sr) sr = getenv("SYSTEMROOT");
+    if (!sr || !*sr) sr = getenv("windir");
+    char norm[HL_HOST_PATH_MAX];
+    if (!sr || hl_host_normalize_path(sr, norm, sizeof norm) < 0 ||
+        !realpath(norm, sysdir) || strlen(sysdir) + 1 > dn)
+        return "no SystemRoot directory to use as the non-root control";
+    if (strlen(sysdir) <= 3) return "SystemRoot is a root";
+    return NULL;
+}
+
+/* Real cross-volume: the home (and so ~/.hull) on another volume than the
+ * system drive - the hosted Windows runner's D:, edge's V:. Uses only the
+ * public predicates, so it runs unchanged against the pre-#1375 tree. */
+UTEST(host, cross_volume_drive_roots_cover_home)
+{
+    BroadEnv e;
+    ASSERT_EQ(broad_enter(&e), 0);
+    char real[PATH_MAX], sysroot[PATH_MAX], sysdir[PATH_MAX];
+    ASSERT_TRUE(realpath(e.dir, real) != NULL);
+    const char *why = xvol_layout(real, sysroot, sizeof sysroot, sysdir, sizeof sysdir);
+    if (why) {
+        broad_leave(&e);
+        UTEST_SKIP(why);
+    }
+    printf("[cross-volume] executed: system root %s, home %s\n", sysroot, real);
+    char tmproot[3] = { '/', real[1], '\0' };
+    char sub[HL_TEST_PATH_MAX + 32];
+    snprintf(sub, sizeof sub, "%s/proj", e.dir);
+    ASSERT_EQ(mkdir(sub, 0755), 0);
+
+    /* conservative refusal: every root covers the home, on any drive */
+    EXPECT_EQ(1, hl_host_path_covers_home("/", ".hull"));
+    EXPECT_EQ(1, hl_host_path_covers_home(sysroot, ".hull"));
+    EXPECT_EQ(1, hl_host_path_covers_home(sysroot, NULL));
+    EXPECT_EQ(1, hl_host_path_covers_home(tmproot, ".hull"));  /* same drive */
+    EXPECT_EQ(1, hl_host_path_too_broad(sysroot));
+    EXPECT_EQ(1, hl_host_path_too_broad(tmproot));
+    /* ordinary containment: a directory on the other drive does not */
+    EXPECT_EQ(0, hl_host_path_covers_home(sysdir, ".hull"));
+    EXPECT_EQ(0, hl_host_path_covers_home(sysdir, NULL));
+    EXPECT_EQ(0, hl_host_path_under_home(sysdir, ".hull"));
+    EXPECT_EQ(0, hl_host_path_under_home(sysroot, ".hull"));
+    /* same-drive controls */
+    EXPECT_EQ(1, hl_host_path_covers_home(e.dir, ".hull"));
+    EXPECT_EQ(0, hl_host_path_covers_home(sub, ".hull"));
+    broad_leave(&e);
+}
+
 /* Neither HOME nor USERPROFILE set: off Windows the home comes from the
  * password database, so the home and above are still too broad; where no
  * home can be found at all, every grant is (audit 15: an unknown home made

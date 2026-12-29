@@ -940,10 +940,38 @@ static int host_realpath(const char *path, char *out)
     return 0;
 }
 
-/* Is the resolved @p rp an ancestor of (or equal to) the resolved @p target? */
+static int host_alpha(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+int hl_host_path_is_root(const char *resolved)
+{
+    const char *p = resolved;
+    if (!p || !p[0]) return 0;
+    if (p[0] == '/' && p[1] == '\0') return 1;
+    if (!hl_host_is_windows()) return 0;
+    /* "\\?\X:\" and "//?/X:/": the drive spelling after the prefix. */
+    if ((p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/') &&
+        p[2] == '?' && (p[3] == '\\' || p[3] == '/'))
+        p += 4;
+    else if (p[0] == '/' && host_alpha(p[1]) &&                /* "/X", "/X/" */
+             (p[2] == '\0' || ((p[2] == '/' || p[2] == '\\') && p[3] == '\0')))
+        return 1;
+    return host_alpha(p[0]) && p[1] == ':' &&                  /* "X:", "X:/" */
+           (p[2] == '\0' || ((p[2] == '/' || p[2] == '\\') && p[3] == '\0'));
+}
+
+/* The conservative refusal predicate on two resolved paths: does @p rp reach
+ * @p target? A root (hl_host_path_is_root, any drive in any spelling) reaches
+ * every path; any other @p rp only its own subtree - same drive, component
+ * boundary, case-insensitive on Windows. This is a security-policy answer,
+ * not filesystem ancestry: "/C" is not an ancestor of "/V/x", but a caller
+ * asking whether a grant of "/C" is too broad must not be told it is clear of
+ * a home on V: (#1375). Use it only where 1 means REFUSE; never to allow. */
 static int host_rp_covers(const char *rp, const char *target)
 {
-    if (strcmp(rp, "/") == 0) return 1;
+    if (hl_host_path_is_root(rp)) return 1;
     size_t l = strlen(rp);
     int same;
     if (hl_host_is_windows()) {
@@ -959,6 +987,15 @@ static int host_rp_covers(const char *rp, const char *target)
     }
     return same && (target[l] == '\0' || target[l] == '/');
 }
+
+#ifdef HL_HOST_TEST_HOOKS
+/* Test builds only: host_rp_covers on two given resolved paths, so the
+ * Windows spellings can be checked on a host where they do not resolve. */
+int hl_host_test_rp_covers(const char *rp, const char *target)
+{
+    return host_rp_covers(rp, target);
+}
+#endif
 
 /* host_realpath for a path that need not exist yet: its nearest existing
  * ancestor resolved, the rest appended. A '.' or '..' in the part that does
@@ -1036,15 +1073,11 @@ int hl_host_path_too_broad(const char *path)
 {
     char rp[PATH_MAX];
     if (host_realpath(path, rp) != 0) return 1;
-    if (strcmp(rp, "/") == 0) return 1;
-    /* A bare drive root: cosmo spells it "/C", a native build "C:" / "C:/". */
-    if (hl_host_is_windows()) {
-        int letter = (rp[1] >= 'A' && rp[1] <= 'Z') || (rp[1] >= 'a' && rp[1] <= 'z');
-        if (rp[0] == '/' && letter && rp[2] == '\0') return 1;
-        letter = (rp[0] >= 'A' && rp[0] <= 'Z') || (rp[0] >= 'a' && rp[0] <= 'z');
-        if (letter && rp[1] == ':' && (rp[2] == '\0' || (rp[2] == '/' && rp[3] == '\0')))
-            return 1;
-    }
+    /* The root, or a bare drive root: cosmo spells it "/C", a native build
+     * "C:" / "C:/". host_realpath strips a trailing separator and never
+     * answers a backslash or "\\?\" form, so the spellings the predicate adds
+     * beyond this function's old inline test do not reach it here. */
+    if (hl_host_path_is_root(rp)) return 1;
     /* No home known at all: only the root is known to be too broad here.
      * The app sandbox's app-directory check must still accept an ordinary
      * directory; tool mode's write grants refuse on an unknown home

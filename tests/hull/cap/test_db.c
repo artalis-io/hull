@@ -2039,6 +2039,86 @@ UTEST(hl_cap_db, database_file_reads_are_refused)
     rmdir(real);
 }
 
+/* #1375: on Windows the root is drive-qualified ("/C"), and a glob rooted at
+ * the system drive reached a database on another volume unrefused (the
+ * literal "/" test missed "/C"). Real cross-volume only: it needs a Windows
+ * host whose temp directory is not on the system drive, and skips (saying
+ * why) elsewhere - a skip is no evidence about cross-volume behaviour. Uses
+ * only the public scan, so it runs unchanged against the pre-#1375 tree. */
+UTEST(hl_cap_db, cross_volume_drive_root_globs_are_refused)
+{
+    if (!hl_host_is_windows()) UTEST_SKIP("not a Windows host");
+    char root[HL_TEST_PATH_MAX];
+    ASSERT_TRUE(hl_test_mkdtemp(root, sizeof root, "hull_xvol") != NULL);
+    char real[PATH_MAX], sysroot[PATH_MAX], sysdir[PATH_MAX];
+    ASSERT_TRUE(realpath(root, real) != NULL);
+    const char *why = NULL;
+    if (!realpath("/", sysroot) || sysroot[0] != '/' || strlen(sysroot) != 2)
+        why = "realpath(\"/\") is not a drive root";
+    else if (real[0] != '/' || !real[1] || real[2] != '/')
+        why = "temp directory is not drive-qualified";
+    else if ((sysroot[1] | 0x20) == (real[1] | 0x20))
+        why = "single volume: the temp directory is on the system drive";
+    if (!why) {
+        const char *sr = getenv("SystemRoot");
+        if (!sr || !*sr) sr = getenv("SYSTEMROOT");
+        if (!sr || !*sr) sr = getenv("windir");
+        char norm[HL_HOST_PATH_MAX], etc[PATH_MAX + 32];
+        if (!sr || hl_host_normalize_path(sr, norm, sizeof norm) < 0 ||
+            !realpath(norm, sysdir))
+            why = "no SystemRoot directory to use as the non-root control";
+        else {
+            snprintf(etc, sizeof etc, "%s/System32/drivers/etc", sysdir);
+            if (!realpath(etc, sysdir)) why = "no System32/drivers/etc";
+        }
+    }
+    if (why) {
+        rmdir(root);
+        UTEST_SKIP(why);
+    }
+    printf("[cross-volume] executed: system root %s, database under %s\n",
+           sysroot, real);
+    char dbdir[PATH_MAX + 8], appdir[PATH_MAX + 8], reserved[PATH_MAX + 16];
+    char protect[PATH_MAX + 32];
+    snprintf(dbdir, sizeof dbdir, "%s/db", real);
+    snprintf(appdir, sizeof appdir, "%s/app", real);
+    snprintf(reserved, sizeof reserved, "%s/.hull", appdir);
+    snprintf(protect, sizeof protect, "%s/app.duckdb", dbdir);
+    ASSERT_EQ(0, mkdir(dbdir, 0700));
+    ASSERT_EQ(0, mkdir(appdir, 0700));
+    ASSERT_EQ(0, mkdir(reserved, 0700));
+    char tmproot[3] = { '/', real[1], '\0' };
+    char sql[3 * PATH_MAX];
+
+    /* conservative refusal: a glob at ANY drive's root reaches the database */
+    const char *const roots[] = { sysroot, tmproot };
+    for (size_t i = 0; i < 2; i++) {
+        snprintf(sql, sizeof sql, "SELECT * FROM read_blob('%s/*')", roots[i]);
+        EXPECT_EQ_MSG(1, hl_cap_db_sql_reaches_db_files(sql, 0, protect), sql);
+        snprintf(sql, sizeof sql, "COPY t FROM '%s/*.csv'", roots[i]);
+        EXPECT_EQ_MSG(1, hl_cap_db_sql_reaches_db_files(sql, 0, protect), sql);
+        /* and, two wildcarded components below a root, the reserved .hull */
+        snprintf(sql, sizeof sql, "SELECT * FROM read_blob('%s/*/x/internal.db')",
+                 roots[i]);
+        EXPECT_EQ_MSG(1, hl_cap_db_sql_reaches_db_files_ex(sql, 0, NULL, reserved),
+                      sql);
+    }
+    EXPECT_EQ(1, hl_cap_db_sql_reaches_db_files("SELECT * FROM read_blob('/*')", 0,
+                                                protect));
+    /* ordinary containment: a non-root directory on the other drive does not */
+    snprintf(sql, sizeof sql, "SELECT * FROM read_blob('%s/*')", sysdir);
+    EXPECT_EQ_MSG(0, hl_cap_db_sql_reaches_db_files(sql, 0, protect), sql);
+    EXPECT_EQ_MSG(0, hl_cap_db_sql_reaches_db_files_ex(sql, 0, NULL, reserved), sql);
+    /* same-volume control: the database's own directory */
+    snprintf(sql, sizeof sql, "SELECT * FROM read_blob('%s/*')", dbdir);
+    EXPECT_EQ_MSG(1, hl_cap_db_sql_reaches_db_files(sql, 0, protect), sql);
+
+    rmdir(reserved);
+    rmdir(appdir);
+    rmdir(dbdir);
+    rmdir(real);
+}
+
 /* Audit 35: #912 refused any statement holding the database file's name as
  * a substring, so an extensionless name broke ordinary SQL - `duckdb://hull`
  * refused every _hull_migrations statement (the app could not boot),
