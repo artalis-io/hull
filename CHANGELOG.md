@@ -176,6 +176,14 @@ release-artifact layout).
   `lstat` and refuses a link that is dangling or resolves outside the root, and a component it
   cannot inspect. Both callers (`blob.init`, `db.open`) already refused any link component, so no
   reachable escape was found. Present under cosmocc 4.0.2 and natively; found by #1375.
+- **The DuckDB scanners charge their glob lookups before making them (#1375).** In the
+  file-access checks of DuckDB SQL, the `realpath` of a glob's directory part against the database's
+  directory (`fv_glob_reaches`, reached for a COPY target and a file-function argument under either
+  file policy, and for a replacement-scan literal in mode B) and the walk's directory opens
+  (`fv_dir_has_symlink`) ran uncharged. Every other lookup on that path is charged
+  `HL_WORK_FS_LOOKUP_UNITS` first. A run whose budget had tripped still resolved them, and a
+  counting binding did not see them. Both are charged now, and a stop refuses the statement.
+  Verdicts with budget to spare are unchanged.
 - **The macOS Hardened Runtime check reads `CS_RUNTIME`.** The sandbox's W^X check
   (`hl_macos_hardened_runtime_active`) tested `CS_HARD` (0x100), which `codesign -o hard` sets
   without the Hardened Runtime: measured, an ad-hoc `-o hard` signature reads CS_HARD=1

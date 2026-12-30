@@ -1779,7 +1779,8 @@ static int fv_literal_names_protected(const char *sql, const FvProtect *pr)
 /* Whether a glob path literal can reach a file in @p protect_dir: its
  * directory part (everything before the first wildcard, up to the last '/')
  * resolves to that directory or one of its ancestors. A path whose directory
- * cannot be resolved, or that starts with `~` (DuckDB expands it), counts. */
+ * cannot be resolved, or that starts with `~` (DuckDB expands it), counts,
+ * as does a tripped budget. */
 static int fv_glob_reaches(const char *body, const char *protect_dir)
 {
     const char *s = body;
@@ -1800,6 +1801,9 @@ static int fv_glob_reaches(const char *body, const char *protect_dir)
         memcpy(prefix, s, cut);
         prefix[cut] = '\0';
     }
+    /* Charged before the lookup, as every other one on this path (#1375):
+     * a stop refuses, so a tripped run resolves nothing further. */
+    if (hl_db_budget_charge(HL_WORK_FS_LOOKUP_UNITS)) return 1;
     char rp[PATH_MAX];
     if (!realpath(prefix, rp)) return 1;
     size_t rn = strlen(rp);
@@ -1878,10 +1882,13 @@ static int fv_path_has_symlink(const char *path)
 
 /* 1 when the tree under @p dir, @p depth levels deep, holds a symbolic link,
  * or more than FV_GLOB_MAX_ENTRIES entries in all (*seen), or the budget
- * trips. A directory that cannot be opened is one DuckDB cannot glob. */
+ * trips (before the open, or before an entry). A directory that cannot be
+ * opened is one DuckDB cannot glob. */
 static int fv_dir_has_symlink(const char *dir, int depth, size_t *seen)
 {
     if (depth <= 0) return 0;
+    /* The open is a lookup of its own, charged first (#1375). */
+    if (hl_db_budget_charge(HL_WORK_FS_LOOKUP_UNITS)) return 1;
     DIR *d = opendir(dir);
     if (!d) return 0;
     int found = 0;
