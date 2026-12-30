@@ -1,12 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Experimental standalone abort semantics. Request abandonment remains native.
-((scheduleTimeout, trustedEvent) => {
+((scheduleTimeout, trustedEvent, PrivateWeakRef) => {
     "use strict";
-    // Roots and dependents can point back to each other. Keep the cycle
-    // on the instances so QuickJS can reclaim it as one graph.
+    // A live root must not own a discarded dependent. The weak constructor
+    // is private to this boot closure and is never exposed to application JS.
     let record;
     const token = {};
+    const deref = PrivateWeakRef.prototype.deref;
     const abortError = () => new DOMException("", "AbortError");
+    function prune(root) {
+        const state = record(root);
+        state.cursor ??= state.dependents.values();
+        // Incremental sweep bounds cleanup work during each new composition.
+        for (let i = 0; i < 16; i++) {
+            const next = state.cursor.next();
+            if (next.done) {
+                state.cursor = state.dependents.values();
+                break;
+            }
+            if (!deref.call(next.value)) state.dependents.delete(next.value);
+        }
+    }
     function signalAbort(signal, reason) {
         const state = record(signal);
         if (state.aborted) return;
@@ -15,7 +29,9 @@
         // Flattened root links ensure all dependents become aborted before
         // any abort event handler can inspect another dependent.
         const pending = [];
-        for (const dependent of state.dependents) {
+        for (const link of state.dependents) {
+            const dependent = deref.call(link);
+            if (!dependent) continue;
             const child = record(dependent);
             if (child.aborted) continue;
             child.aborted = true;
@@ -24,11 +40,13 @@
         }
         for (const dependent of pending) {
             const child = record(dependent);
-            for (const root of child.roots)
-                record(root).dependents.delete(dependent);
+            for (const [root, link] of child.links)
+                record(root).dependents.delete(link);
+            child.links.length = 0;
             child.roots.length = 0;
         }
         state.dependents.clear();
+        state.cursor = null;
         signal.dispatchEvent(trustedEvent("abort"));
         for (const dependent of pending)
             dependent.dispatchEvent(trustedEvent("abort"));
@@ -40,7 +58,8 @@
             if (secret !== token) throw new TypeError("Illegal constructor");
             super();
             this.#state = { aborted: false, reason: undefined,
-                roots: [], dependents: new Set(), onabort: null };
+                roots: [], links: [], dependents: new Set(), cursor: null,
+                onabort: null };
         }
         get aborted() { return record(this).aborted; }
         get reason() { return record(this).reason; }
@@ -95,7 +114,12 @@
                 } else roots.add(input);
             }
             state.roots = Array.from(roots);
-            for (const root of roots) record(root).dependents.add(signal);
+            for (const root of roots) {
+                const link = new PrivateWeakRef(signal);
+                record(root).dependents.add(link);
+                state.links.push([root, link]);
+                prune(root);
+            }
             return signal;
         }
     }
