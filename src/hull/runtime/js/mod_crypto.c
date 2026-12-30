@@ -2076,3 +2076,36 @@ int hl_js_init_crypto_module(JSContext *ctx, HlJS *js)
     JS_AddModuleExport(ctx, m, "crypto");
     return 0;
 }
+
+#ifdef HL_ENABLE_WEB_CRYPTO
+#include "web_crypto_boot.h"
+static JSValue web_crypto_check(JSContext *ctx, JSValueConst self,
+                           int argc, JSValueConst *argv)
+{
+    (void)self; (void)argc; (void)argv;
+    HlJS *js = JS_GetContextOpaque(ctx);
+    if (!js || !js->web_crypto_allowed)
+        return JS_ThrowTypeError(ctx, "Requires hull/crypto@1");
+    return JS_UNDEFINED;
+}
+
+int hl_js_install_web_crypto(JSContext *ctx)
+{
+    JSValue init = JS_Eval(ctx, (const char *)web_crypto_boot,
+                           sizeof web_crypto_boot - 1, "<web_crypto>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(init)) return -1;
+    JSValue args[] = {
+        JS_NewCFunction(ctx, web_crypto_check, "admit", 0),
+        JS_NewCFunction(ctx, js_crypto_random, "js_crypto_random", 1),
+    };
+    int count = (int)(sizeof args / sizeof args[0]);
+    int bad = 0;
+    for (int i = 0; i < count; ++i) bad |= JS_IsException(args[i]);
+    JSValue result = bad ? JS_EXCEPTION : JS_Call(ctx, init, JS_UNDEFINED, count, args);
+    for (int i = 0; i < count; ++i) JS_FreeValue(ctx, args[i]);
+    JS_FreeValue(ctx, init);
+    if (JS_IsException(result)) return -1;
+    JS_FreeValue(ctx, result);
+    return 0;
+}
+#endif

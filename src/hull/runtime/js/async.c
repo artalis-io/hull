@@ -2000,6 +2000,10 @@ typedef struct HlJsTask {
     JSValue          fn;
     uint64_t         timer_id;
     int              abort_timeout;
+#ifdef HL_ENABLE_WEB_TIMERS
+    int32_t web_id, period;
+    HlAsyncTeardown track;
+#endif
 } HlJsTask;
 
 static void js_task_unlink(HlJsTask *t)
@@ -2042,13 +2046,17 @@ static void js_task_fire(void *user)
     js_task_fire_impl(user);
 }
 
+#ifdef HL_ENABLE_WEB_TIMERS
+#include "web_timers.h"
+#endif
+
 #ifdef HL_ENABLE_ABORT_SIGNAL
 int hl_js_task_schedule_abort_timeout(HlJS *js, JSValueConst fn,
                                       uint64_t delay_ms)
 {
     if (!js || !js->base.async_ctx || js->base.shutting_down ||
         js->abort_timeout_count >= HL_ABORT_TIMEOUT_MAX_PENDING) return -1;
-    HlJsTask *t = hl_alloc_malloc(js->base.alloc, sizeof *t);
+    HlJsTask *t = hl_alloc_calloc(js->base.alloc, 1, sizeof *t);
     if (!t) return -1;
     t->js = js;
     t->fn = JS_DupValue(js->ctx, fn);
@@ -2080,8 +2088,24 @@ static void js_task_fire_impl(void *user)
         assert(js->abort_timeout_count > 0);
         --js->abort_timeout_count;
     }
-    js_task_unlink(t);
-    hl_alloc_free(js->base.alloc, t, sizeof *t);
+#ifdef HL_ENABLE_WEB_TIMERS
+    if (t->web_id) {
+        /* Retain the callback across self-cancellation and never touch the
+         * record after entering JS. The fired timer handle is already gone. */
+        fn = JS_DupValue(ctx, fn);
+        t->timer_id = 0;
+        if (t->period && !js->base.shutting_down) {
+            t->timer_id = hl_async_backend()->timer_add(js->base.async_ctx,
+                (uint64_t)t->period, js_task_fire, t);
+            if (!t->timer_id) log_error("[hull:timer] interval rearm refused");
+        }
+        if (!t->timer_id) web_timer_stop(&t->track, NULL);
+    } else
+#endif
+    {
+        js_task_unlink(t);
+        hl_alloc_free(js->base.alloc, t, sizeof *t);
+    }
 
     /* What this clobbers, put back after (audit 9 L1). From the event loop
      * nothing is active. But `hull test` pumps the loop while an async case
@@ -2186,7 +2210,7 @@ static JSValue js_task_spawn(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowInternalError(ctx,
             "_task.spawn() requires an active event loop");
 
-    HlJsTask *t = hl_alloc_malloc(js->base.alloc, sizeof *t);
+    HlJsTask *t = hl_alloc_calloc(js->base.alloc, 1, sizeof *t);
     if (!t)
         return JS_ThrowInternalError(ctx, "_task.spawn(): out of memory");
     t->js   = js;
@@ -2213,6 +2237,12 @@ void hl_js_tasks_free(HlJS *js)
     const HlAsyncBackend *be = hl_async_backend();
     while (js->tasks) {
         HlJsTask *t = (HlJsTask *)js->tasks;
+#ifdef HL_ENABLE_WEB_TIMERS
+        if (t->web_id) {
+            web_timer_stop(&t->track, js->base.async_ctx);
+            continue;
+        }
+#endif
         js_task_unlink(t);
         if (t->abort_timeout) {
             assert(js->abort_timeout_count > 0);

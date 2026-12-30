@@ -341,7 +341,19 @@ int hl_js_init_task_module(JSContext *ctx, HlJS *js);
 
 /* Cancel every spawned task that has not run yet and release its function.
  * Called by hl_js_free while the context is still alive. */
+#ifdef HL_ENABLE_WEB_PERFORMANCE
+int hl_js_install_web_performance(JSContext *ctx);
+#endif
+#ifdef HL_ENABLE_WEB_BASE64
+int hl_js_install_web_base64(JSContext *ctx);
+#endif
+#ifdef HL_ENABLE_WEB_CRYPTO
+int hl_js_install_web_crypto(JSContext *ctx);
+#endif
 void hl_js_tasks_free(HlJS *js);
+#ifdef HL_ENABLE_WEB_TIMERS
+int hl_js_install_web_timers(JSContext *ctx);
+#endif
 #ifdef HL_ENABLE_ABORT_SIGNAL
 int hl_js_task_schedule_abort_timeout(HlJS *js, JSValueConst fn,
                                       uint64_t delay_ms);
