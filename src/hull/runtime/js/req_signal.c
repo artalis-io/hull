@@ -212,6 +212,10 @@ static void js_req_commit(HlReqLife *life, void *ud)
 {
     HlJS *js = (HlJS *)ud;
     HlJsReqSig *s = sig_of(life);
+#ifdef HL_ENABLE_WEB_TIMERS
+    /* Web timers, including nested timers, end with their request. */
+    hl_js_web_timers_end(js, life->run_tag);
+#endif
     if (life->terminal == HL_REQ_ABORTED) {
         /* (b) Logical cancellation of what the request owns: its detached
          * ops and loop-bound objects, then its run's code. Each stop is
@@ -239,7 +243,7 @@ static void js_req_commit(HlReqLife *life, void *ud)
         if (s) { sig_drop_values(s); sig_unroot(s); }
         return;
     }
-    /* Completed or failed: nobody is told; nothing the request made is
+    /* Completed or failed: nobody is told; no other request work is
      * stopped (an un-awaited op of a completed handler runs on), but none
      * of it is owned any more - this life may be freed and its address
      * reused. */

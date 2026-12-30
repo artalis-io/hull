@@ -31,3 +31,25 @@ a controller created in the scheduling run can reject use by that callback.
 Preserve the ownership checks until an explicit safe propagation model exists.
 Keep task-adapter diagnostics and production timer tests in separate inventories.
 Use tests/web_platform/scheduling.py and utilities.py with the built Hull CLI.
+
+## Request lifetime in the v1 stabilization series
+
+Web timers carry a cancellation scope separate from native request authority.
+The originating run and its immediate timer callbacks share that scope.
+Another request cannot clear a timer by guessing its ID. Terminal completion,
+failure and abandonment cancel outstanding request timers. Synchronous nested
+timers inherit the scope. A callback runs without the native request. Normal
+promise jobs retain their registration tags. Foreign jobs have restricted
+timer admission, and failed tags cannot schedule more work.
+
+If the live HTTP handler has no driving operation and still awaits a promise,
+its earliest Web timer can take the existing connection sleep deadline.
+A detached task pointer never crosses that wait. The resume checks the serial
+and live request before invoking the callback. A pending handler can repark.
+The driver does not infer a dependency between arbitrary user promises and
+specific timers. An unrelated long timer can therefore extend an undriven
+wait. Mixed native waits, timer races, delayed foreign reactions and stream
+controller ownership require separate coverage before stabilization closes.
+
+Run tests/web_platform/timer_lifetime.py with the CLI path, then repeat with
+--vm-thread. Keep both socket results separate from the CLI scheduling suite.

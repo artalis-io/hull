@@ -5,6 +5,28 @@
 #include "fetch_boot.h"
 #ifdef HL_ENABLE_WEB_HANDLER
 #include "web_handler_boot.h"
+
+/* Weak table values can keep another unreachable graph alive for a GC
+ * pass. QuickJS bases the next threshold on that inflated live size.
+ * Check growth between requests, while the new route owns no body yet.
+ * Use Hull's charged collector, with no change to the VM heap limit. */
+static JSValue hl_js_web_checkpoint(JSContext *ctx, JSValueConst self,
+                                     int argc, JSValueConst *args)
+{
+    (void)self;
+    (void)argc;
+    (void)args;
+    HlJS *js = JS_GetContextOpaque(ctx);
+    size_t used = JS_GetMallocSize(js->rt);
+    if (!js->web_gc_baseline || used < js->web_gc_baseline)
+        js->web_gc_baseline = used;
+    if (used - js->web_gc_baseline >= 1024u * 1024u) {
+        if (hl_js_gc_for_retry(ctx) || hl_js_gc_for_retry(ctx))
+            return JS_EXCEPTION;
+        js->web_gc_baseline = JS_GetMallocSize(js->rt);
+    }
+    return JS_UNDEFINED;
+}
 #endif
 #include "hull/cap/crypto.h"
 
@@ -49,8 +71,12 @@ static int hl_js_install_headers(JSContext *ctx, JSValueConst readable_ops)
     JSValue adapter = JS_Eval(ctx, (const char *)web_handler_boot,
                               sizeof web_handler_boot - 1, "<WebHandler>",
                               JS_EVAL_TYPE_GLOBAL);
-    JSValue ready = JS_IsException(adapter) ? JS_EXCEPTION :
-        JS_Call(ctx, adapter, JS_UNDEFINED, 1, &installed);
+    JSValue checkpoint = JS_IsException(adapter) ? JS_EXCEPTION :
+        JS_NewCFunction(ctx, hl_js_web_checkpoint, "webCheckpoint", 0);
+    JSValue handler_args[] = { installed, checkpoint };
+    JSValue ready = JS_IsException(checkpoint) ? JS_EXCEPTION :
+        JS_Call(ctx, adapter, JS_UNDEFINED, 2, handler_args);
+    JS_FreeValue(ctx, checkpoint);
     JS_FreeValue(ctx, adapter);
     JS_FreeValue(ctx, installed);
     if (JS_IsException(ready)) return -1;

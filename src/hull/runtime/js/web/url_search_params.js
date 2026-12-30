@@ -30,12 +30,9 @@ function parseForm(s) {
     }
     return checkList(list);
 }
-const params = new WeakMap();
-function state(p) {
-    const s = params.get(p);
-    if (!s) throw new TypeError("Invalid URLSearchParams");
-    return s;
-}
+// A live URL list's update callback captures its URL slot, which in
+// turn holds this list. Keep the cycle local to the list for QuickJS GC.
+let state;
 function commit(s,list) {
     checkList(list);
     if (s.update) s.update(serialize(list));
@@ -48,6 +45,8 @@ function* iterate(s, index) {
     }
 }
 class URLSearchParams {
+    #state;
+    static { state = p => p.#state; }
     constructor(init = "") {
         let list = [];
         let size = 0;
@@ -76,7 +75,7 @@ class URLSearchParams {
             for (const k of Object.keys(init)) record.set(usv(k),usv(init[k]));
             for (const [k,v] of record) add(k,v);
         }
-        params.set(this,{list});
+        this.#state = {list};
     }
     get size() { return state(this).list.length; }
     append(name,value) {
