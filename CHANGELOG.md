@@ -18,7 +18,9 @@ release-artifact layout).
   another toolchain on purpose: the build warns, `hull version` / `hull doctor` (text and `--json`,
   new `toolchain_status` / `toolchain` fields) report it UNQUALIFIED, and `release.yml` refuses the
   stamped artifacts. `make check-toolchain-pins` keeps the workflow and container copies of the pin
-  in sync. See docs/cosmocc_toolchain_policy.md.
+  in sync. A build tree that changes toolchain (the same `CC=cosmocc` finding another tree on
+  `PATH`) is rebuilt from scratch, so a binary never mixes one toolchain's objects with another's
+  stamp. See docs/cosmocc_toolchain_policy.md.
 - **Cosmopolitan builds use cosmocc 5.1.0** (from 4.0.2): GCC 16.2 and LLVM 23. This affects only
   cosmo builds, in the Makefile (`make fetch-cosmocc`), the reproducible build container, the
   release's `hull-cosmocc` bundle, and the Windows and probe workflows. Every pin is SHA-256

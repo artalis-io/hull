@@ -2901,6 +2901,50 @@ endif
 endif
 endif
 
+# The cosmocc toolchain (mk/toolchain.mk) is compiled into every object, Hull's
+# and every vendor's, but the fingerprint purge below keys on the CC string and
+# a hand-kept list of Hull objects: `CC=cosmocc` names whichever tree PATH
+# finds, so moving from an HL_TOOLCHAIN_EXPERIMENT build to the qualified
+# cosmocc (or back) rebuilt only the two stamped commands, and a binary made of
+# the old toolchain's objects was stamped "qualified". This stamp records the
+# toolchain's identity (the identity script's line: status, tree, GCC, and the
+# libcosmo.a hashes when unqualified; "native" for a system compiler).
+#   - It changed: every object and archive under $(BUILDDIR), the binaries and
+#     Keel's build outputs are deleted, so all of it is rebuilt by the toolchain
+#     the stamp names. Pre-downloaded release archives (TRUST_PLATFORM_LIB /
+#     TRUST_FEATURE_LIBS) are kept: they are verified, not built here.
+#   - There is none and a cosmo build finds objects (a tree built before the
+#     stamp existed): their toolchain is unknown, so the objects, binaries and
+#     Keel's outputs go. Archives stay: a fresh tree holding only archives is
+#     one a release job downloaded or platform-cosmo assembled (which writes
+#     its inner builds' stamp, below).
+HL_TOOLCHAIN_BUILD_STAMP := $(BUILDDIR)/.toolchain-identity
+HL_TOOLCHAIN_BUILD_VALUE := $(if $(COSMO),$(if $(HL_COSMOCC_ID),cosmo $(subst ',,$(HL_COSMOCC_ID))),native)
+HL_TOOLCHAIN_KEEP := $(if $(filter 1,$(TRUST_PLATFORM_LIB)),! -name 'libhull_platform*.a') \
+    $(if $(filter 1,$(TRUST_FEATURE_LIBS)),! -name 'libhull_feature-*.a')
+ifeq ($(HL_TREE_MUST_NOT_CHANGE),)
+ifneq ($(HL_TOOLCHAIN_BUILD_VALUE),)
+ifneq ($(strip $(BUILDDIR)),)
+ifneq ($(strip $(KEEL_DIR)),)
+$(shell mkdir -p '$(BUILDDIR)'; old=$$(cat '$(HL_TOOLCHAIN_BUILD_STAMP)' 2>/dev/null); \
+    new='$(HL_TOOLCHAIN_BUILD_VALUE)'; purge=; \
+    if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then purge=all; \
+    elif [ -z "$$old" ] && [ "$${new%% *}" = cosmo ] && \
+         [ -n "$$(find '$(BUILDDIR)' -type f -name '*.o' 2>/dev/null | head -n 1)" ]; then purge=objects; fi; \
+    if [ -n "$$purge" ]; then \
+      if [ "$$purge" = all ]; then \
+        find '$(BUILDDIR)' -type f \( -name '*.o' -o -name '*.a' \) $(HL_TOOLCHAIN_KEEP) -delete 2>/dev/null; \
+      else find '$(BUILDDIR)' -type f -name '*.o' -delete 2>/dev/null; fi; \
+      rm -f '$(BUILDDIR)/hull' '$(BUILDDIR)/hull.com.dbg' '$(BUILDDIR)/hull.aarch64.elf' $(BUILDDIR)/test_*; \
+      rm -rf '$(KEEL_DIR)/build' '$(KEEL_DIR)/.aarch64'; rm -f '$(KEEL_DIR)/libkeel.a'; \
+      find '$(KEEL_DIR)/integrations' -type f \( -name '*.o' -o -name '*.a' \) -delete 2>/dev/null; \
+    fi; \
+    [ "$$old" = "$$new" ] || printf '%s\n' "$$new" > '$(HL_TOOLCHAIN_BUILD_STAMP)')
+endif
+endif
+endif
+endif
+
 BUILD_CONFIG_FILE := $(BUILDDIR)/.build-config
 
 # Parse-time: ensure builddir exists, then compare fingerprint. On
@@ -3495,6 +3539,7 @@ platform-cosmo:
 	$(MAKE) platform CC=x86_64-unknown-cosmo-cc AR=x86_64-linux-cosmo-ar
 	cp $(BUILDDIR)/libhull_platform.a $(COSMO_STAGE)/libhull_platform.x86_64-cosmo.a
 	cp $(BUILDDIR)/platform_canary_hash $(COSMO_STAGE)/platform_canary_hash.x86_64-cosmo
+	cp $(BUILDDIR)/.toolchain-identity $(COSMO_STAGE)/toolchain-identity.x86_64
 	@echo "=== Building aarch64-cosmo platform ==="
 	$(MAKE) clean
 	@# x86_64 on purpose, not a copy-paste slip: what is on disk here is what
@@ -3503,9 +3548,16 @@ platform-cosmo:
 	$(MAKE) platform CC=aarch64-unknown-cosmo-cc AR=aarch64-linux-cosmo-ar
 	cp $(BUILDDIR)/libhull_platform.a $(COSMO_STAGE)/libhull_platform.aarch64-cosmo.a
 	cp $(BUILDDIR)/platform_canary_hash $(COSMO_STAGE)/platform_canary_hash.aarch64-cosmo
+	cp $(BUILDDIR)/.toolchain-identity $(COSMO_STAGE)/toolchain-identity.aarch64
+	@# Both halves must come from one toolchain (mk/toolchain.mk policy).
+	@cmp -s $(COSMO_STAGE)/toolchain-identity.x86_64 $(COSMO_STAGE)/toolchain-identity.aarch64 || { \
+	  echo "ERROR: platform-cosmo: the x86_64 and aarch64 archives were built by different toolchains"; \
+	  cat $(COSMO_STAGE)/toolchain-identity.x86_64 $(COSMO_STAGE)/toolchain-identity.aarch64; exit 1; }
 	$(MAKE) clean
 	$(call keel-clean,aarch64-unknown-cosmo-cc,aarch64-linux-cosmo-ar)
 	mkdir -p $(BUILDDIR)
+	mv $(COSMO_STAGE)/toolchain-identity.x86_64 $(BUILDDIR)/.toolchain-identity
+	rm -f $(COSMO_STAGE)/toolchain-identity.aarch64
 	cp $(COSMO_STAGE)/* $(BUILDDIR)/
 	echo "cosmocc" > $(BUILDDIR)/platform_cc
 	rm -rf $(COSMO_STAGE)
@@ -3682,6 +3734,12 @@ $(HL_TOOLCHAIN_STAMP): hl-toolchain-stamp-force | $(BUILDDIR)
 # goal is inert for the parse-time purges). tests/toolchain_policy.sh drives it.
 check-toolchain-stamp:
 	@printf '%s\n' $(HL_TOOLCHAIN_STAMP_LINES)
+# A goal that builds nothing but is not inert, so the parse-time toolchain
+# identity purge runs: tests/toolchain_policy.sh drives it with its own
+# BUILDDIR and KEEL_DIR.
+.PHONY: toolchain-identity-probe
+toolchain-identity-probe:
+	@cat '$(HL_TOOLCHAIN_BUILD_STAMP)'
 
 # Async backend implementations. Future net/ + http_client/
 # subdirs will get their own pattern rules alongside this one.

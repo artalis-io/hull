@@ -56,6 +56,23 @@ characters before it reaches the stamp. A qualified build reports
 `"toolchain_status": "qualified"`; a native (non-cosmo) build has no toolchain
 policy and reports `"unchecked"`.
 
+### Switching toolchains in one build tree
+
+`CC=cosmocc` names whichever tree `PATH` finds, so the build fingerprint (which
+holds the `CC` string) cannot tell two toolchains apart. The Makefile therefore
+keeps the toolchain's identity in `build/.toolchain-identity`, and when it
+changes it deletes every object and archive under `build/`, the binaries and
+Keel's build outputs before anything compiles: a build is made by one
+toolchain, and its stamp names that toolchain. Before this, moving from an
+experiment build back to the qualified cosmocc rebuilt only the two stamped
+commands, so a binary of 4.0.2 objects reported `"qualified"`. A cosmo build
+that finds no identity file but finds objects (a tree built before the file
+existed) deletes the objects too; archives with no rule to rebuild them (the
+per-arch archives `make platform-cosmo` assembles, which carry their inner
+builds' identity, and the release workflow's downloaded ones) are kept.
+`make platform-cosmo` also fails when its two halves were built by different
+toolchains.
+
 ## Release refusal
 
 The stamp of an experiment build contains the marker `HL-UNQUALIFIED-TOOLCHAIN`.
@@ -89,4 +106,6 @@ qualified one (the CI `cosmo` job) and is skipped elsewhere.
 
 `hull build` of an *app* with a user-supplied cosmocc (`--compiler=system` on a
 cosmo hull, or a `cosmocc` on `PATH`) is not checked: that path runs the driver
-directly, not through this Makefile. Whether it should warn is undecided.
+directly, not through this Makefile. A warning for an unqualified cosmocc
+there is a separate follow-up; it will not refuse the build. That warning is
+about the app's toolchain, not about Hull's runtime, which this policy covers.

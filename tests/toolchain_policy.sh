@@ -116,6 +116,51 @@ else
     skp "make: qualified cosmocc not on PATH (cosmocc is: ${real:-absent})"
 fi
 
+# ── toolchain change purges the build ──────────────────────────────
+# Objects of one toolchain must not be linked into a binary stamped with
+# another's identity: switching the tree behind CC (PATH) rebuilds everything.
+# Runs in its own BUILDDIR / KEEL_DIR, never the repository's.
+fake_tree "$T/expA" 16.2.0 x86-expA arm-expA
+fake_tree "$T/expB" 16.2.0 x86-expB arm-expB
+PB="$T/pbuild" PK="$T/pkeel"
+populate() {
+    mkdir -p "$PB/.aarch64" "$PK/build/event_poll/.aarch64" "$PK/integrations/codec/miniz"
+    : > "$PB/cap_x.o"; : > "$PB/.aarch64/cap_x.o"; : > "$PB/libhull_platform.a"
+    : > "$PB/libhull_platform.x86_64-cosmo.a"; : > "$PB/hull"; : > "$PB/test_x"
+    : > "$PK/build/event_poll/k.o"; : > "$PK/build/event_poll/.aarch64/k.o"; : > "$PK/libkeel.a"; : > "$PK/integrations/codec/miniz/m.o"
+}
+probe() {  # probe TREE [VAR=VALUE...]
+    tree=$1; shift
+    PATH="$T/$tree/bin:$PATH" make -s --no-print-directory CC=cosmocc BUILDDIR="$PB" KEEL_DIR="$PK" \
+        HL_TOOLCHAIN_EXPERIMENT="policy test" "$@" toolchain-identity-probe >"$T/probe.out" 2>"$T/probe.err"
+}
+rm -rf "$PB" "$PK"; populate
+if probe expA; then
+    [ ! -e "$PB/cap_x.o" ] && [ ! -e "$PB/.aarch64/cap_x.o" ] && [ ! -e "$PB/hull" ] &&
+    [ ! -e "$PK/build/event_poll/k.o" ] && [ -e "$PB/libhull_platform.x86_64-cosmo.a" ] &&
+        ok "purge: no stamp, objects of unknown toolchain removed, archives kept" ||
+        bad "purge: no stamp"
+    grep -q '^cosmo unqualified' "$PB/.toolchain-identity" && ok "purge: stamp records the identity" ||
+        { bad "purge: stamp records the identity"; cat "$T/probe.err"; }
+else bad "purge: probe ran"; cat "$T/probe.err"; fi
+populate
+probe expA && [ -e "$PB/cap_x.o" ] && [ -e "$PK/build/event_poll/k.o" ] &&
+    ok "purge: same toolchain keeps the build" || bad "purge: same toolchain keeps the build"
+if probe expB; then
+    [ ! -e "$PB/cap_x.o" ] && [ ! -e "$PB/.aarch64/cap_x.o" ] && [ ! -e "$PB/libhull_platform.a" ] &&
+    [ ! -e "$PB/libhull_platform.x86_64-cosmo.a" ] && [ ! -e "$PB/hull" ] && [ ! -e "$PB/test_x" ] &&
+    [ ! -e "$PK/build/event_poll/k.o" ] && [ ! -e "$PK/libkeel.a" ] &&
+    [ ! -e "$PK/integrations/codec/miniz/m.o" ] &&
+        ok "purge: another toolchain removes every object, archive and binary" ||
+        bad "purge: another toolchain"
+else bad "purge: probe ran (B)"; cat "$T/probe.err"; fi
+populate
+probe expA TRUST_PLATFORM_LIB=1 && [ -e "$PB/libhull_platform.a" ] && [ ! -e "$PB/cap_x.o" ] &&
+    ok "purge: a trusted release archive is kept" || bad "purge: a trusted release archive is kept"
+populate
+probe expB HL_DRY_RUN=1 -n >/dev/null 2>&1; [ -e "$PB/cap_x.o" ] &&
+    ok "purge: a dry run changes nothing" || bad "purge: a dry run changes nothing"
+
 # ── release refusal ────────────────────────────────────────────────
 R=scripts/check_release_toolchain.sh
 printf 'abc\000HL-UNQUALIFIED-TOOLCHAIN reference\000' > "$T/stamped.a"
