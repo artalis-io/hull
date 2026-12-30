@@ -626,21 +626,103 @@ const char *hl_host_home(void)
     return NULL;
 }
 
-/* realpath in the rooted form ("C:\x" -> "/C/x"), trailing '/' dropped. */
+#ifdef HL_HOST_TEST_HOOKS
+/* Test builds only: a realpath stand-in (a toolchain's spelling of a
+ * drive-less path), and the working directory's drive (0 = the real one,
+ * -1 = none can be determined, else the letter). */
+static char *(*g_test_realpath)(const char *, char *);
+static int g_test_cwd_drive;
+void hl_host_test_realpath(char *(*fn)(const char *, char *)) { g_test_realpath = fn; }
+void hl_host_test_cwd_drive(int letter) { g_test_cwd_drive = letter; }
+#endif
+
+static int host_alpha(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+int hl_host_path_is_root(const char *resolved)
+{
+    const char *p = resolved;
+    if (!p || !p[0]) return 0;
+    if (p[0] == '/' && p[1] == '\0') return 1;
+    if (!hl_host_is_windows()) return 0;
+    /* "\\?\X:\" and "//?/X:/": the drive spelling after the prefix. */
+    if ((p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/') &&
+        p[2] == '?' && (p[3] == '\\' || p[3] == '/'))
+        p += 4;
+    else if (p[0] == '/' && host_alpha(p[1]) &&                /* "/X", "/X/" */
+             (p[2] == '\0' || ((p[2] == '/' || p[2] == '\\') && p[3] == '\0')))
+        return 1;
+    return host_alpha(p[0]) && p[1] == ':' &&                  /* "X:", "X:/" */
+           (p[2] == '\0' || ((p[2] == '/' || p[2] == '\\') && p[3] == '\0'));
+}
+
+/* The drive letter (upper case) of the working directory, or -1 when it
+ * cannot be determined. A drive-less absolute path ("/x") is opened on that
+ * drive, as Win32 does. */
+static int host_cwd_drive(void)
+{
+#ifdef HL_HOST_TEST_HOOKS
+    if (g_test_cwd_drive < 0) return -1;
+    if (g_test_cwd_drive > 0)
+        return g_test_cwd_drive >= 'a' ? g_test_cwd_drive - 'a' + 'A' : g_test_cwd_drive;
+#endif
+    char cwd[PATH_MAX], norm[HL_HOST_PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd) ||
+        hl_host_normalize_path(cwd, norm, sizeof norm) < 0)
+        return -1;
+    if (norm[0] == '/' && host_alpha(norm[1]) &&
+        (norm[2] == '/' || norm[2] == '\0'))
+        return norm[1] >= 'a' ? norm[1] - 'a' + 'A' : norm[1];
+    return -1;
+}
+
+/* Windows: give a resolved path the drive the filesystem will use for it.
+ * A toolchain whose realpath answers a drive-less absolute path drive-less
+ * ("/x", cosmocc 4.0.2) leaves it to be compared with drive-qualified ones
+ * (HOME, the working directory: "/C/..."), which then never match. The
+ * path is opened on the working directory's drive, so it is spelled with
+ * that drive. A root stays as it is (it reaches every drive). With no drive
+ * to give it: -1, which every caller treats as "refuse". */
+static int host_qualify_drive(char *out)
+{
+    if (!hl_host_is_windows() || hl_host_path_is_root(out)) return 0;
+    if (out[0] != '/') return host_alpha(out[0]) && out[1] == ':' ? 0 : -1;
+    if (host_alpha(out[1]) && (out[2] == '/' || out[2] == '\0')) return 0;
+    int d = host_cwd_drive();
+    size_t n = strlen(out);
+    if (d < 0 || n + 2 + 1 > PATH_MAX) return -1;
+    memmove(out + 2, out, n + 1);
+    out[0] = '/';
+    out[1] = (char)d;
+    return 0;
+}
+
+/* realpath in the rooted form ("C:\x" -> "/C/x"), trailing '/' dropped, and
+ * on Windows always drive-qualified (host_qualify_drive). */
 static int host_realpath(const char *path, char *out)
 {
     char norm[HL_HOST_PATH_MAX];
     if (!path || hl_host_normalize_path(path, norm, sizeof norm) < 0) return -1;
+#ifdef HL_HOST_TEST_HOOKS
+    if (g_test_realpath) {
+        if (!g_test_realpath(norm, out)) return -1;
+    } else
+#endif
     if (!realpath(norm, out)) return -1;
     size_t n = strlen(out);
     while (n > 1 && out[n - 1] == '/') out[--n] = 0;
-    return 0;
+    return host_qualify_drive(out);
 }
 
-/* Is the resolved @p rp an ancestor of (or equal to) the resolved @p target? */
+/* The conservative refusal predicate on two resolved paths: does @p rp reach
+ * @p target? A root (hl_host_path_is_root, any drive in any spelling) reaches
+ * every path; any other @p rp only its own subtree - same drive, component
+ * boundary, case-insensitive on Windows. Use it only where 1 means REFUSE. */
 static int host_rp_covers(const char *rp, const char *target)
 {
-    if (strcmp(rp, "/") == 0) return 1;
+    if (hl_host_path_is_root(rp)) return 1;
     size_t l = strlen(rp);
     int same;
     if (hl_host_is_windows()) {
@@ -682,7 +764,8 @@ static int host_realpath_loose(const char *path, char *out, int depth)
     if (ol + 1 + tl + 1 > PATH_MAX) return -1;
     if (strcmp(out, "/") != 0) out[ol++] = '/';
     memcpy(out + ol, tail, tl + 1);
-    return 0;
+    /* An ancestor that resolved to the root leaves the result drive-less. */
+    return host_qualify_drive(out);
 }
 
 /* Resolve @p path (need not exist) and $HOME/<sub> (sub may be NULL, and need
@@ -733,15 +816,8 @@ int hl_host_path_too_broad(const char *path)
 {
     char rp[PATH_MAX];
     if (host_realpath(path, rp) != 0) return 1;
-    if (strcmp(rp, "/") == 0) return 1;
-    /* A bare drive root: cosmo spells it "/C", a native build "C:" / "C:/". */
-    if (hl_host_is_windows()) {
-        int letter = (rp[1] >= 'A' && rp[1] <= 'Z') || (rp[1] >= 'a' && rp[1] <= 'z');
-        if (rp[0] == '/' && letter && rp[2] == '\0') return 1;
-        letter = (rp[0] >= 'A' && rp[0] <= 'Z') || (rp[0] >= 'a' && rp[0] <= 'z');
-        if (letter && rp[1] == ':' && (rp[2] == '\0' || (rp[2] == '/' && rp[3] == '\0')))
-            return 1;
-    }
+    /* "/", and on Windows a bare drive root ("/C", "C:", "C:/"). */
+    if (hl_host_path_is_root(rp)) return 1;
     /* No home known at all: only the root is known to be too broad here.
      * The app sandbox's app-directory check must still accept an ordinary
      * directory; tool mode's write grants refuse on an unknown home

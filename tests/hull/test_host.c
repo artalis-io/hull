@@ -32,6 +32,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <dirent.h>
+#include <limits.h>
 #include "test_tmpdir.h"
 
 /* ── Host identity ─────────────────────────────────────────────────── */
@@ -981,6 +982,227 @@ UTEST(host, unknown_home_falls_back_or_fails_closed)
         EXPECT_EQ(hl_host_path_under_home(sub, ".hull"), 1);
     }
     broad_leave(&e);
+}
+
+/* ── Drive-less canonical forms on Windows ────────────────────────── */
+
+/* A toolchain whose realpath keeps a drive-less absolute path drive-less
+ * (cosmocc 4.0.2 on Windows): a "/X/..." input resolves under its drive and
+ * keeps it; a drive-less one resolves with no drive. Modelled here on a
+ * POSIX host by resolving the rest and putting the drive back. */
+static char *sim_driveless_realpath(const char *in, char *out)
+{
+    if (in[0] == '/' && ((in[1] >= 'A' && in[1] <= 'Z') || (in[1] >= 'a' && in[1] <= 'z')) &&
+        in[2] == '/') {
+        char tmp[PATH_MAX];
+        if (!realpath(in + 2, tmp)) return NULL;
+        snprintf(out, PATH_MAX, "/%c%s", in[1], tmp);
+        return out;
+    }
+    return realpath(in, out);
+}
+
+typedef struct {
+    BroadEnv b;
+    char real[PATH_MAX];       /* the temp home, resolved, drive-less */
+    char q[PATH_MAX + 8];      /* the same, spelled on drive C */
+} DriveEnv;
+
+/* The model needs POSIX spellings: on a real Windows host the temp
+ * directory resolves drive-qualified already, and the qualification is
+ * checked there against the real realpath by the Windows e2e runs. */
+#define DRIVE_SKIP_ON_REAL_WINDOWS()                                         \
+    do {                                                                      \
+        if (hl_host_is_windows())                                             \
+            UTEST_SKIP("drive-less realpath model needs a POSIX host");       \
+    } while (0)
+
+static int drive_enter(DriveEnv *e, int home_qualified)
+{
+    if (broad_enter(&e->b) != 0) return -1;
+    if (!realpath(e->b.dir, e->real)) return -1;
+    snprintf(e->q, sizeof e->q, "/C%s", e->real);
+    char p[PATH_MAX + 32];
+    snprintf(p, sizeof p, "%s/proj", e->real);     mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/.hull", e->real);    mkdir(p, 0700);
+    snprintf(p, sizeof p, "%s/.hull/keys", e->real); mkdir(p, 0700);
+    setenv("HOME", home_qualified ? e->q : e->real, 1);
+    hl_host_test_force_windows(1);
+    hl_host_test_realpath(sim_driveless_realpath);
+    hl_host_test_cwd_drive('C');
+    return 0;
+}
+
+static void drive_leave(DriveEnv *e)
+{
+    hl_host_test_cwd_drive(0);
+    hl_host_test_realpath(NULL);
+    hl_host_test_force_windows(-1);
+    broad_leave(&e->b);
+}
+
+/* A drive-qualified home (HOME=C:\Users\x), and a cache / state / app /
+ * tool-output directory spelled without the drive: the same directories on
+ * the drive the path is opened on, so every check refuses them. On
+ * v0.30.6 the drive-less resolved form never matched "/C/..." and each one
+ * was found clear. */
+UTEST(host, driveless_path_against_qualified_home_is_refused)
+{
+    DRIVE_SKIP_ON_REAL_WINDOWS();
+    DriveEnv e;
+    ASSERT_EQ(drive_enter(&e, 1), 0);
+    char p[PATH_MAX + 48];
+    /* HULL_CACHE_DIR inside ~/.hull, and ~/.hull itself. */
+    snprintf(p, sizeof p, "%s/.hull/x2", e.real);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 1);
+    snprintf(p, sizeof p, "%s/.hull/keys", e.real);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 1);
+    /* HULL_STATE_DIR / HULL_CACHE_DIR = the home: covers ~/.hull. */
+    EXPECT_EQ(hl_host_path_covers_home(e.real, ".hull"), 1);
+    EXPECT_EQ(hl_host_path_covers_home(e.real, NULL), 1);
+    /* The app directory / a tool output or `hull init` target = the home. */
+    EXPECT_EQ(hl_host_path_too_broad(e.real), 1);
+    /* ... or above it. */
+    char up[PATH_MAX];
+    snprintf(up, sizeof up, "%s", e.real);
+    char *slash = strrchr(up, '/');
+    ASSERT_TRUE(slash != NULL && slash != up);
+    *slash = 0;
+    EXPECT_EQ(hl_host_path_too_broad(up), 1);
+    drive_leave(&e);
+}
+
+/* A drive-less home (HOME=\Users\x) against drive-qualified paths. */
+UTEST(host, driveless_home_against_qualified_path_is_refused)
+{
+    DRIVE_SKIP_ON_REAL_WINDOWS();
+    DriveEnv e;
+    ASSERT_EQ(drive_enter(&e, 0), 0);
+    char p[PATH_MAX + 48];
+    snprintf(p, sizeof p, "%s/.hull/x2", e.q);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 1);
+    EXPECT_EQ(hl_host_path_covers_home(e.q, ".hull"), 1);
+    EXPECT_EQ(hl_host_path_too_broad(e.q), 1);
+    drive_leave(&e);
+}
+
+/* Negative controls: a directory of its own below the home stays grantable
+ * in either spelling, and one on ANOTHER drive (the working directory is on
+ * V:, so a drive-less path is opened there) is not the home. */
+UTEST(host, driveless_qualification_keeps_ordinary_directories_clear)
+{
+    DRIVE_SKIP_ON_REAL_WINDOWS();
+    DriveEnv e;
+    ASSERT_EQ(drive_enter(&e, 1), 0);
+    char p[PATH_MAX + 48];
+    snprintf(p, sizeof p, "%s/proj", e.real);
+    EXPECT_EQ(hl_host_path_too_broad(p), 0);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 0);
+    EXPECT_EQ(hl_host_path_covers_home(p, ".hull"), 0);
+    snprintf(p, sizeof p, "%s/proj", e.q);
+    EXPECT_EQ(hl_host_path_too_broad(p), 0);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 0);
+    /* Still refused, qualified spelling: unchanged by the fix. */
+    EXPECT_EQ(hl_host_path_too_broad(e.q), 1);
+    snprintf(p, sizeof p, "%s/.hull/x2", e.q);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 1);
+    /* Working directory on V: the drive-less spelling names V:'s copy. */
+    hl_host_test_cwd_drive('V');
+    EXPECT_EQ(hl_host_path_too_broad(e.real), 0);
+    snprintf(p, sizeof p, "%s/.hull/x2", e.real);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 0);
+    drive_leave(&e);
+}
+
+/* No working-directory drive to give a drive-less path: every check refuses
+ * it; a drive-qualified path is still judged on its own. */
+UTEST(host, driveless_path_without_a_drive_fails_closed)
+{
+    DRIVE_SKIP_ON_REAL_WINDOWS();
+    DriveEnv e;
+    ASSERT_EQ(drive_enter(&e, 1), 0);
+    hl_host_test_cwd_drive(-1);
+    char p[PATH_MAX + 48];
+    snprintf(p, sizeof p, "%s/proj", e.real);
+    EXPECT_EQ(hl_host_path_too_broad(p), 1);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 1);
+    EXPECT_EQ(hl_host_path_covers_home(p, ".hull"), 1);
+    snprintf(p, sizeof p, "%s/proj", e.q);
+    EXPECT_EQ(hl_host_path_too_broad(p), 0);
+    drive_leave(&e);
+}
+
+/* Off Windows nothing is qualified: the same inputs behave as before. */
+UTEST(host, driveless_qualification_is_windows_only)
+{
+    DRIVE_SKIP_ON_REAL_WINDOWS();
+    DriveEnv e;
+    ASSERT_EQ(drive_enter(&e, 0), 0);
+    hl_host_test_force_windows(0);
+    hl_host_test_cwd_drive(-1);
+    char p[PATH_MAX + 48];
+    snprintf(p, sizeof p, "%s/proj", e.real);
+    EXPECT_EQ(hl_host_path_too_broad(p), 0);
+    EXPECT_EQ(hl_host_path_too_broad(e.real), 1);
+    snprintf(p, sizeof p, "%s/.hull/x2", e.real);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 1);
+    EXPECT_EQ(hl_host_path_is_root("/C"), 0);
+    EXPECT_EQ(hl_host_path_is_root("/"), 1);
+    drive_leave(&e);
+}
+
+/* On a real Windows host, with the real realpath: the temp home spelled
+ * without its drive (the drive the working directory is on) is still the
+ * home. Skipped elsewhere, and where the temp directory is on another drive
+ * than the working directory (the drive-less spelling names another
+ * directory there). */
+UTEST(host, driveless_spelling_of_the_home_on_real_windows)
+{
+    if (!hl_host_is_windows()) UTEST_SKIP("not a Windows host");
+    BroadEnv e;
+    ASSERT_EQ(broad_enter(&e), 0);
+    char real[PATH_MAX], cwd[PATH_MAX];
+    ASSERT_TRUE(realpath(e.dir, real) != NULL);
+    ASSERT_TRUE(getcwd(cwd, sizeof cwd) != NULL);
+    char rn[HL_HOST_PATH_MAX], cn[HL_HOST_PATH_MAX];
+    ASSERT_TRUE(hl_host_normalize_path(real, rn, sizeof rn) >= 0);
+    ASSERT_TRUE(hl_host_normalize_path(cwd, cn, sizeof cn) >= 0);
+    int qualified = rn[0] == '/' && rn[1] && rn[2] == '/';
+    if (!qualified || !(cn[0] == '/' && cn[1] && (cn[2] == '/' || !cn[2])) ||
+        (rn[1] | 0x20) != (cn[1] | 0x20)) {
+        broad_leave(&e);
+        UTEST_SKIP("temp directory not on the working directory's drive");
+    }
+    setenv("HOME", rn, 1);
+    char p[PATH_MAX + 48];
+    snprintf(p, sizeof p, "%s/.hull", rn + 2);           /* drive-less */
+    ASSERT_EQ(mkdir(p, 0700), 0);
+    snprintf(p, sizeof p, "%s/.hull/x2", rn + 2);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 1);
+    EXPECT_EQ(hl_host_path_covers_home(rn + 2, ".hull"), 1);
+    EXPECT_EQ(hl_host_path_too_broad(rn + 2), 1);
+    setenv("HOME", rn + 2, 1);                           /* drive-less home */
+    snprintf(p, sizeof p, "%s/.hull/x2", rn);
+    EXPECT_EQ(hl_host_path_under_home(p, ".hull"), 1);
+    EXPECT_EQ(hl_host_path_too_broad(rn), 1);
+    snprintf(p, sizeof p, "%s/.hull", rn);
+    rmdir(p);
+    broad_leave(&e);
+}
+
+/* Every drive root is a root, in every spelling; anything else is not. */
+UTEST(host, path_is_root_recognises_drive_roots_on_windows)
+{
+    hl_host_test_force_windows(1);
+    const char *roots[] = { "/", "/C", "/c", "/C/", "C:", "C:/", "C:\\",
+                            "\\\\?\\C:\\", "//?/C:/", "/V" };
+    const char *not_roots[] = { "", "/CC", "/C/x", "C:/x", "x", "//?/C:/x" };
+    for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++)
+        EXPECT_EQ(hl_host_path_is_root(roots[i]), 1);
+    for (size_t i = 0; i < sizeof not_roots / sizeof not_roots[0]; i++)
+        EXPECT_EQ(hl_host_path_is_root(not_roots[i]), 0);
+    EXPECT_EQ(hl_host_path_is_root(NULL), 0);
+    hl_host_test_force_windows(-1);
 }
 
 /* A relative HOME is not a home: it resolved against the working directory,
