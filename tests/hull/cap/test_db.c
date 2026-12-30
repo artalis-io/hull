@@ -1878,27 +1878,7 @@ UTEST(hl_cap_db, method_call_spelling_is_read)
     EXPECT_EQ(0, hl_cap_db_sql_reaches_db_files(
                      "SELECT * FROM main.read_csv('data.csv')", 0,
                      "/nonexistent/app.duckdb"));
-
-    /* Linear: many dots before guarded names, and receivers of many quotes,
-     * stay bounded (or fail closed). */
-    size_t n = 1u << 20;
-    char *big = malloc(n + 64);
-    ASSERT_TRUE(big != NULL);
-    clock_t t0 = clock();
-    static const char *const pats[] = {
-        "''''.nextval(", ".nextval(", "a.b.", "\"\"\"\".nextval(", ". ",
-    };
-    for (size_t k = 0; k < sizeof pats / sizeof pats[0]; k++) {
-        size_t pl = strlen(pats[k]);
-        size_t i = 0;
-        for (; i + pl <= n; i += pl) memcpy(big + i, pats[k], pl);
-        big[i] = '\0';
-        (void)hl_cap_db_sql_names_table_by_value(big);
-        (void)hl_cap_db_sql_reaches_db_files(big, 0, "/nonexistent/app.duckdb");
-    }
-    double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
-    EXPECT_LT(secs, 30.0);
-    free(big);
+    /* Its linearity: method_call_scans_are_linear, below (#1375). */
 }
 
 /* Audit 34: DuckDB keeps the database file, its WAL sidecars and its temp
@@ -2439,6 +2419,59 @@ UTEST(hl_cap_db, glob_symlinks_still_refused_and_charged)
     EXPECT_EQ(1, glob_scan("SELECT * FROM read_csv('lnk/*.csv')", 0, t.db, NULL,
                            GLOB_NOCAP, &n));
     glob_tree_free(&t);
+}
+
+/* The method-call reader (audit 39, method_call_spelling_is_read): many dots
+ * before guarded names, and receivers of many quotes, stay linear and fail
+ * closed. Counted, as above (#1375): in mode B the quoted receivers are
+ * literals the file scan resolves (~161k lookups at 1 MiB, ~3 s of the old
+ * 30 s CPU bound on macOS against ~0.2 s of scanning), so the lookups are
+ * counted at 4 KiB and 8 KiB and only the runs that make none are timed.
+ * make complexity times the text scans' growth. */
+UTEST(hl_cap_db, method_call_scans_are_linear)
+{
+    static const struct {
+        const char *pat;
+        int quoted;     /* holds a quote: mode B resolves its literals */
+    } pats[] = {
+        { "''''.nextval(", 1 }, { ".nextval(", 0 }, { "a.b.", 0 },
+        { "\"\"\"\".nextval(", 1 }, { ". ", 0 },
+    };
+    size_t big_n = 1u << 20;
+    char *big = malloc(big_n + 1);
+    ASSERT_TRUE(big != NULL);
+    char dir[HL_TEST_PATH_MAX], old[PATH_MAX];
+    ASSERT_TRUE(getcwd(old, sizeof old) != NULL);
+    ASSERT_TRUE(hl_test_mkdtemp(dir, sizeof dir, "hull-mc-lin") != NULL);
+    ASSERT_EQ(0, chdir(dir));
+
+    /* 1 MiB in mode A, and in mode B for the texts with no quote: no lookup
+     * (asserted), so the bound times the scans alone (~0.2 s). */
+    clock_t t0 = clock();
+    for (size_t k = 0; k < sizeof pats / sizeof pats[0]; k++) {
+        int vb[2];
+        EXPECT_EQ(0ul, lin_charges(big, big_n, pats[k].pat, 1, 0, vb));
+        if (!pats[k].quoted)
+            EXPECT_EQ(0ul, lin_charges(big, big_n, pats[k].pat, 0, 0, vb));
+    }
+    EXPECT_LT((double)(clock() - t0) / CLOCKS_PER_SEC, 30.0);
+
+    for (size_t k = 0; k < sizeof pats / sizeof pats[0]; k++) {
+        int v1[2], v2[2];
+        size_t n = 1u << 12;
+        unsigned long cap = 4ul * 2 * n;
+        unsigned long c1 = lin_charges(big, n, pats[k].pat, 0, cap, v1);
+        unsigned long c2 = lin_charges(big, 2 * n, pats[k].pat, 0, cap, v2);
+        EXPECT_LE(c1, (unsigned long)n);
+        EXPECT_LE(c2, 2 * c1 + 2);
+        EXPECT_EQ(v1[0], v2[0]);
+        EXPECT_EQ(v1[1], v2[1]);
+        if (pats[k].quoted) EXPECT_GT(c1, 0ul);
+        else EXPECT_EQ(0ul, c2);
+    }
+    ASSERT_EQ(0, chdir(old));
+    rmdir(dir);
+    free(big);
 }
 
 /* Postgres decodes U&"\005fhull_sessions" to _hull_sessions after this text

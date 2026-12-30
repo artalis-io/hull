@@ -383,6 +383,12 @@ static const SqlCase sql_cases[] = {
     SQL_PAT("histogram_lower", ",histogram(lower(x)", 0),
     SQL_PAT("from_histogram", "from histogram(", 0),
     SQL_PAT("pragma_show", "pragma show = ", 0),
+    /* The method-call reader (audit 39). */
+    SQL_PAT("method_quote_recv", "''''.nextval(", 1),
+    SQL_PAT("method_dot", ".nextval(", 0),
+    SQL_PAT("method_chain", "a.b.", 0),
+    SQL_PAT("method_dquote_recv", "\"\"\"\".nextval(", 1),
+    SQL_PAT("method_dot_space", ". ", 0),
     { "sql.db_files.b.no_match", "a", 2 },
 };
 
