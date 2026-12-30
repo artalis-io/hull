@@ -12,8 +12,9 @@ APP = '''
 import {app} from "hull:app";
 app.manifest({modules:["hull/http-server@1","hull/timers@1"]});
 const web = handler => hullWebHandler("https://service.test", handler);
-let notified = 0, retained;
+let notified = 0, retained, nativeNotified = 0, nativeReason;
 app.get("/native", (req,res) => res.text(retained ? [retained.aborted,retained.reason,notified].join(",") : "0"));
+app.get("/observers", (_,res) => res.text([nativeNotified,nativeReason,retained?.aborted,retained?.reason].join(",")));
 app.post("/echo/:id", web(async (req, context) => {
     if (!(req instanceof Request) || "params" in req || "ctx" in req)
         throw new Error("request authority");
@@ -24,12 +25,24 @@ app.post("/echo/:id", web(async (req, context) => {
 app.get("/empty", web(() => new Response(null, {status:204})));
 app.get("/bad", web(() => ({})));
 app.get("/framing", web(() => new Response("wrong", {headers:{"content-length":"5"}})));
-app.get("/wait", web(async req => {
+const waitWeb = web(async req => {
     retained = req.signal;
     req.signal.addEventListener("abort", () => { notified++; });
     await hull.sleep(3000);
     return new Response("late");
-}));
+});
+app.get("/wait", waitWeb);
+app.get("/wait-native", (req,res) => {
+    req.signal.onabort = reason => { nativeNotified++; nativeReason = reason; };
+    return waitWeb(req,res);
+});
+app.get("/wait-native-throw", (req,res) => {
+    req.signal.onabort = reason => {
+        nativeNotified++; nativeReason = reason;
+        throw new Error("native observer failure");
+    };
+    return waitWeb(req,res);
+});
 app.get("/chunks/:mode", web((req, context) => {
     let n = 0;
     return new Response(new ReadableStream({
@@ -100,6 +113,24 @@ def exercise(hull, options):
                 time.sleep(.02)
             else:
                 raise AssertionError(request("/native")[2])
+            with socket.create_connection(("127.0.0.1", port)) as peer:
+                peer.sendall(b"GET /wait-native HTTP/1.1\r\nHost: local\r\n\r\n")
+                time.sleep(.1)
+            for _ in range(50):
+                if request("/observers")[2] == b"1,client_gone,true,client_gone":
+                    break
+                time.sleep(.02)
+            else:
+                raise AssertionError(request("/observers")[2])
+            with socket.create_connection(("127.0.0.1", port)) as peer:
+                peer.sendall(b"GET /wait-native-throw HTTP/1.1\r\nHost: local\r\n\r\n")
+                time.sleep(.1)
+            for _ in range(50):
+                if request("/observers")[2] == b"2,client_gone,true,client_gone":
+                    break
+                time.sleep(.02)
+            else:
+                raise AssertionError(request("/observers")[2])
             print("WEB_HANDLER_PASS", options)
         finally:
             proc.terminate()

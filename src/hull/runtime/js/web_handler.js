@@ -17,7 +17,14 @@
                 throw new TypeError("Invalid request target");
             const url = trusted + req.path + (req.rawQuery ? "?" + req.rawQuery : "");
             const controller = new AbortController();
-            req.signal.onabort = () => controller.abort(req.signal.reason);
+            const priorAbort = req.signal.onabort;
+            req.signal.onabort = reason => {
+                try {
+                    if (priorAbort) priorAbort(reason);
+                } finally {
+                    controller.abort(reason);
+                }
+            };
             const body = req.bodyBytes ?? (req.body ? new TextEncoder().encode(req.body) : null);
             const request = new Request(url, {method:req.method, body, signal:controller.signal});
             const data = requests.get(request);
