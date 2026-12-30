@@ -2515,6 +2515,13 @@ The Cosmo CI job in `.github/workflows/ci.yml`:
 1. Installs cosmocc 5.1.0 with `make fetch-cosmocc` (`mk/fetch.mk`): `cosmo.zip`, falling back to the
    upstream GitHub release, the zip's SHA-256 pinned either way. The Windows workflows fetch the same
    pinned zip from the GitHub release first, `cosmo.zip` second (#850); the hermetic job bakes it into its image.
+   The version, zip digest and toolchain identity live in `mk/toolchain.mk` only (the workflow and
+   container copies are checked by `make check-toolchain-pins`). A cosmo build checks the driver's
+   tree (its two `libcosmo.a` hashes + GCC version) at parse time and stops on anything but the
+   release-qualified cosmocc; 4.0.2 is a historical differential-testing reference.
+   `HL_TOOLCHAIN_EXPERIMENT="<reason>"` builds with another one, stamped UNQUALIFIED in
+   `hull version` / `hull doctor`, and release.yml refuses the stamp
+   ([docs/cosmocc_toolchain_policy.md](docs/cosmocc_toolchain_policy.md)).
 2. `make platform-cosmo`. Builds both arch platform archives
 3. `make CC=cosmocc`. Builds hull as APE binary
 4. `make test CC=cosmocc`. Runs unit tests

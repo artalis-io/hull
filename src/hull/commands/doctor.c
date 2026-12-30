@@ -43,6 +43,7 @@
 #include "hull/module_registry.h"
 #include "hull/shared/host.h"
 #include "hull/tool.h"
+#include "hull/toolchain.h"
 #include "hull/tools_install.h"
 #include "hull/sandbox.h"
 #include "hull/posture.h"
@@ -474,8 +475,17 @@ static void print_human(FILE *f, CompilerInfo *ci, int nci,
                         const ComputeInfo *cmp)
 {
     /* Binary info */
-    fprintf(f, "hull %s  %s  %s  %s\n\n",
+    fprintf(f, "hull %s  %s  %s  %s\n",
             HL_VERSION, doctor_runtime(), doctor_platform(), doctor_build());
+    /* The toolchain that built this hull (mk/toolchain.mk). A native build
+     * has no toolchain policy, so it prints nothing here. */
+    if (HL_TOOLCHAIN_UNQUALIFIED)
+        fprintf(f, "%s UNQUALIFIED toolchain: %s\n"
+                   "  This hull is a toolchain experiment, not a release "
+                   "artifact.\n", GLYPH_MISS, HL_TOOLCHAIN_ID);
+    else if (strcmp(HL_TOOLCHAIN_STATUS, "qualified") == 0)
+        fprintf(f, "Toolchain  %s (release-qualified)\n", HL_TOOLCHAIN_ID);
+    fprintf(f, "\n");
 
     {
         const unsigned char *cab = NULL;
@@ -884,6 +894,8 @@ static void print_json(FILE *f, CompilerInfo *ci, int nci,
     sh_json_write_kv_string(&w, "runtime",            doctor_runtime());
     sh_json_write_kv_string(&w, "platform",           doctor_platform());
     sh_json_write_kv_string(&w, "build",              doctor_build());
+    sh_json_write_kv_string(&w, "toolchain_status",   HL_TOOLCHAIN_STATUS);
+    sh_json_write_kv_string(&w, "toolchain",          HL_TOOLCHAIN_ID);
     sh_json_write_kv_string(&w, "platform_embedded",  embed_str);
     /* Additive, from the Windows-onboarding pass: the HOST this binary runs on
      * (distinct from "platform", which is just "cosmo" for every cosmo build),

@@ -11,6 +11,7 @@
  */
 
 #include "hull/commands/version.h"
+#include "hull/toolchain.h"
 #include "sh_json.h"
 
 #include <stddef.h>
@@ -92,10 +93,17 @@ int hl_cmd_version(int argc, char **argv, const HlCommandEnv *env)
         sh_json_write_kv_string(&w, "runtime",  hl_version_runtime());
         sh_json_write_kv_string(&w, "platform", hl_version_platform());
         sh_json_write_kv_string(&w, "build",    hl_version_build());
+        sh_json_write_kv_string(&w, "toolchain_status", HL_TOOLCHAIN_STATUS);
+        sh_json_write_kv_string(&w, "toolchain", HL_TOOLCHAIN_ID);
         sh_json_write_object_end(&w);
         fputc('\n', stdout);
     } else {
         fprintf(stdout, "hull %s\n", HL_VERSION);
+        /* A second line only for an experiment build: the first line stays
+         * what scripts parse. */
+        if (HL_TOOLCHAIN_UNQUALIFIED)
+            fprintf(stdout, "WARNING: built with an UNQUALIFIED toolchain "
+                            "(%s); not a release artifact\n", HL_TOOLCHAIN_ID);
     }
 
     return 0;

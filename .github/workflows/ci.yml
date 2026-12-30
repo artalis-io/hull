@@ -2582,6 +2582,14 @@ jobs:
       - name: Build hull
         run: make CC=cosmocc
 
+      # The qualified cosmocc is on PATH here, so the policy test's positive
+      # case runs, and the hull just built must report it.
+      - name: cosmocc toolchain policy (qualified toolchain)
+        run: |
+          make check-toolchain-policy
+          ./build/hull version --json | grep -q '"toolchain_status":"qualified"'
+          sh scripts/check_release_toolchain.sh build/hull build/libhull_platform.x86_64-cosmo.a build/libhull_platform.aarch64-cosmo.a
+
       # cosmocc 5.x's TLS helpers clobber EFLAGS (jart/cosmopolitan#1558). The
       # gate: the linked hull's helpers are exactly Hull's flag-preserving ones
       # (src/hull/shared/cosmo_tls_flags.c, compared with a reference image
@@ -3313,6 +3321,11 @@ jobs:
         run: make check-invariants INVARIANTS_BASE="$(git merge-base HEAD origin/main)"
       - name: Invariant lint self-test (negative)
         run: make check-invariants-selftest
+      # The cosmocc toolchain policy (mk/toolchain.mk): pins in sync, and the
+      # identity check refuses a fake toolchain unless HL_TOOLCHAIN_EXPERIMENT
+      # stamps it. The qualified-toolchain case runs in the cosmo job.
+      - name: cosmocc toolchain pins + policy
+        run: make check-toolchain-pins check-toolchain-policy
 
   types:
     name: TypeScript declarations

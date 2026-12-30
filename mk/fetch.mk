@@ -263,9 +263,11 @@ fetch-duckdb:
 		ls -lh $(VENDDIR)/duckdb/libduckdb_static.a; \
 	fi
 
-# Cosmopolitan cosmocc 5.1.0 - portable C compiler
-COSMOCC_VERSION := 5.1.0
-COSMOCC_SHA256 := 5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69
+# Cosmopolitan cosmocc - portable C compiler. The version and zip digest are the
+# release-qualified toolchain's, from mk/toolchain.mk (the single source of
+# truth; the root Makefile includes it before this file).
+COSMOCC_VERSION := $(HL_COSMOCC_VERSION)
+COSMOCC_SHA256 := $(HL_COSMOCC_ZIP_SHA256)
 COSMOCC_URL := https://cosmo.zip/pub/cosmocc/cosmocc-$(COSMOCC_VERSION).zip
 # The same zip from the upstream GitHub release, tried when cosmo.zip fails;
 # the SHA-256 check is what makes either source acceptable.

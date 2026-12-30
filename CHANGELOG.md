@@ -9,6 +9,16 @@ release-artifact layout).
 ## [Unreleased]
 
 ### Changed
+- **A cosmo build refuses an unqualified cosmocc.** `mk/toolchain.mk` is now the one place the
+  qualified toolchain is recorded (cosmocc 5.1.0: version, zip SHA-256, GCC version and the SHA-256
+  of its two `libcosmo.a` archives). When `CC` is a cosmo driver, the Makefile identifies the
+  driver's tree before anything compiles and stops on any other one, 4.0.2 (now a historical
+  differential-testing reference only) and later 5.x releases included. 5.0.0 reports the same GCC
+  16.2.0 as 5.1.0; the archives tell them apart. `HL_TOOLCHAIN_EXPERIMENT="<reason>"` builds with
+  another toolchain on purpose: the build warns, `hull version` / `hull doctor` (text and `--json`,
+  new `toolchain_status` / `toolchain` fields) report it UNQUALIFIED, and `release.yml` refuses the
+  stamped artifacts. `make check-toolchain-pins` keeps the workflow and container copies of the pin
+  in sync. See docs/cosmocc_toolchain_policy.md.
 - **Cosmopolitan builds use cosmocc 5.1.0** (from 4.0.2): GCC 16.2 and LLVM 23. This affects only
   cosmo builds, in the Makefile (`make fetch-cosmocc`), the reproducible build container, the
   release's `hull-cosmocc` bundle, and the Windows and probe workflows. Every pin is SHA-256

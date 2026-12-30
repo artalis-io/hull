@@ -166,6 +166,14 @@ jobs:
         with:
           run: make platform-cosmo
 
+      # A release is never built with an unqualified toolchain (mk/toolchain.mk):
+      # the Makefile refuses one unless HL_TOOLCHAIN_EXPERIMENT declares an
+      # experiment, and an experiment build carries a marker this refuses.
+      - name: Refuse an unqualified toolchain
+        run: |
+          sh scripts/check_release_toolchain.sh \
+            build/libhull_platform.x86_64-cosmo.a build/libhull_platform.aarch64-cosmo.a
+
       - name: Upload cosmo platform archives
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
@@ -438,6 +446,15 @@ jobs:
       - name: Smoke-test version
         run: ./build/hull version
 
+      - name: Refuse an unqualified toolchain
+        run: |
+          sh scripts/check_release_toolchain.sh build/hull
+          ./build/hull version --json | grep -q '"toolchain_status":"qualified"' || {
+            echo "::error::hull-cosmo does not report the release-qualified toolchain"
+            ./build/hull version --json
+            exit 1
+          }
+
       - name: Platform-sig E2E smoke test (SKIPPED for cosmo)
         # v0.1.4 attempted to re-enable this (with widened unveils +
         # cosmocc auto-detect from §3.1). It still fails - but for a
@@ -492,6 +509,9 @@ jobs:
             make libhull CC=cosmocc
             cp build/libhull.a          libhull.x86_64-cosmo.a
             cp build/.aarch64/libhull.a libhull.aarch64-cosmo.a
+
+      - name: Refuse an unqualified toolchain (libhull)
+        run: sh scripts/check_release_toolchain.sh libhull.x86_64-cosmo.a libhull.aarch64-cosmo.a
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
@@ -976,8 +996,12 @@ jobs:
         run: sh .github/scripts/apt-fallback-mirrors.sh && sudo apt-get update -qq && sudo apt-get install -y strace
       - name: Build cosmocc bundle
         run: |
+          # The release-qualified cosmocc, from the single source of truth.
+          v=$(sed -n 's/^override  *HL_COSMOCC_VERSION *:= *//p' mk/toolchain.mk)
+          sha=$(sed -n 's/^override  *HL_COSMOCC_ZIP_SHA256 *:= *//p' mk/toolchain.mk)
+          [ -n "$v" ] && [ -n "$sha" ] || { echo "::error::mk/toolchain.mk has no cosmocc pin"; exit 1; }
           sh scripts/build_cosmocc_bundle.sh \
-             5.1.0 5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69 \
+             "$v" "$sha" \
              https://frippery.org/files/busybox/busybox-w64u-FRP-6075-g169694ebd.exe \
              6e263d154d8548d1eb936f65d1d8312c80df31c45974e48d6335e4dcc0f4f34c \
              hull-cosmocc.tar
