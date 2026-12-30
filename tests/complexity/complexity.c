@@ -22,6 +22,13 @@
  * check that the cost of a long chain is CHARGED (patch 0005 / 0009) in
  * step with its time, which is what bounds it in Hull.
  *
+ * The DuckDB SQL-text scanners (cap/db_common.c) run here too, on the
+ * repeated openers / COPYs / literals tests/hull/cap/test_db.c checks for
+ * fail-closed verdicts: that unit test counts their file-system lookups
+ * deterministically, and this suite times the text scanning, which makes
+ * none (#1375). Mode B is timed only on texts with no quote, which resolve
+ * nothing, so no case measures the host's file system.
+ *
  * A QuickJS or Lua upgrade must pass this suite (docs/quickjs_patches.md,
  * docs/lua_patches.md). Run: make complexity  (about 30-60 s).
  *
@@ -41,6 +48,8 @@
 #include "lua.h"
 #include "lualib.h"
 #include "lauxlib.h"
+
+#include "hull/cap/db.h"   /* the DuckDB SQL-text scanners */
 
 /* Linear is 2.0 and n log n about 2.1; quadratic is 4.0. Memory-bound
  * linear cases (string building, object insertion, fills) read up to ~3.0
@@ -347,6 +356,55 @@ static const LuaCase lua_cases[] = {
       " coroutine.resume(co, i) coroutine.resume(co, i) end end\n" },
 };
 
+/* The SQL-text scanners: each pattern repeated to n bytes. */
+typedef struct SqlCase {
+    const char *name;
+    const char *pat;
+    int scan;          /* 0 names_table_by_value, 1 mode A, 2 mode B */
+} SqlCase;
+
+#define SQL_N (1L << 21)
+
+#define SQL_PAT(tag, pat, quoted) \
+    { "sql.table_by_value." tag, pat, 0 }, \
+    { "sql.db_files.a." tag, pat, 1 }, \
+    { "sql.db_files.b." tag, pat, (quoted) ? -1 : 2 }
+
+static const SqlCase sql_cases[] = {
+    SQL_PAT("table_info_comment", "table_info(/*", 0),
+    SQL_PAT("histogram_quote", "histogram('x", 1),
+    SQL_PAT("read_csv_quote", "read_csv('a',", 1),
+    SQL_PAT("copy_comment", "copy --", 0),
+    SQL_PAT("copy_paren", "copy (", 0),
+    SQL_PAT("e_quote", "e'e'", 1),
+    SQL_PAT("histogram_open", "histogram(", 0),
+    SQL_PAT("show_eq", "show = ", 0),
+    SQL_PAT("histogram_nested", "(histogram((", 0),
+    SQL_PAT("histogram_lower", ",histogram(lower(x)", 0),
+    SQL_PAT("from_histogram", "from histogram(", 0),
+    SQL_PAT("pragma_show", "pragma show = ", 0),
+    { "sql.db_files.b.no_match", "a", 2 },
+};
+
+static double sql_time(const SqlCase *c, long n)
+{
+    char *big = malloc((size_t)n + 1);
+    if (!big) return -1;
+    size_t pl = strlen(c->pat);
+    for (size_t i = 0; i + pl <= (size_t)n; i += pl) memcpy(big + i, c->pat, pl);
+    big[(size_t)n - (size_t)n % pl] = '\0';
+    double t[RUNS];
+    for (int k = 0; k < RUNS; k++) {
+        double t0 = cpu_ms();
+        if (c->scan == 0) (void)hl_cap_db_sql_names_table_by_value(big);
+        else (void)hl_cap_db_sql_reaches_db_files(big, c->scan == 1,
+                                                  "/nonexistent/app.duckdb");
+        t[k] = cpu_ms() - t0;
+    }
+    free(big);
+    return minimum(t, RUNS);
+}
+
 /* ── driver ────────────────────────────────────────────────────────────── */
 
 static int wanted(const char *name)
@@ -419,6 +477,23 @@ static void run_lua(const LuaCase *c)
     }
 }
 
+static void run_sql(const SqlCase *c)
+{
+    if (c->scan < 0 || !wanted(c->name)) return;
+    for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+        double t1 = sql_time(c, SQL_N), t2 = sql_time(c, 2 * SQL_N);
+        if (t1 < 0 || t2 < 0) { report(c->name, t1, t2, 0, 0, "error"); return; }
+        double ratio = t2 / (t1 > 0.001 ? t1 : 0.001);
+        int ok = ratio < RATIO_MAX;
+        if (ok || attempt == ATTEMPTS - 1) {
+            report(c->name, t1, t2, ratio, ok,
+                   t1 < MIN_MS ? "(t(n) small: noisy)" : (attempt ? "(retried)" : NULL));
+            return;
+        }
+        if (g_verbose) printf("  %s ratio %.2f, retrying\n", c->name, ratio);
+    }
+}
+
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++) {
@@ -433,6 +508,8 @@ int main(int argc, char **argv)
     run_js_collision();
     for (size_t i = 0; i < sizeof lua_cases / sizeof lua_cases[0]; i++)
         run_lua(&lua_cases[i]);
+    for (size_t i = 0; i < sizeof sql_cases / sizeof sql_cases[0]; i++)
+        run_sql(&sql_cases[i]);
     printf("engine complexity: %d passed, %d failed (%.1f s)\n",
            g_pass, g_fail, (now_ms() - t0) / 1e3);
     return g_fail ? 1 : 0;

@@ -2155,31 +2155,109 @@ UTEST(hl_cap_db, extensionless_database_names_do_not_refuse_sql)
 }
 
 /* The look-aheads of both scans share one byte budget: runs of call
- * openers, COPYs and unterminated literals stay linear and fail closed. */
+ * openers, COPYs and unterminated literals stay linear and fail closed.
+ *
+ * Asserted on counts, not time (#1375): the file scan's mode-B checks resolve
+ * literals on the file system, so a timed bound measured the host's
+ * realpath / lstat cost (~935k lookups at 1 MiB; over 30 s on a Windows
+ * runner) instead of the scan. Every lookup but fv_glob_reaches' realpath is
+ * charged to the thread's budget binding first (HL_WORK_FS_LOOKUP_UNITS), so
+ * a counting binding sees them and stops the scan past a cap: superlinear
+ * lookups trip the cap and fail the doubling check at once, on any host. The
+ * text scans make no lookups and are timed alone, with no file system in the
+ * measurement. */
+typedef struct {
+    unsigned long charges;
+    unsigned long cap;
+} LinCount;
+
+static int lin_count_fn(void *ud, int64_t units)
+{
+    (void)units;
+    LinCount *c = ud;
+    return ++c->charges > c->cap;
+}
+
+static void lin_fill(char *big, size_t n, const char *pat)
+{
+    size_t pl = strlen(pat);
+    for (size_t i = 0; i + pl <= n; i += pl) memcpy(big + i, pat, pl);
+    big[n - n % pl] = '\0';
+}
+
+/* Both scans over @p pat repeated to @p n bytes, under a counting binding;
+ * the verdicts in @p v (names_table_by_value, reaches_db_files). */
+static unsigned long lin_charges(char *big, size_t n, const char *pat,
+                                 int deny_file_functions, unsigned long cap,
+                                 int v[2])
+{
+    lin_fill(big, n, pat);
+    LinCount c = { 0, cap };
+    HlDbBudgetBinding prev = hl_db_budget_swap(lin_count_fn, &c);
+    v[0] = hl_cap_db_sql_names_table_by_value(big);
+    v[1] = hl_cap_db_sql_reaches_db_files(big, deny_file_functions,
+                                          "/nonexistent/app.duckdb");
+    hl_db_budget_restore(prev);
+    return c.charges;
+}
+
 UTEST(hl_cap_db, table_value_and_file_scans_are_linear)
 {
-    size_t n = 1u << 20;
-    char *big = malloc(n + 1);
-    ASSERT_TRUE(big != NULL);
-    clock_t t0 = clock();
-    static const char *const pats[] = {
-        "table_info(/*", "histogram('x", "read_csv('a',", "copy --",
-        "copy (", "e'e'", "histogram(", "show = ",
-        "(histogram((", ",histogram(lower(x)", "from histogram(", "pragma show = ",
+    static const struct {
+        const char *pat;
+        int quoted;     /* holds a quote: mode B resolves its literals */
+    } pats[] = {
+        { "table_info(/*", 0 }, { "histogram('x", 1 }, { "read_csv('a',", 1 },
+        { "copy --", 0 }, { "copy (", 0 }, { "e'e'", 1 }, { "histogram(", 0 },
+        { "show = ", 0 }, { "(histogram((", 0 }, { ",histogram(lower(x)", 0 },
+        { "from histogram(", 0 }, { "pragma show = ", 0 },
     };
+    size_t big_n = 1u << 20;
+    char *big = malloc(big_n + 1);
+    ASSERT_TRUE(big != NULL);
+    /* Literals resolve against the working directory: an empty one, so the
+     * counts do not depend on where the suite runs. */
+    char dir[HL_TEST_PATH_MAX], old[PATH_MAX];
+    ASSERT_TRUE(getcwd(old, sizeof old) != NULL);
+    ASSERT_TRUE(hl_test_mkdtemp(dir, sizeof dir, "hull-scan-lin") != NULL);
+    ASSERT_EQ(0, chdir(dir));
+
+    /* The text scans: 1 MiB under both file policies. Mode A never touches
+     * the file system, nor does mode B for a text with no quote (no literal
+     * to resolve) - asserted, so the CPU time below is the scans' alone
+     * (~0.5 s), never the host's lookups. A rescan per byte would take
+     * minutes; the bound only has to tell those apart. */
+    clock_t t0 = clock();
     for (size_t k = 0; k < sizeof pats / sizeof pats[0]; k++) {
-        size_t pl = strlen(pats[k]);
-        for (size_t i = 0; i + pl <= n; i += pl) memcpy(big + i, pats[k], pl);
-        big[n - n % pl] = '\0';
-        (void)hl_cap_db_sql_names_table_by_value(big);
-        (void)hl_cap_db_sql_reaches_db_files(big, 0, "/nonexistent/app.duckdb");
+        int vb[2];
+        EXPECT_EQ(0ul, lin_charges(big, big_n, pats[k].pat, 1, 0, vb));
+        if (!pats[k].quoted)
+            EXPECT_EQ(0ul, lin_charges(big, big_n, pats[k].pat, 0, 0, vb));
     }
     /* A long text with no match still scans for the name at every byte. */
-    memset(big, 'a', n);
-    big[n] = '\0';
+    memset(big, 'a', big_n);
+    big[big_n] = '\0';
     EXPECT_EQ(0, hl_cap_db_sql_reaches_db_files(big, 0, "/nonexistent/app.duckdb"));
-    double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
-    EXPECT_LT(secs, 30.0);
+    EXPECT_LT((double)(clock() - t0) / CLOCKS_PER_SEC, 30.0);
+
+    for (size_t k = 0; k < sizeof pats / sizeof pats[0]; k++) {
+        int v1[2], v2[2];
+        /* Mode B with quotes resolves every literal: at n and 2n the lookups
+         * at most double, stay within one per byte, and the verdicts do not
+         * change with the length. The cap stops a superlinear scan early. */
+        size_t n = 1u << 12;
+        unsigned long cap = 4ul * 2 * n;
+        unsigned long c1 = lin_charges(big, n, pats[k].pat, 0, cap, v1);
+        unsigned long c2 = lin_charges(big, 2 * n, pats[k].pat, 0, cap, v2);
+        EXPECT_LE(c1, (unsigned long)n);
+        EXPECT_LE(c2, 2 * c1 + 2);
+        EXPECT_EQ(v1[0], v2[0]);
+        EXPECT_EQ(v1[1], v2[1]);
+        if (pats[k].quoted) EXPECT_GT(c1, 0ul);
+        else EXPECT_EQ(0ul, c2);
+    }
+    ASSERT_EQ(0, chdir(old));
+    rmdir(dir);
     free(big);
 }
 
