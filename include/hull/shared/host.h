@@ -44,6 +44,12 @@ int hl_host_is_windows(void);
  * such symbol.
  */
 void hl_host_test_force_windows(int v);
+/* Test builds only: replace realpath inside the breadth checks with @p fn
+ * (NULL = realpath), to reproduce a toolchain's spelling of drive-less paths;
+ * and set the working directory's drive those checks use (0 = the real one,
+ * -1 = none can be determined, else the letter). */
+void hl_host_test_realpath(char *(*fn)(const char *, char *));
+void hl_host_test_cwd_drive(int letter);
 
 /**
  * @brief Would the Windows OS read @p path (an app-supplied path relative to
@@ -265,6 +271,19 @@ char *hl_host_path_absolute_only(const char *path_list);
 const char *hl_host_home(void);
 
 /**
+ * @brief 1 when the RESOLVED path @p resolved is a root: "/" on every host,
+ *        and on Windows also a bare drive root in any spelling Hull meets -
+ *        "/C", "/C/", "C:", "C:/", C:\ (backslash), the extended-length
+ *        \\?\C:\ and "//?/C:/", either letter case. NULL or empty is 0.
+ *
+ * Purely textual. Used by the conservative refusal predicates
+ * (hl_host_path_too_broad, hl_host_path_covers_home / _under_home), where a
+ * root counts as reaching every path on every drive. Never use a root
+ * answer to ALLOW access.
+ */
+int hl_host_path_is_root(const char *resolved);
+
+/**
  * @brief 1 when @p path names a directory a sandbox must never grant whole:
  *        the filesystem root, a bare drive root on Windows ("/C", "C:/"),
  *        or the user's home directory or any directory above it.
@@ -273,6 +292,12 @@ const char *hl_host_home(void);
  * realpath keeps the caller's spelling, so "/c/users/mark" and
  * "/C/Users/Mark" are the same home). A path that does not resolve is
  * reported broad (1): the caller cannot tell what it would grant.
+ *
+ * On Windows every resolved path is drive-qualified before it is compared:
+ * a drive-less absolute path ("/x", as some toolchains' realpath answers
+ * it) is spelled with the working directory's drive, the drive it is opened
+ * on; with no drive to give it, the check answers 1. The same holds for
+ * hl_host_path_covers_home / _under_home (both sides, the home included).
  */
 int hl_host_path_too_broad(const char *path);
 

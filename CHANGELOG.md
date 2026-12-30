@@ -6,6 +6,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) on the
 public surface (`hull` CLI flags, embedded stdlib API, manifest schema,
 release-artifact layout).
 
+## [Unreleased]
+
+### Security
+
+- **Windows: a path canonicalization issue in the directory-breadth checks.** On a Windows host
+  (the cosmo APE), the checks that refuse the filesystem root, a drive root, the home directory
+  or `~/.hull` as a cache, state, app or tool-output directory now compare every resolved path
+  with its drive: a path spelled without one is given the working directory's drive, the drive
+  it is opened on, and refused when that drive cannot be determined. A bare drive root is a root
+  in every spelling. Other hosts are unchanged.
+
 ## [0.30.6] - 2026-12-24
 
 ### Security
