@@ -2160,8 +2160,8 @@ UTEST(hl_cap_db, extensionless_database_names_do_not_refuse_sql)
  * Asserted on counts, not time (#1375): the file scan's mode-B checks resolve
  * literals on the file system, so a timed bound measured the host's
  * realpath / lstat cost (~935k lookups at 1 MiB; over 30 s on a Windows
- * runner) instead of the scan. Every lookup but fv_glob_reaches' realpath is
- * charged to the thread's budget binding first (HL_WORK_FS_LOOKUP_UNITS), so
+ * runner) instead of the scan. Every lookup is charged to the thread's
+ * budget binding first (HL_WORK_FS_LOOKUP_UNITS), so
  * a counting binding sees them and stops the scan past a cap: superlinear
  * lookups trip the cap and fail the doubling check at once, on any host. The
  * text scans make no lookups and are timed alone, with no file system in the
@@ -2259,6 +2259,186 @@ UTEST(hl_cap_db, table_value_and_file_scans_are_linear)
     ASSERT_EQ(0, chdir(old));
     rmdir(dir);
     free(big);
+}
+
+/* The glob checks charge every lookup before making it (#1375): the
+ * fv_glob_reaches realpath (a glob's directory part against the database's
+ * directory) and the walk's directory opens were made uncharged, so a
+ * counting binding missed them and a tripped run still resolved them. Each
+ * scan runs twice (both comment rules), so a lookup is counted twice. The
+ * working directory is a fresh one, the database in its db/ subdirectory:
+ *   other/      a directory beside db/ (a glob there reaches nothing)
+ *   empty/      an empty directory
+ *   file.txt    a regular file (ENOTDIR below it)
+ *   lnk -> other   a link as the glob's fixed part
+ *   hold/x -> other  a link inside a globbed directory */
+typedef struct {
+    char old[PATH_MAX];
+    char dir[HL_TEST_PATH_MAX];
+    char db[PATH_MAX + 32];
+} GlobTree;
+
+static int glob_tree_make(GlobTree *t)
+{
+    if (!getcwd(t->old, sizeof t->old)) return -1;
+    if (!hl_test_mkdtemp(t->dir, sizeof t->dir, "hull-glob-budget")) return -1;
+    if (chdir(t->dir) != 0) return -1;
+    char real[PATH_MAX];
+    if (!realpath(".", real)) return -1;
+    snprintf(t->db, sizeof t->db, "%s/db/app.duckdb", real);
+    if (mkdir("db", 0700) || mkdir("other", 0700) || mkdir("empty", 0700) ||
+        mkdir("hold", 0700))
+        return -1;
+    FILE *f = fopen("file.txt", "w");
+    if (!f) return -1;
+    fclose(f);
+    if (symlink("other", "lnk") || symlink("../other", "hold/x")) return -1;
+    return 0;
+}
+
+static void glob_tree_free(GlobTree *t)
+{
+    unlink("hold/x");
+    unlink("lnk");
+    unlink("file.txt");
+    rmdir("hold");
+    rmdir("empty");
+    rmdir("other");
+    rmdir("db");
+    if (chdir(t->old) != 0) return;
+    rmdir(t->dir);
+}
+
+/* hl_cap_db_sql_reaches_db_files_ex under a counting binding that allows
+ * @p cap charges; the charges made into *count. */
+static int glob_scan(const char *sql, int deny, const char *db,
+                     const char *reserved, unsigned long cap,
+                     unsigned long *count)
+{
+    LinCount c = { 0, cap };
+    HlDbBudgetBinding prev = hl_db_budget_swap(lin_count_fn, &c);
+    int v = hl_cap_db_sql_reaches_db_files_ex(sql, deny, db, reserved);
+    hl_db_budget_restore(prev);
+    *count = c.charges;
+    return v;
+}
+
+#define GLOB_NOCAP 1000000ul
+
+UTEST(hl_cap_db, glob_reaches_realpath_is_charged)
+{
+    GlobTree t;
+    ASSERT_EQ(0, glob_tree_make(&t));
+    unsigned long n = 0;
+    /* Mode A: a COPY target glob is checked against the database's
+     * directory only, so its realpath is the one lookup, once per rule. */
+    EXPECT_EQ(0, glob_scan("COPY t FROM 'other/*.csv'", 1, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    EXPECT_EQ(2ul, n);
+    /* A literal that is no glob, or starts with `~`, resolves nothing. */
+    EXPECT_EQ(0, glob_scan("COPY t FROM 'other/a.csv'", 1, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    EXPECT_EQ(0ul, n);
+    EXPECT_EQ(1, glob_scan("COPY t FROM '~/x/*.csv'", 1, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    EXPECT_EQ(0ul, n);
+    /* A glob whose directory is the database's own is still refused. */
+    EXPECT_EQ(1, glob_scan("COPY t FROM 'db/*.csv'", 1, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    EXPECT_EQ(1ul, n);
+    /* No binding: the verdicts are unchanged. */
+    EXPECT_EQ(0, hl_cap_db_sql_reaches_db_files("COPY t FROM 'other/*.csv'", 1, t.db));
+    EXPECT_EQ(1, hl_cap_db_sql_reaches_db_files("COPY t FROM 'db/*.csv'", 1, t.db));
+    glob_tree_free(&t);
+}
+
+UTEST(hl_cap_db, glob_reaches_budget_stop_refuses)
+{
+    GlobTree t;
+    ASSERT_EQ(0, glob_tree_make(&t));
+    unsigned long n = 0;
+    /* The first charge is the realpath's: a binding that stops there makes
+     * the scan refuse, never answer clear for a glob it did not resolve. */
+    EXPECT_EQ(1, glob_scan("COPY t FROM 'other/*.csv'", 1, t.db, NULL, 0, &n));
+    EXPECT_EQ(1ul, n);
+    /* The second rule's realpath is the second charge: a cap of one lets
+     * the first through and refuses at the second. */
+    EXPECT_EQ(1, glob_scan("COPY t FROM 'other/*.csv'", 1, t.db, NULL, 1, &n));
+    EXPECT_EQ(2ul, n);
+    EXPECT_EQ(0, glob_scan("COPY t FROM 'other/*.csv'", 1, t.db, NULL, 2, &n));
+    EXPECT_EQ(2ul, n);
+    glob_tree_free(&t);
+}
+
+UTEST(hl_cap_db, glob_reaches_error_paths_charge_and_refuse)
+{
+    GlobTree t;
+    ASSERT_EQ(0, glob_tree_make(&t));
+    unsigned long n = 0;
+    /* A directory part that does not resolve (ENOENT, ENOTDIR) is refused,
+     * after its lookup was charged. */
+    EXPECT_EQ(1, glob_scan("COPY t FROM 'nope/*.csv'", 1, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    EXPECT_EQ(1ul, n);
+    EXPECT_EQ(1, glob_scan("COPY t FROM 'file.txt/sub/*.csv'", 1, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    EXPECT_EQ(1ul, n);
+    /* A regular file as the directory part resolves (to itself, reaching
+     * nothing): charged per rule, clear. */
+    EXPECT_EQ(0, glob_scan("COPY t FROM 'file.txt/*.csv'", 1, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    EXPECT_EQ(2ul, n);
+    glob_tree_free(&t);
+}
+
+/* Mode B: the lookups a replacement-scan glob costs, at exactly the
+ * number it needs and one short of it. */
+UTEST(hl_cap_db, glob_mode_b_lookups_boundary)
+{
+    GlobTree t;
+    ASSERT_EQ(0, glob_tree_make(&t));
+    static const char *const clear[] = {
+        "SELECT * FROM 'other/*.csv'", "SELECT * FROM 'empty/*.csv'",
+    };
+    for (size_t k = 0; k < sizeof clear / sizeof clear[0]; k++) {
+        unsigned long n = 0, m = 0;
+        EXPECT_EQ(0, glob_scan(clear[k], 0, t.db, NULL, GLOB_NOCAP, &n));
+        /* The same scan with no database (no fv_glob_reaches) costs one
+         * lookup less: the realpath is counted. */
+        EXPECT_EQ(0, glob_scan(clear[k], 0, NULL, NULL, GLOB_NOCAP, &m));
+        EXPECT_EQ(m + 1, n);
+        unsigned long got = 0;
+        EXPECT_EQ(0, glob_scan(clear[k], 0, t.db, NULL, n, &got));
+        EXPECT_EQ(n, got);
+        EXPECT_EQ(1, glob_scan(clear[k], 0, t.db, NULL, n - 1, &got));
+        EXPECT_EQ(n, got);
+    }
+    /* An empty directory: its realpath, the fixed part's lstat and the
+     * walk's open. The open is charged, so a cap short of it refuses. */
+    unsigned long n = 0;
+    EXPECT_EQ(0, glob_scan("SELECT * FROM 'empty/*.csv'", 0, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    EXPECT_EQ(3ul, n);
+    glob_tree_free(&t);
+}
+
+UTEST(hl_cap_db, glob_symlinks_still_refused_and_charged)
+{
+    GlobTree t;
+    ASSERT_EQ(0, glob_tree_make(&t));
+    unsigned long n = 0;
+    /* A link as the fixed part: realpath, then the lstat that finds it. */
+    EXPECT_EQ(1, glob_scan("SELECT * FROM 'lnk/*.csv'", 0, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    EXPECT_EQ(2ul, n);
+    /* A link inside the globbed directory: realpath, lstat, open, entry. */
+    EXPECT_EQ(1, glob_scan("SELECT * FROM 'hold/*.csv'", 0, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    EXPECT_EQ(4ul, n);
+    /* As a file-function argument too (both rules, refused at the first). */
+    EXPECT_EQ(1, glob_scan("SELECT * FROM read_csv('lnk/*.csv')", 0, t.db, NULL,
+                           GLOB_NOCAP, &n));
+    glob_tree_free(&t);
 }
 
 /* Postgres decodes U&"\005fhull_sessions" to _hull_sessions after this text
