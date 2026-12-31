@@ -2992,7 +2992,8 @@ int main(int argc, char **argv) { return hl_app_run(argc, argv); }
                     .. "  linked into the app was built and qualified with cosmocc "
                     .. tostring(qualified) .. ".\n"
                     .. "  Linking it with another cosmocc pairs it with a libc Hull has not\n"
-                    .. "  qualified it against. The build continues.\n"
+                    .. "  qualified it against. The build continues, but it may fail to\n"
+                    .. "  link or produce an app that does not work.\n"
                     .. "  For a qualified app build, link with cosmocc " .. tostring(qualified)
                     .. " (first on PATH, or --compiler=<its bin/cosmocc>).\n")
             end

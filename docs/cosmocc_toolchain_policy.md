@@ -117,3 +117,11 @@ runtime it links was qualified with the qualified cosmocc. **It never refuses
 the build**, and `HL_TOOLCHAIN_EXPERIMENT` plays no part. A tree it cannot read
 (outside the tool sandbox, no archives) is reported as unqualified. Hashing the
 two archives adds about half a second to a cosmo app build.
+
+Continuing is not a promise that the build succeeds or that the app works.
+The runtime was compiled against the qualified cosmocc's headers and libc, and
+another cosmocc may not provide what it references. With cosmocc 4.0.2 the
+link fails: the runtime's `cosmo_tls_flags.o` (the upstream #1558 workaround)
+references `__tls_foreign`, which 4.0.2's libc does not define (seen on Linux
+x86-64 while qualifying the warning, #1397). Other toolchains have not been
+tried. A build that does link with one has not been qualified.

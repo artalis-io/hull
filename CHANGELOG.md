@@ -15,8 +15,9 @@ release-artifact layout).
   does: its tree's two `libcosmo.a` archives and the GCC version the driver reports, checked
   against the identities in `mk/toolchain.mk`. Any other cosmocc gets a warning naming the tree.
   The warning says it concerns the app's toolchain, not Hull's runtime. It never refuses the
-  build, and `HL_TOOLCHAIN_EXPERIMENT` plays no part. See docs/cosmocc_toolchain_policy.md, "App
-  builds".
+  build, and `HL_TOOLCHAIN_EXPERIMENT` plays no part. Continuing does not mean the app will
+  link or work: with cosmocc 4.0.2 the link fails (`undefined reference to __tls_foreign`), and
+  other toolchains have not been tried. See docs/cosmocc_toolchain_policy.md, "App builds".
 
 ### Changed
 - **A cosmo build refuses an unqualified cosmocc.** `mk/toolchain.mk` is now the one place the
