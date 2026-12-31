@@ -7,6 +7,10 @@ local states = setmetatable({}, { __mode = "k" })
 local Signal = {}
 local Controller = {}
 
+local function weak_dependents()
+    return setmetatable({}, { __mode = "k" })
+end
+
 local function state(signal)
     local s = states[signal]
     if not s then error("Invalid abort signal", 3) end
@@ -17,7 +21,8 @@ local function new_signal()
     local signal = event.target()
     for name, method in pairs(Signal) do signal[name] = method end
     states[signal] = { aborted = false, reason = nil,
-        roots = {}, dependents = {}, onabort = nil }
+        roots = {}, dependents = weak_dependents(), next_order = 0,
+        onabort = nil }
     return signal
 end
 
@@ -30,27 +35,29 @@ local function signal_abort(signal, reason)
     if s.aborted then return end
     s.aborted, s.reason = true, reason
     local pending = {}
-    for _, dependent in ipairs(s.dependents) do
+    for dependent, order in pairs(s.dependents) do
         local child = state(dependent)
         if not child.aborted then
-            child.aborted, child.reason = true, reason
-            pending[#pending + 1] = dependent
+            pending[#pending + 1] = { dependent, order }
         end
     end
-    for _, dependent in ipairs(pending) do
+    table.sort(pending, function(a, b) return a[2] < b[2] end)
+    for _, item in ipairs(pending) do
+        local child = state(item[1])
+        child.aborted, child.reason = true, reason
+    end
+    for _, item in ipairs(pending) do
+        local dependent = item[1]
         local child = state(dependent)
         for _, root in ipairs(child.roots) do
-            local list = state(root).dependents
-            for i = #list, 1, -1 do
-                if list[i] == dependent then table.remove(list, i) end
-            end
+            state(root).dependents[dependent] = nil
         end
         child.roots = {}
     end
-    s.dependents = {}
+    s.dependents = weak_dependents()
     signal:dispatch(event.event("abort"))
-    for _, dependent in ipairs(pending) do
-        dependent:dispatch(event.event("abort"))
+    for _, item in ipairs(pending) do
+        item[1]:dispatch(event.event("abort"))
     end
 end
 
@@ -107,8 +114,9 @@ function M.any(signals)
             if not seen[root] then
                 seen[root] = true
                 r.roots[#r.roots + 1] = root
-                local list = state(root).dependents
-                list[#list + 1] = result
+                local parent = state(root)
+                parent.next_order = parent.next_order + 1
+                parent.dependents[result] = parent.next_order
             end
         end
     end

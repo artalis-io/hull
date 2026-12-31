@@ -1169,6 +1169,15 @@ test-web-handler-audit: $(BUILDDIR)/hull
 test: test-web-handler-audit
 endif
 
+# The Lua ownership regression is a vendored-engine control and can run in
+# every profile that includes Lua, including the default combined profile.
+ifneq ($(RUNTIME),js)
+.PHONY: test-lua-abort-audit
+test-lua-abort-audit:
+	sh tests/web_platform/lua_abort_ownership.sh
+test: test-lua-abort-audit
+endif
+
 # ── MSan build (requires clang, Linux only) ────────────────────────
 #
 # Use MSAN=1 as an internal flag so that CFLAGS/QJS_CFLAGS etc. are set
