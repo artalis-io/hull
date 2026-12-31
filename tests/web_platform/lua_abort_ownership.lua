@@ -31,15 +31,19 @@ for _ = 1, 20000 do
 end
 collectgarbage("collect")
 local retained = collectgarbage("count") - before
-print(string.format("mode=%s retained_kib=%.1f", mode, retained))
-assert(retained < (root and 4096 or 256), "discarded signals remain owned")
+print(string.format("lua_abort_audit50.discarded_children_collect mode=%s retained_kib=%.1f", mode, retained))
+assert(retained < (root and 4096 or 256),
+       "lua_abort_audit50.discarded_children_collect: discarded signals remain owned")
 if root then
+    print("lua_abort_audit50.live_order_and_first_reason")
     controller:abort("stop")
     audit_live[5]:abort("later")
     for i = 1, 4 do
-        assert(audit_live[i]:aborted() and audit_live[i]:reason() == "stop")
-        assert(order[i] == i, "dependent delivery order changed")
+        assert(audit_live[i]:aborted() and audit_live[i]:reason() == "stop",
+               "lua_abort_audit50.live_order_and_first_reason: wrong terminal state")
+        assert(order[i] == i,
+               "lua_abort_audit50.live_order_and_first_reason: delivery order changed")
     end
     assert(#order == 4,
-           "dependent delivery order changed")
+           "lua_abort_audit50.live_order_and_first_reason: delivery order changed")
 end
