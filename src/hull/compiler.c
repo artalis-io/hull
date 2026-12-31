@@ -123,6 +123,12 @@ static const HlCompilerVtable sys_vtable = {
     sys_compile, sys_destroy
 };
 
+const char *hl_compiler_system_path(HlCompiler *c)
+{
+    if (!c || c->vtable != &sys_vtable || !c->ctx) return NULL;
+    return ((SysCtx *)c->ctx)->cc;
+}
+
 HlCompiler *hl_compiler_system_new(const char *cc_path)
 {
     if (!cc_path) return NULL;

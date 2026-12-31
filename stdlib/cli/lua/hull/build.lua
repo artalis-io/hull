@@ -2975,6 +2975,29 @@ int main(int argc, char **argv) { return hl_app_run(argc, argv); }
                      .. "        hull tools install cosmocc\n")
         end
 
+        -- The APP's toolchain (docs/cosmocc_toolchain_policy.md, "App
+        -- builds"): the embedded platform archives are Hull's runtime, built and
+        -- qualified with one cosmocc; this link combines them with the user's
+        -- cosmocc. Another one is reported, never refused.
+        if is_cosmo and tool.cosmocc_identity
+                and tool.compiler.name():find("cosmocc", 1, true) then
+            local status, detail, qualified = tool.cosmocc_identity()
+            if status and status ~= "qualified" then
+                local what = status == "reference"
+                    and "cosmocc 4.0.2, the historical reference toolchain (not qualified)"
+                    or "an unqualified cosmocc"
+                tool.stderr("hull build: warning: this app is linked with " .. what
+                    .. ": " .. esc(tostring(detail)) .. "\n"
+                    .. "  This is about the app's toolchain, not Hull's runtime: the runtime\n"
+                    .. "  linked into the app was built and qualified with cosmocc "
+                    .. tostring(qualified) .. ".\n"
+                    .. "  Linking it with another cosmocc pairs it with a libc Hull has not\n"
+                    .. "  qualified it against. The build continues.\n"
+                    .. "  For a qualified app build, link with cosmocc " .. tostring(qualified)
+                    .. " (first on PATH, or --compiler=<its bin/cosmocc>).\n")
+            end
+        end
+
         -- Compile
         print("hull build: compiling with " .. tool.compiler.name() .. "...")
         ok = tool.compiler.compile(tmpdir .. "/app_registry.c",

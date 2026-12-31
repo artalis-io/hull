@@ -28,6 +28,7 @@
 #include "hull/runtime/tool.h"
 #include "hull/build_assets.h"
 #include "hull/compiler.h"
+#include "hull/cosmocc_identity.h"   /* tool.cosmocc_identity */
 #include "hull/obj_emit.h"
 #include "hull/linker.h"
 #include "hull/bundled_objs.h"
@@ -1701,6 +1702,42 @@ static int l_tool_find_tool(lua_State *L)
     return 1;
 }
 
+/* ── tool.cosmocc_identity([cc]) → status, detail, qualified_version ──
+ *
+ * Which cosmocc tree is `cc` - by default the driver tool.compiler runs
+ * (include/hull/cosmocc_identity.h)? status is
+ * "qualified", "reference" or "unqualified"; detail names the tree and what
+ * was found; qualified_version is the cosmocc this hull qualifies. build.lua
+ * warns (never refuses) when a cosmo app is linked with anything but the
+ * qualified one. Reads only what the tool sandbox allows.
+ */
+static int cosmocc_may_read(const char *path, void *ud)
+{
+    return hl_tool_unveil_check((HlToolUnveilCtx *)ud, path, 'r') == 0 ? 0 : -1;
+}
+
+static int l_tool_cosmocc_identity(lua_State *L)
+{
+    const char *cc = luaL_optstring(L, 1, NULL);
+    if (!cc) {
+        lua_getfield(L, LUA_REGISTRYINDEX, TOOL_COMPILER_KEY);
+        HlCompiler *c = (HlCompiler *)lua_touserdata(L, -1);
+        lua_pop(L, 1);
+        cc = c ? hl_compiler_system_path(c) : NULL;
+        if (!cc) { lua_pushnil(L); return 1; }
+    }
+    HlToolUnveilCtx *uctx = get_unveil_ctx(L);
+    char detail[PATH_MAX + 128];
+    HlCosmoccStatus st = hl_cosmocc_identify(cc, NULL, NULL,
+                                             uctx ? cosmocc_may_read : NULL, uctx,
+                                             detail, sizeof detail);
+    lua_pushstring(L, st == HL_COSMOCC_QUALIFIED ? "qualified"
+                    : st == HL_COSMOCC_REFERENCE ? "reference" : "unqualified");
+    lua_pushstring(L, detail);
+    lua_pushstring(L, hl_cosmocc_policy()->version);
+    return 3;
+}
+
 /* ── tool.hull_cache_dir([kind]) → "<path>/" | nil, err ──
  *
  * Resolve `$HOME/.hull/cache/[<kind>/]`, creating the directories on
@@ -2693,6 +2730,7 @@ static const luaL_Reg tool_funcs[] = {
     { "spawn_read",                  l_tool_spawn_read },
     { "find_files",                  l_tool_find_files },
     { "find_tool",                   l_tool_find_tool },
+    { "cosmocc_identity",            l_tool_cosmocc_identity },
     { "hull_cache_dir",              l_tool_hull_cache_dir },
     { "self_path",                   l_tool_self_path },
     { "platform_cache_dir",          l_tool_platform_cache_dir },
