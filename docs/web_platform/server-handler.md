@@ -40,12 +40,12 @@ to the existing 4 MiB Blob ceiling. Streaming multipart routes use native
 req.multipart() separately. Arbitrary streaming uploads, trailers, byte-exact
 raw targets and duplicate header lists need more work.
 
-The native request's onabort slot feeds an AbortController. On disconnect
+The native request's onabort slot feeds an AbortController and chains a
+previously registered native callback. On disconnect
 Hull retires owned network operations and abandons the request run before
 delivering the notification. A retained request signal reflects client_gone.
 Listeners registered by the abandoned run stay revoked. Applications must
-rely on native teardown for resource release. The adapter currently occupies
-the single notification slot. A generic retained JavaScript stream with
+rely on native teardown for resource release. A generic retained JavaScript stream with
 custom cleanup requires additional lifetime qualification.
 
 ## Commitment and failure

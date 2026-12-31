@@ -1159,6 +1159,16 @@ include tests/web_platform/abort_ownership.mk
 test: test-abort-ownership
 endif
 
+# The adapter is available only in the opt-in Fetch + native-server profile.
+# Its disconnect regression is part of that profile's ordinary test target.
+ifeq ($(HL_ENABLE_WEB_HANDLER),1)
+.PHONY: test-web-handler-audit
+test-web-handler-audit: $(BUILDDIR)/hull
+	python3 tests/web_platform/web_handler.py $(BUILDDIR)/hull
+	python3 tests/web_platform/web_handler.py $(BUILDDIR)/hull --vm-thread
+test: test-web-handler-audit
+endif
+
 # ── MSan build (requires clang, Linux only) ────────────────────────
 #
 # Use MSAN=1 as an internal flag so that CFLAGS/QJS_CFLAGS etc. are set
