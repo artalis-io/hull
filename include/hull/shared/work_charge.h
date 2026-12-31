@@ -140,6 +140,17 @@ static inline uint64_t hl_work_mime_units(size_t len)
  *   fs.list, per entry read        ~0.6 us   -> 64 + name bytes / 64
  *   fs.list, per entry kept        ~1.5 us   -> + HL_WORK_FS_LIST_STAT_UNITS 256
  *
+ * What the units bound: the NUMBER of operations a run can make, each priced
+ * at its cost on the reference machine above. They are not a wall-clock
+ * guarantee. The same operation costs more on another host, filesystem or
+ * path, and a caller may charge one unit price for a call that does more
+ * (the DuckDB scanners in cap/db_common.c charge HL_WORK_FS_LOOKUP_UNITS once
+ * per realpath, which walks every component: ~25 us on macOS, not ~1 us).
+ * Elapsed time is bounded elsewhere: every charge also checks the run's
+ * deadline (cap/run_watchdog.c) and stops once it has passed, and the
+ * binding dispatcher charges the measured time of a call that its units did
+ * not already pay for (hl_meter_settle, include/hull/shared/dispatch_meter.h).
+ *
  * A flat fs.write is then 2 x 64 + 8 + 64 + 4096 + 10240 = 14536 units
  * (~6900 per 100M budget; ~3000 before audit 38's re-tune), an fs.read of
  * a small file 2 x 1160, a fs.stat of a shallow name 320. Deep, symlinked
