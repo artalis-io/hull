@@ -1173,6 +1173,16 @@ UTEST(host, driveless_spelling_of_the_home_on_real_windows)
         broad_leave(&e);
         UTEST_SKIP("temp directory not on the working directory's drive");
     }
+    /* Dropping the drive from "/D/a/_temp" leaves "/a/_temp", which is not
+     * drive-less: a one-letter first component is a drive ("A:\_temp"), in
+     * Cosmopolitan's open and in host_qualify_drive alike. There is no
+     * drive-less spelling of such a directory to test (the hosted runner's
+     * temp directory is D:\a\_temp). */
+    if (((rn[3] >= 'A' && rn[3] <= 'Z') || (rn[3] >= 'a' && rn[3] <= 'z')) &&
+        (rn[4] == '/' || rn[4] == '\0')) {
+        broad_leave(&e);
+        UTEST_SKIP("temp directory's first component is one letter (reads as a drive)");
+    }
     setenv("HOME", rn, 1);
     char p[PATH_MAX + 48];
     snprintf(p, sizeof p, "%s/.hull", rn + 2);           /* drive-less */
