@@ -37,11 +37,13 @@ timer and ownership qualification.
 The pinned WPT revision is `a1bce5bcc65f101c9ce2b6de202bbcd347974286`.
 The initial five executed Abort/EventTarget files are a selected inventory,
 not complete Abort or DOM conformance. The unexecuted HTML, crash and GC
-cases remain in the pinned 147-file preparatory inventory. In particular,
-JavaScript `AbortSignal.any` currently uses strong dependent links because
-Hull does not expose WeakRef to application code. The WHATWG DOM model uses
-weak source and dependent sets; collection and long-lived-source retention
-need dedicated ownership qualification before integration.
+cases remain in the pinned 147-file preparatory inventory. Hull keeps a
+private weak reference from each live source to a dependent signal, without
+exposing WeakRef or FinalizationRegistry to applications. An incremental
+sweep removes dead reference wrappers as new dependents are created. A live
+dependent still retains its source until it aborts. The focused ownership
+control covers collection with a long-lived source and abort delivery to
+live dependents; broader upstream GC behavior remains unqualified.
 
 Normative targets: [WHATWG DOM AbortController and AbortSignal](https://dom.spec.whatwg.org/#aborting-ongoing-activities),
 [EventTarget](https://dom.spec.whatwg.org/#interface-eventtarget), and

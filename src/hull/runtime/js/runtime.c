@@ -1294,11 +1294,10 @@ int hl_js_init(HlJS *js, const HlJSConfig *cfg)
     JS_AddIntrinsicMapSet(js->ctx);
     JS_AddIntrinsicTypedArrays(js->ctx);
     JS_AddIntrinsicPromise(js->ctx);
-    /* NOT JS_AddIntrinsicWeakRef: WeakRef / FinalizationRegistry let app
-     * code observe the collector, and a cleanup callback runs whenever a
-     * GC finds its target - inside whatever request, timer or callback is
-     * running then, on that run's budget and connection (audit 10). Nothing
-     * in the stdlib uses them; the worker.dispatch VM deletes them too. */
+    /* Do not expose WeakRef / FinalizationRegistry to applications: GC
+     * observation and finalization jobs would cross request boundaries.
+     * The opt-in AbortSignal installer captures a private WeakRef constructor
+     * and removes both globals before application code can run. */
 
     /* Keep the original Function.prototype.toString for worker.dispatch -
      * before the sandbox removes the Function global, and before app code
