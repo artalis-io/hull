@@ -113,6 +113,7 @@ def exercise(hull, options):
                 time.sleep(.02)
             else:
                 raise AssertionError(request("/native")[2])
+            print("web_handler_audit50.native_observer_before_adapter", flush=True)
             with socket.create_connection(("127.0.0.1", port)) as peer:
                 peer.sendall(b"GET /wait-native HTTP/1.1\r\nHost: local\r\n\r\n")
                 time.sleep(.1)
@@ -121,7 +122,8 @@ def exercise(hull, options):
                     break
                 time.sleep(.02)
             else:
-                raise AssertionError(request("/observers")[2])
+                raise AssertionError(("web_handler_audit50.native_observer_before_adapter", request("/observers")[2]))
+            print("web_handler_audit50.throwing_observer_still_aborts", flush=True)
             with socket.create_connection(("127.0.0.1", port)) as peer:
                 peer.sendall(b"GET /wait-native-throw HTTP/1.1\r\nHost: local\r\n\r\n")
                 time.sleep(.1)
@@ -130,7 +132,7 @@ def exercise(hull, options):
                     break
                 time.sleep(.02)
             else:
-                raise AssertionError(request("/observers")[2])
+                raise AssertionError(("web_handler_audit50.throwing_observer_still_aborts", request("/observers")[2]))
             print("WEB_HANDLER_PASS", options)
         finally:
             proc.terminate()
