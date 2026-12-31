@@ -8,6 +8,8 @@ release-artifact layout).
 
 ## [Unreleased]
 
+## [0.30.7] - 2026-12-31
+
 ### Security
 
 - **Windows: a path canonicalization issue in the directory-breadth checks.** On a Windows host
