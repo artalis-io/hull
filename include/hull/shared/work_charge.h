@@ -148,7 +148,8 @@ static inline uint64_t hl_work_mime_units(size_t len)
  * per realpath, which walks every component: ~25 us on macOS, not ~1 us).
  * Elapsed time is bounded elsewhere: every charge also checks the run's
  * deadline (cap/run_watchdog.c) and stops once it has passed, and the
- * binding dispatcher charges a call's measured time on top of its units.
+ * binding dispatcher charges the measured time of a call that its units did
+ * not already pay for (hl_meter_settle, include/hull/shared/dispatch_meter.h).
  *
  * A flat fs.write is then 2 x 64 + 8 + 64 + 4096 + 10240 = 14536 units
  * (~6900 per 100M budget; ~3000 before audit 38's re-tune), an fs.read of
