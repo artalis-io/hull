@@ -26,6 +26,62 @@ RUNTIME ?= all
 ifneq ($(findstring cosmo,$(CC)),)
   COSMO := 1
 endif
+
+# ── cosmocc toolchain policy (mk/toolchain.mk) ──────────────────────
+#
+# A cosmo build uses the release-qualified cosmocc, or says loudly that it
+# does not: the driver's tree is identified (scripts/check_cosmocc_identity.sh:
+# its libcosmo.a pair + GCC version) before anything compiles. Anything else
+# stops here unless HL_TOOLCHAIN_EXPERIMENT="<reason>" declares an experiment,
+# which builds, warns, and stamps cmd_version.o / cmd_doctor.o (through
+# build/hull_toolchain_stamp.h: cosmocc refuses a -D with spaces) so `hull
+# version` and `hull doctor` report the toolchain UNQUALIFIED. Goals that build
+# nothing skip the check.
+include mk/toolchain.mk
+# The goals that build nothing: the same set the parse-time purges treat as
+# inert (lint, help, every check-% gate but check-hardening, which builds), plus
+# clean and the fetchers. check-toolchain-stamp is the exception: it prints the
+# stamp, so it is what the policy test drives.
+HL_TOOLCHAIN_NOBUILD_GOALS := $(filter-out check-hardening check-toolchain-stamp,\
+    $(filter clean distclean fetch-% lint lint-lua lint-js help check-%,$(MAKECMDGOALS)))
+HL_TOOLCHAIN_STATUS_VAL := unchecked
+HL_TOOLCHAIN_ID_VAL := system compiler (no toolchain policy)
+ifdef COSMO
+ifneq ($(filter-out $(HL_TOOLCHAIN_NOBUILD_GOALS),$(or $(MAKECMDGOALS),all)),)
+HL_COSMOCC_ID := $(shell sh scripts/check_cosmocc_identity.sh '$(CC)' \
+    $(HL_COSMOCC_GCC_VERSION) $(HL_COSMOCC_LIBCOSMO_X86_64) $(HL_COSMOCC_LIBCOSMO_AARCH64) \
+    $(HL_COSMOCC_REF_LIBCOSMO_X86_64) $(HL_COSMOCC_REF_LIBCOSMO_AARCH64) $(or $(BUILDDIR),build)/.cosmocc-identity)
+HL_COSMOCC_STATUS := $(firstword $(HL_COSMOCC_ID))
+HL_COSMOCC_WHERE := $(subst \,/,$(subst ",,$(subst ',,$(wordlist 2,999,$(HL_COSMOCC_ID)))))
+ifeq ($(HL_COSMOCC_STATUS),qualified)
+HL_TOOLCHAIN_STATUS_VAL := qualified
+HL_TOOLCHAIN_ID_VAL := cosmocc $(HL_COSMOCC_VERSION)
+else
+ifeq ($(HL_COSMOCC_STATUS),reference)
+HL_COSMOCC_WHAT := cosmocc $(HL_COSMOCC_REF_VERSION), the historical differential-testing reference
+else
+HL_COSMOCC_WHAT := an unqualified cosmocc
+endif
+ifeq ($(strip $(HL_TOOLCHAIN_EXPERIMENT)),)
+$(error CC=$(CC) is $(HL_COSMOCC_WHAT): $(HL_COSMOCC_WHERE). \
+Hull builds only with the release-qualified cosmocc $(HL_COSMOCC_VERSION) \
+(make fetch-cosmocc; mk/toolchain.mk). For a deliberate qualification \
+experiment set HL_TOOLCHAIN_EXPERIMENT="<reason>": the build is then stamped \
+UNQUALIFIED and the release workflow refuses it)
+endif
+HL_TOOLCHAIN_REASON := $(shell printf '%s' '$(subst ',,$(HL_TOOLCHAIN_EXPERIMENT))' | \
+    tr -cd 'A-Za-z0-9 ._:/+=@,-' | cut -c1-120)
+$(warning ************************************************************)
+$(warning UNQUALIFIED TOOLCHAIN: $(HL_COSMOCC_WHAT))
+$(warning   $(HL_COSMOCC_WHERE))
+$(warning   experiment: $(HL_TOOLCHAIN_REASON))
+$(warning   This build is stamped UNQUALIFIED and is not a release artifact.)
+$(warning ************************************************************)
+HL_TOOLCHAIN_STATUS_VAL := unqualified
+HL_TOOLCHAIN_ID_VAL := HL-UNQUALIFIED-TOOLCHAIN $(HL_COSMOCC_STATUS) $(HL_COSMOCC_WHERE); experiment: $(HL_TOOLCHAIN_REASON)
+endif
+endif
+endif
 # Platform detection
 UNAME_S := $(shell uname -s)
 UNAME_M := $(shell uname -m)
@@ -2845,6 +2901,50 @@ endif
 endif
 endif
 
+# The cosmocc toolchain (mk/toolchain.mk) is compiled into every object, Hull's
+# and every vendor's, but the fingerprint purge below keys on the CC string and
+# a hand-kept list of Hull objects: `CC=cosmocc` names whichever tree PATH
+# finds, so moving from an HL_TOOLCHAIN_EXPERIMENT build to the qualified
+# cosmocc (or back) rebuilt only the two stamped commands, and a binary made of
+# the old toolchain's objects was stamped "qualified". This stamp records the
+# toolchain's identity (the identity script's line: status, tree, GCC, and the
+# libcosmo.a hashes when unqualified; "native" for a system compiler).
+#   - It changed: every object and archive under $(BUILDDIR), the binaries and
+#     Keel's build outputs are deleted, so all of it is rebuilt by the toolchain
+#     the stamp names. Pre-downloaded release archives (TRUST_PLATFORM_LIB /
+#     TRUST_FEATURE_LIBS) are kept: they are verified, not built here.
+#   - There is none and a cosmo build finds objects (a tree built before the
+#     stamp existed): their toolchain is unknown, so the objects, binaries and
+#     Keel's outputs go. Archives stay: a fresh tree holding only archives is
+#     one a release job downloaded or platform-cosmo assembled (which writes
+#     its inner builds' stamp, below).
+HL_TOOLCHAIN_BUILD_STAMP := $(BUILDDIR)/.toolchain-identity
+HL_TOOLCHAIN_BUILD_VALUE := $(if $(COSMO),$(if $(HL_COSMOCC_ID),cosmo $(subst ',,$(HL_COSMOCC_ID))),native)
+HL_TOOLCHAIN_KEEP := $(if $(filter 1,$(TRUST_PLATFORM_LIB)),! -name 'libhull_platform*.a') \
+    $(if $(filter 1,$(TRUST_FEATURE_LIBS)),! -name 'libhull_feature-*.a')
+ifeq ($(HL_TREE_MUST_NOT_CHANGE),)
+ifneq ($(HL_TOOLCHAIN_BUILD_VALUE),)
+ifneq ($(strip $(BUILDDIR)),)
+ifneq ($(strip $(KEEL_DIR)),)
+$(shell mkdir -p '$(BUILDDIR)'; old=$$(cat '$(HL_TOOLCHAIN_BUILD_STAMP)' 2>/dev/null); \
+    new='$(HL_TOOLCHAIN_BUILD_VALUE)'; purge=; \
+    if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then purge=all; \
+    elif [ -z "$$old" ] && [ "$${new%% *}" = cosmo ] && \
+         [ -n "$$(find '$(BUILDDIR)' -type f -name '*.o' 2>/dev/null | head -n 1)" ]; then purge=objects; fi; \
+    if [ -n "$$purge" ]; then \
+      if [ "$$purge" = all ]; then \
+        find '$(BUILDDIR)' -type f \( -name '*.o' -o -name '*.a' \) $(HL_TOOLCHAIN_KEEP) -delete 2>/dev/null; \
+      else find '$(BUILDDIR)' -type f -name '*.o' -delete 2>/dev/null; fi; \
+      rm -f '$(BUILDDIR)/hull' '$(BUILDDIR)/hull.com.dbg' '$(BUILDDIR)/hull.aarch64.elf' $(BUILDDIR)/test_*; \
+      rm -rf '$(KEEL_DIR)/build' '$(KEEL_DIR)/.aarch64'; rm -f '$(KEEL_DIR)/libkeel.a'; \
+      find '$(KEEL_DIR)/integrations' -type f \( -name '*.o' -o -name '*.a' \) -delete 2>/dev/null; \
+    fi; \
+    [ "$$old" = "$$new" ] || printf '%s\n' "$$new" > '$(HL_TOOLCHAIN_BUILD_STAMP)')
+endif
+endif
+endif
+endif
+
 BUILD_CONFIG_FILE := $(BUILDDIR)/.build-config
 
 # Parse-time: ensure builddir exists, then compare fingerprint. On
@@ -3439,6 +3539,7 @@ platform-cosmo:
 	$(MAKE) platform CC=x86_64-unknown-cosmo-cc AR=x86_64-linux-cosmo-ar
 	cp $(BUILDDIR)/libhull_platform.a $(COSMO_STAGE)/libhull_platform.x86_64-cosmo.a
 	cp $(BUILDDIR)/platform_canary_hash $(COSMO_STAGE)/platform_canary_hash.x86_64-cosmo
+	cp $(BUILDDIR)/.toolchain-identity $(COSMO_STAGE)/toolchain-identity.x86_64
 	@echo "=== Building aarch64-cosmo platform ==="
 	$(MAKE) clean
 	@# x86_64 on purpose, not a copy-paste slip: what is on disk here is what
@@ -3447,9 +3548,16 @@ platform-cosmo:
 	$(MAKE) platform CC=aarch64-unknown-cosmo-cc AR=aarch64-linux-cosmo-ar
 	cp $(BUILDDIR)/libhull_platform.a $(COSMO_STAGE)/libhull_platform.aarch64-cosmo.a
 	cp $(BUILDDIR)/platform_canary_hash $(COSMO_STAGE)/platform_canary_hash.aarch64-cosmo
+	cp $(BUILDDIR)/.toolchain-identity $(COSMO_STAGE)/toolchain-identity.aarch64
+	@# Both halves must come from one toolchain (mk/toolchain.mk policy).
+	@cmp -s $(COSMO_STAGE)/toolchain-identity.x86_64 $(COSMO_STAGE)/toolchain-identity.aarch64 || { \
+	  echo "ERROR: platform-cosmo: the x86_64 and aarch64 archives were built by different toolchains"; \
+	  cat $(COSMO_STAGE)/toolchain-identity.x86_64 $(COSMO_STAGE)/toolchain-identity.aarch64; exit 1; }
 	$(MAKE) clean
 	$(call keel-clean,aarch64-unknown-cosmo-cc,aarch64-linux-cosmo-ar)
 	mkdir -p $(BUILDDIR)
+	mv $(COSMO_STAGE)/toolchain-identity.x86_64 $(BUILDDIR)/.toolchain-identity
+	rm -f $(COSMO_STAGE)/toolchain-identity.aarch64
 	cp $(COSMO_STAGE)/* $(BUILDDIR)/
 	echo "cosmocc" > $(BUILDDIR)/platform_cc
 	rm -rf $(COSMO_STAGE)
@@ -3607,6 +3715,31 @@ $(BUILDDIR)/cap_%.o: $(SRCDIR)/hull/cap/%.c | $(BUILDDIR)
 # Command module sources
 $(BUILDDIR)/cmd_%.o: $(SRCDIR)/hull/commands/%.c | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
+# The toolchain stamp (see "cosmocc toolchain policy" at the top): only the two
+# commands that report it include the generated header, and they rebuild when
+# it changes. The header is rewritten only when its content differs, so a
+# steady build rebuilds nothing.
+HL_TOOLCHAIN_STAMP := $(BUILDDIR)/hull_toolchain_stamp.h
+HL_TOOLCHAIN_STAMP_LINES := '/* generated by the Makefile (mk/toolchain.mk policy) */' \
+    '\#define HL_TOOLCHAIN_STATUS "$(HL_TOOLCHAIN_STATUS_VAL)"' \
+    '\#define HL_TOOLCHAIN_ID "$(HL_TOOLCHAIN_ID_VAL)"'
+$(BUILDDIR)/cmd_version.o $(BUILDDIR)/cmd_doctor.o: CFLAGS += -DHL_TOOLCHAIN_STAMPED
+$(BUILDDIR)/cmd_version.o $(BUILDDIR)/cmd_doctor.o: $(HL_TOOLCHAIN_STAMP)
+.PHONY: hl-toolchain-stamp-force check-toolchain-stamp
+$(HL_TOOLCHAIN_STAMP): hl-toolchain-stamp-force | $(BUILDDIR)
+	@printf '%s\n' $(HL_TOOLCHAIN_STAMP_LINES) > $@.tmp; \
+	 if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+# Print the stamp this configuration would write, touching nothing (a check-%
+# goal is inert for the parse-time purges). tests/toolchain_policy.sh drives it.
+check-toolchain-stamp:
+	@printf '%s\n' $(HL_TOOLCHAIN_STAMP_LINES)
+# A goal that builds nothing but is not inert, so the parse-time toolchain
+# identity purge runs: tests/toolchain_policy.sh drives it with its own
+# BUILDDIR and KEEL_DIR.
+.PHONY: toolchain-identity-probe
+toolchain-identity-probe:
+	@cat '$(HL_TOOLCHAIN_BUILD_STAMP)'
 
 # Async backend implementations. Future net/ + http_client/
 # subdirs will get their own pattern rules alongside this one.
@@ -4585,13 +4718,23 @@ check-invariants:                           ## gate: INV-1..INV-17 invariant lin
 check-invariants-selftest:                  ## prove each invariant rule bites on its fixtures
 	@sh tests/check_invariants_selftest.sh
 
+# The cosmocc toolchain policy (mk/toolchain.mk): every copy of the pin agrees
+# with the toolchain file, and the identity check / experiment stamp / release
+# refusal behave (tests/toolchain_policy.sh; its qualified-toolchain case runs
+# only where cosmocc on PATH is the qualified one).
+.PHONY: check-toolchain-pins check-toolchain-policy
+check-toolchain-pins:                       ## gate: cosmocc pins match mk/toolchain.mk
+	@sh scripts/check_toolchain_pins.sh
+check-toolchain-policy:                     ## gate: cosmocc identity check, experiment stamp, release refusal
+	@sh tests/toolchain_policy.sh
+
 # TLA+ models of docs/design/tla (TLC pinned in the script; needs Java 11+):
 # every model clean, every fault variant under mutants/ caught.
 .PHONY: check-tla
 check-tla:                                  ## model-check docs/design/tla (models clean, mutants caught)
 	@sh scripts/check_tla.sh
 
-lint: lint-lua lint-js check-sdk-headers check-docs-integrity check-no-emdash check-no-milestone-narration check-site-consistency check-keel-flags check-cc-probe check-vendor-hardening check-cosmo-fat-repair check-dry-run-inert check-module-deps check-invariants
+lint: lint-lua lint-js check-sdk-headers check-docs-integrity check-no-emdash check-no-milestone-narration check-site-consistency check-keel-flags check-cc-probe check-vendor-hardening check-cosmo-fat-repair check-dry-run-inert check-module-deps check-invariants check-toolchain-pins
 
 # ── API documentation (two-tier: source comments + generated HTML) ──
 #

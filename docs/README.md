@@ -84,6 +84,7 @@ specific signature, parameter list, or return value.
 | [`toolchain_free_build.md`](toolchain_free_build.md) | Linker-as-tool + cross-compilation (`--linker=zig`), the musl static-link floors. |
 | [`build_modularization.md`](build_modularization.md) | The `mk/` Makefile-fragment structure + the `build.lua` decomposition. |
 | [`cosmocc_install.md`](cosmocc_install.md) | Self-contained Windows `hull build` (cosmo hull + the trimmed cosmocc bundle). |
+| [`cosmocc_toolchain_policy.md`](cosmocc_toolchain_policy.md) | Which cosmocc builds Hull: the qualified toolchain, its identity check, `HL_TOOLCHAIN_EXPERIMENT`, the release refusal. |
 | [`musl_build.md`](musl_build.md) | Building Hull on musl (Alpine) with zero source changes. |
 
 ### Live runtime subsystems

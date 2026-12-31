@@ -57,8 +57,11 @@ Bumping the digest changes the derived apt-snapshot timestamp and therefore the
 frozen toolchain. That is expected: it is the reviewed act of moving the pin.
 
 **cosmocc.** Keep the `COSMOCC_VERSION` / `COSMOCC_SHA256` build args in
-`Dockerfile.build` in sync with the Makefile's `COSMOCC_VERSION` /
-`COSMOCC_SHA256`.
+`Dockerfile.build` in sync with `HL_COSMOCC_VERSION` / `HL_COSMOCC_ZIP_SHA256`
+in `mk/toolchain.mk`, the single source of truth for the qualified toolchain
+(`make check-toolchain-pins` fails CI when they differ, and a build with any
+other cosmocc stops at the Makefile's identity check; see
+docs/cosmocc_toolchain_policy.md).
 
 **`repro-sources-list.sh`.** Re-vendor at a pinned tag and update the table
 above:
