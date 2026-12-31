@@ -60,6 +60,10 @@ static inline void hl_compiler_destroy(HlCompiler *c)
  */
 HlCompiler *hl_compiler_system_new(const char *cc_path);
 
+/* The driver a system backend runs (the path or name it was made with); NULL
+ * for any other backend. Borrowed, valid until the compiler is destroyed. */
+const char *hl_compiler_system_path(HlCompiler *c);
+
 /*
  * Auto-select a compiler (the emit path - obj_emit - is the default build
  * path now; this feeds the --compiler / --with / cosmo fallback):

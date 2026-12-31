@@ -8,6 +8,17 @@ release-artifact layout).
 
 ## [Unreleased]
 
+### Added
+- **`hull build` warns when a cosmo app is linked with an unqualified cosmocc.** A cosmo app build
+  links the runtime this hull embeds, which was built and qualified with cosmocc 5.1.0, using
+  whatever cosmocc the user has. `hull build` now identifies that cosmocc the way the Makefile
+  does: its tree's two `libcosmo.a` archives and the GCC version the driver reports, checked
+  against the identities in `mk/toolchain.mk`. Any other cosmocc gets a warning naming the tree.
+  The warning says it concerns the app's toolchain, not Hull's runtime. It never refuses the
+  build, and `HL_TOOLCHAIN_EXPERIMENT` plays no part. Continuing does not mean the app will
+  link or work: with cosmocc 4.0.2 the link fails (`undefined reference to __tls_foreign`), and
+  other toolchains have not been tried. See docs/cosmocc_toolchain_policy.md, "App builds".
+
 ### Changed
 - **A cosmo build refuses an unqualified cosmocc.** `mk/toolchain.mk` is now the one place the
   qualified toolchain is recorded (cosmocc 5.1.0: version, zip SHA-256, GCC version and the SHA-256

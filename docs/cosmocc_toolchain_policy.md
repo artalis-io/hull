@@ -102,10 +102,26 @@ experiment stamp (and that the reason is never run), the release refusal, and pi
 drift. Its qualified-toolchain case runs where `cosmocc` on `PATH` is the
 qualified one (the CI `cosmo` job) and is skipped elsewhere.
 
-## Open question
+## App builds
 
-`hull build` of an *app* with a user-supplied cosmocc (`--compiler=system` on a
-cosmo hull, or a `cosmocc` on `PATH`) is not checked: that path runs the driver
-directly, not through this Makefile. A warning for an unqualified cosmocc
-there is a separate follow-up; it will not refuse the build. That warning is
-about the app's toolchain, not about Hull's runtime, which this policy covers.
+`hull build` of a cosmo *app* (`--compiler=system` on a cosmo hull, or a
+`cosmocc` on `PATH`) runs the user's cosmocc directly, not through this
+Makefile. That is the app's toolchain, a separate question from Hull's runtime,
+which the rest of this policy covers: the app links the runtime this hull
+embeds (built and qualified with the cosmocc above) against whatever cosmocc
+the user has. `hull build` identifies that cosmocc the same way the Makefile
+does (the tree's two `libcosmo.a` archives and the driver's GCC version;
+`src/hull/cosmocc_identity.c`, from the identities in this file) and, when it is
+not the qualified one, prints a warning naming the tree and saying that the
+runtime it links was qualified with the qualified cosmocc. **It never refuses
+the build**, and `HL_TOOLCHAIN_EXPERIMENT` plays no part. A tree it cannot read
+(outside the tool sandbox, no archives) is reported as unqualified. Hashing the
+two archives adds about half a second to a cosmo app build.
+
+Continuing is not a promise that the build succeeds or that the app works.
+The runtime was compiled against the qualified cosmocc's headers and libc, and
+another cosmocc may not provide what it references. With cosmocc 4.0.2 the
+link fails: the runtime's `cosmo_tls_flags.o` (the upstream #1558 workaround)
+references `__tls_foreign`, which 4.0.2's libc does not define (seen on Linux
+x86-64 while qualifying the warning, #1397). Other toolchains have not been
+tried. A build that does link with one has not been qualified.
