@@ -42,7 +42,8 @@ local function each_runtime(mode, check)
         return
     end
     probe:kill()
-    for _, lang in ipairs({ "lua", "js" }) do
+    local languages = T.js_enabled and { "lua", "js" } or { "lua" }
+    for _, lang in ipairs(languages) do
         local store = assert(require("hull.buildctx._store").open(tmp("a49_store_" .. lang)))
         -- A short deadline: a plugin that never sends DONE costs 10 s, not 120.
         local r = assert(plugin.new({ exe = T.hull, entry = fixtures[lang],

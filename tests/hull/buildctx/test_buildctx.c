@@ -133,6 +133,12 @@ static void setup(lua_State *L)
         { "open_fds", t_open_fds }, { "sha256", t_sha256 }, { NULL, NULL },
     };
     luaL_newlib(L, T);
+#ifdef HL_ENABLE_JS
+    lua_pushboolean(L, 1);
+#else
+    lua_pushboolean(L, 0);
+#endif
+    lua_setfield(L, -2, "js_enabled");
     char cwd[HL_TEST_PATH_MAX];
     if (getcwd(cwd, sizeof cwd)) {
         lua_pushstring(L, cwd);
