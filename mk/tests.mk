@@ -1143,6 +1143,13 @@ test: $(TEST_BINS)
 	echo "$$pass/$$total tests passed"; \
 	if [ $$fail -gt 0 ]; then exit 1; fi
 
+# The ownership control needs the opt-in AbortSignal runtime. Keep it in the
+# ordinary enabled-profile test target, alongside its full native regression.
+ifeq ($(ABORT_SIGNAL_ENABLED),1)
+include tests/web_platform/abort_ownership.mk
+test: test-abort-ownership
+endif
+
 # ── MSan build (requires clang, Linux only) ────────────────────────
 #
 # Use MSAN=1 as an internal flag so that CFLAGS/QJS_CFLAGS etc. are set

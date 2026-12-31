@@ -24,6 +24,7 @@ static int evaluate(JSContext *ctx, const char *source)
 
 int main(void)
 {
+    fprintf(stderr, "abort_signal_audit50.discarded_children_collect\n");
     HlJS js = {0};
     HlJSConfig cfg = HL_JS_CONFIG_DEFAULT;
     HlVfs vfs = {0};
@@ -34,7 +35,7 @@ int main(void)
     hl_js_run_tag_new(&js);
     int failed = evaluate(js.ctx,
         "if ('WeakRef' in globalThis || 'FinalizationRegistry' in globalThis)"
-        "  throw Error('private GC intrinsics escaped');"
+        "  throw Error('abort_signal_audit50.discarded_children_collect: private GC intrinsics escaped');"
         "globalThis.root = new AbortController();"
         "globalThis.live = AbortSignal.any([root.signal]);"
         "globalThis.otherRoot = new AbortController();"
@@ -57,14 +58,14 @@ int main(void)
             "    !nested.aborted || nested.reason !== 'stop' ||"
             "    !multi.aborted || multi.reason !== 'stop' ||"
             "    !nestedReady || delivered !== 3)"
-            "  throw Error('live dependents did not abort exactly once');");
+            "  throw Error('abort_signal_audit50.discarded_children_collect: live dependents did not abort exactly once');");
         JS_RunGC(js.rt);
         JS_ComputeMemoryUsage(js.rt, &released);
         long long delta = (long long)held.memory_used_size -
                           (long long)released.memory_used_size;
         fprintf(stderr, "retained-before-abort=%lld bytes\n", delta);
         if (delta > 3 * 1024 * 1024) {
-            fprintf(stderr, "discarded dependents remained strongly owned\n");
+            fprintf(stderr, "abort_signal_audit50.discarded_children_collect: discarded dependents remained strongly owned\n");
             failed = 1;
         }
     }
