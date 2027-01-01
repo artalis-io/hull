@@ -175,4 +175,20 @@ int hl_cap_multipart_state(KlHttpBodyReader *wrapper);
 void   hl_cap_multipart_note_route(const KlHttpMultipartConfig *cfg);
 size_t hl_cap_multipart_max_route_total(void);
 
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+/* One-chunk incoming reader for the opt-in Web request stream bridge.
+ * Keel owns the wrapper. A pulled chunk pauses transport until the JS
+ * consumer copies and releases it; terminal callbacks wake one waiter. */
+KlHttpBodyReader *hl_cap_raw_stream_factory(KlAllocator *alloc,
+                                             const KlHttpRequest *req,
+                                             void *user_data);
+int hl_cap_raw_stream_state(KlHttpBodyReader *reader);
+int hl_cap_raw_stream_peek(KlHttpBodyReader *reader,
+                            const char **data, size_t *len);
+int hl_cap_raw_stream_consume(KlHttpBodyReader *reader);
+int hl_cap_raw_stream_cancel(KlHttpBodyReader *reader);
+int hl_cap_raw_stream_park(KlHttpBodyReader *reader,
+                            HlMultipartResumeFn on_resume, void *ctx);
+#endif
+
 #endif /* HL_CAP_BODY_H */
