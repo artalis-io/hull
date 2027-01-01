@@ -50,7 +50,8 @@ if probe == nil then
 else
     probe:kill()
     local results, k_shared, fds = {}, key(), {}
-    for _, lang in ipairs({ "lua", "js" }) do
+    local languages = T.js_enabled and { "lua", "js" } or { "lua" }
+    for _, lang in ipairs(languages) do
         local store = assert(require("hull.buildctx._store").open(tmp("plugin_store_" .. lang)))
         local r = assert(plugin.new({ exe = T.hull, entry = fixtures[lang] }))
 
@@ -113,10 +114,26 @@ else
         collectgarbage(); collectgarbage()
         fds[lang] = T.open_fds()
     end
-    eq(results.lua, results.js, "Lua and JavaScript plugins commit byte-identical results")
+    if T.js_enabled then
+        eq(results.lua, results.js, "Lua and JavaScript plugins commit byte-identical results")
+    else
+        local store = assert(require("hull.buildctx._store").open(tmp("plugin_store_js_unavailable")))
+        local r = assert(plugin.new({ exe = T.hull, entry = fixtures.js }))
+        local a = new_action(store)
+        local done, tok = r:run(a, req(9))
+        ok(not done and tok == "plugin_protocol", "Lua-only binary refuses a JavaScript plugin")
+        eq(a:get_state(), "aborted", "the unsupported plugin aborts its action")
+        eq(a:get_result(), nil, "the unsupported plugin commits no result")
+        r:close()
+        store:close()
+        collectgarbage(); collectgarbage()
+        eq(T.open_fds(), fds.lua, "the unsupported plugin leaves no descriptor")
+    end
     -- The first pass may open process-wide descriptors once (a key, a random
     -- source); the second, with as many processes, must leave none.
-    eq(fds.js, fds.lua, "no descriptor is left behind by a plugin process")
+    if T.js_enabled then
+        eq(fds.js, fds.lua, "no descriptor is left behind by a plugin process")
+    end
 end
 
 -- ── a scripted process: protocol paths ───────────────────────────────

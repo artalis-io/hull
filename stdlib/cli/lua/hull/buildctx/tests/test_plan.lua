@@ -120,8 +120,13 @@ end
 
 -- ── a real route run, through the pipeline ───────────────────────────
 local native = require("hull.buildctx._plugin")
-local probe = native.spawn(T.hull, ROUTE_ENTRY, require("hull.buildctx.plugin").PLUGIN_ARGS)
-if probe == nil then
+local probe
+if T.js_enabled then
+    probe = native.spawn(T.hull, ROUTE_ENTRY, require("hull.buildctx.plugin").PLUGIN_ARGS)
+end
+if not T.js_enabled then
+    io.stderr:write("  (JavaScript route execution is unavailable in the Lua-only binary)\n")
+elseif probe == nil then
     io.stderr:write("  (no plugin channel on this host: the real route run is skipped)\n")
 else
     probe:kill()
