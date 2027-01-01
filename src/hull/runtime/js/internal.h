@@ -227,6 +227,12 @@ struct KlHttpBodyReader;
 /* Register MultipartIter / MultipartPart / MultipartChunks classes
  * (once per VM, called from hl_js_register_modules). */
 void hl_js_request_register(JSContext *ctx);
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+int hl_js_request_install_raw_chunks(JSContext *ctx, JSValue req_obj,
+                                      struct KlHttpBodyReader *body_reader,
+                                      struct HlReqLife *life, KlHttpConn *conn,
+                                      struct KlHttpRequest *req);
+#endif
 /* Install req.multipart() on the request object - no-op for non-
  * streaming routes (body_reader is not a multipart wrapper). */
 /* ── One handler run's continuations ─────────────────────────────────

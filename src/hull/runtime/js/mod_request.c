@@ -108,6 +108,9 @@ typedef struct HlJsMpIter {
     HlReqLife    *life;
     KlHttpConn   *conn;
     KlHttpRequest *req;
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    int           raw;         /* raw transport chunks, not multipart events */
+#endif
 
     int           done;        /* parser returned DONE */
     int           errored;     /* parser returned ERROR */
@@ -289,6 +292,22 @@ static const char *mp_unusable(const HlJsMpIter *it)
     if (hl_js_run_foreign(it->js))
         return "req.multipart(): the body belongs to another request's run";
     return NULL;
+}
+
+static int body_park(HlJsMpIter *it, HlMultipartResumeFn fn, void *ctx)
+{
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    if (it->raw) return hl_cap_raw_stream_park(it->wrapper, fn, ctx);
+#endif
+    return hl_cap_multipart_park(it->wrapper, fn, ctx);
+}
+
+static int body_state(HlJsMpIter *it)
+{
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    if (it->raw) return hl_cap_raw_stream_state(it->wrapper);
+#endif
+    return hl_cap_multipart_state(it->wrapper);
 }
 
 static int hl_mp_iter_copy_meta(HlJsMpIter *it, const KlHttpMultipartPartMeta *meta)
@@ -475,8 +494,53 @@ static PumpStep pump_settle(JSContext *ctx, PumpStep s)
     return s;
 }
 
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+static PumpStep pump_raw_step(JSContext *ctx, HlJsMpCont *jc)
+{
+    PumpStep s = {0, JS_UNDEFINED, JS_UNDEFINED};
+    HlJsMpIter *it = jc->iter;
+    int st = hl_cap_raw_stream_state(it->wrapper);
+    if (st == 2 || st < 0) {
+        s.ready = 1;
+        s.error = make_mp_error(ctx, "request body: transport failed");
+        return s;
+    }
+    const char *data = NULL;
+    size_t len = 0;
+    int have = hl_cap_raw_stream_peek(it->wrapper, &data, &len);
+    if (have < 0) {
+        s.ready = 1;
+        s.error = make_mp_error(ctx, "request body: reader unavailable");
+        return s;
+    }
+    if (have) {
+        JSValue bytes = JS_NewArrayBufferCopy(ctx, (const uint8_t *)data, len);
+        if (JS_IsException(bytes)) {
+            s.ready = 1;
+            s.error = bytes;
+            return s;
+        }
+        /* Keel resumes later, after the copy; no callback can invalidate
+         * the borrowed chunk while it is being copied. */
+        (void)hl_cap_raw_stream_consume(it->wrapper);
+        s.ready = 1;
+        s.result = make_iter_result(ctx, bytes, 0);
+        return s;
+    }
+    if (st == 1) {
+        it->done = 1;
+        s.ready = 1;
+        s.result = make_iter_result(ctx, JS_UNDEFINED, 1);
+    }
+    return s;
+}
+#endif
+
 static PumpStep pump_iter_step(JSContext *ctx, HlJsMpCont *jc)
 {
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    if (jc->iter->raw) return pump_raw_step(ctx, jc);
+#endif
     PumpStep s = {0, JS_UNDEFINED, JS_UNDEFINED};
     HlJsMpIter *it = jc->iter;
 
@@ -699,6 +763,32 @@ static PumpStep pump_read_step(JSContext *ctx, HlJsMpCont *jc)
  */
 /* --vm-thread (cap/vm_thread.h): a multipart resume runs on the VM thread. */
 static void mp_js_pump_impl(HlAsyncCont *self, void *driver);
+static void mp_js_pump_entry(HlAsyncCont *self, void *driver)
+{
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    HlJsMpCont *jc = (HlJsMpCont *)self;
+    /* A raw-body continuation may start a Web Response stream. Its final
+     * native holder must be completed at this Keel body-callback frame's
+     * exit, as an ordinary async resume does. Multipart routes cannot open
+     * response streams and retain their established path. */
+    HlReqLife *fl = jc->iter && jc->iter->raw && jc->holds ? jc->life : NULL;
+    if (fl) {
+        HlJS *js = jc->js;
+        hl_req_life_retain(fl);
+        HlReqLife *saved = js->frame_life;
+        int saved_kind = js->frame_dispatch;
+        js->frame_life = fl;
+        js->frame_dispatch = 0;
+        mp_js_pump_impl(self, driver);
+        js->frame_life = saved;
+        js->frame_dispatch = saved_kind;
+        hl_js_hold_frame_end(js, fl);
+        hl_req_life_release(fl);
+        return;
+    }
+#endif
+    mp_js_pump_impl(self, driver);
+}
 typedef struct {
     HlAsyncCont *self;
     void *driver;
@@ -706,7 +796,7 @@ typedef struct {
 static void mp_js_pump_vmt_job(void *ud)
 {
     mp_js_pump_vmt_args *a = (mp_js_pump_vmt_args *)ud;
-    mp_js_pump_impl(a->self, a->driver);
+    mp_js_pump_entry(a->self, a->driver);
 }
 static void mp_js_pump(HlAsyncCont *self, void *driver)
 {
@@ -716,7 +806,7 @@ static void mp_js_pump(HlAsyncCont *self, void *driver)
         (void)hl_vmt_run(vmt, mp_js_pump_vmt_job, &a, NULL, NULL);
         return;
     }
-    mp_js_pump_impl(self, driver);
+    mp_js_pump_entry(self, driver);
 }
 
 static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
@@ -785,7 +875,7 @@ static void mp_js_pump_impl(HlAsyncCont *self, void *driver)
         /* Waiting again: not while holding a transaction (audit 6 M2). */
         hl_js_run_yield_check(js, jc->link.once, jc->link.run_tag);
         mp_cont_set_parked(jc, 1, NULL);
-        if (hl_cap_multipart_park(jc->iter->wrapper, mp_js_park_thunk, jc) != 0)
+        if (body_park(jc->iter, mp_js_park_thunk, jc) != 0)
             mp_cont_set_parked(jc, 0, hl_owner_undo_op);
         return;
     }
@@ -1079,7 +1169,7 @@ static void mp_drop_left_read(void *ctx)
 {
     HlJsMpCont *jc = (HlJsMpCont *)ctx;
     if (jc->iter && jc->iter->wrapper)
-        (void)hl_cap_multipart_park(jc->iter->wrapper, NULL, NULL);
+        (void)body_park(jc->iter, NULL, NULL);
     JSContext *jctx = jc->js->ctx;
     if (!JS_IsUndefined(jc->resolve)) { JS_FreeValue(jctx, jc->resolve); jc->resolve = JS_UNDEFINED; }
     if (!JS_IsUndefined(jc->reject))  { JS_FreeValue(jctx, jc->reject);  jc->reject  = JS_UNDEFINED; }
@@ -1135,7 +1225,7 @@ static void mp_js_cont_destroy(HlAsyncCont *self)
  * those + the promise capability themselves before returning.
  */
 /* Why a park cannot be made (NULL: it can). Shared by every park site. */
-static const char *mp_park_refusal(const HlJsMpIter *it)
+static const char *mp_park_refusal(HlJsMpIter *it)
 {
     const char *bad = mp_unusable(it);
     if (bad) return bad;
@@ -1162,7 +1252,7 @@ static const char *mp_park_refusal(const HlJsMpIter *it)
                "db.async / http.fetch, or after the multipart loop)";
     /* The parser wants more, but none can come: parked, the callback fired
      * inline and resumed the handler from inside this call. */
-    int st = hl_cap_multipart_state(it->wrapper);
+    int st = body_state(it);
     if (st == 1) return "req.multipart(): the request body ended inside a part";
     if (st != 0) return "req.multipart(): reading the request body failed";
     return NULL;
@@ -1207,7 +1297,7 @@ static int mp_js_park(JSContext *ctx, HlJsMpIter *it, MpMode mode,
     hl_req_life_retain(jc->life);
 
     mp_cont_set_parked(jc, 1, NULL);   /* before: a park can fire inline */
-    int prc = hl_cap_multipart_park(it->wrapper, mp_js_park_thunk, jc);
+    int prc = body_park(it, mp_js_park_thunk, jc);
     if (prc != 0) {
         jc->resolve = jc->reject = JS_UNDEFINED;   /* the caller frees them */
         jc->base.destroy(&jc->base);
@@ -1223,7 +1313,7 @@ static int mp_js_park(JSContext *ctx, HlJsMpIter *it, MpMode mode,
      * is undone and the read fails instead of waiting for ever. The park did
      * not fire inline: the stream state was checked above. */
     if (hl_kl_await_body(it->req) != 0) {
-        (void)hl_cap_multipart_park(it->wrapper, NULL, NULL);
+        (void)body_park(it, NULL, NULL);
         jc->resolve = jc->reject = JS_UNDEFINED;   /* the caller frees them */
         jc->base.destroy(&jc->base);
         *why = "req.multipart(): the server refused to read more of the request body";
@@ -1592,6 +1682,10 @@ typedef struct {
     HlReqLife        *life;
     KlHttpConn       *conn;
     KlHttpRequest    *req;
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    int raw;
+    int iter_created;
+#endif
 } HlJsMpOwner;
 
 static JSClassID hl_mp_owner_class_id;
@@ -1649,6 +1743,68 @@ static JSValue js_req_multipart(JSContext *ctx, JSValueConst this_val,
     return obj;
 }
 
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+static JSValue js_raw_iter_return(JSContext *ctx, JSValueConst this_val,
+                                   int argc, JSValueConst *argv)
+{
+    (void)argc; (void)argv;
+    HlJsMpIter *it = JS_GetOpaque2(ctx, this_val, hl_mp_iter_class_id);
+    if (!it || !it->raw) return JS_EXCEPTION;
+    if (!it->done && hl_req_life_live(it->life)) {
+        const char *bad = mp_unusable(it);
+        if (bad) return JS_ThrowInternalError(ctx, "%s", bad);
+        /* Remove an outstanding read without resuming JS from inside its
+         * own cancellation callback. The canceled stream no longer awaits
+         * that native iterator Promise. */
+        if (it->life->parked && !hl_js_drop_left_read(it->life))
+            return JS_ThrowInternalError(ctx, "request body: could not cancel pending read");
+        if (hl_cap_raw_stream_cancel(it->wrapper) != 0)
+            return JS_ThrowInternalError(ctx, "request body: could not cancel reader");
+    }
+    it->done = 1;
+    return resolve_with(ctx, make_iter_result(ctx, JS_UNDEFINED, 1));
+}
+
+/* One iterator per incoming body. Multiple independent readers would split
+ * transport chunks nondeterministically and evade the single park slot. */
+static JSValue js_req_raw_chunks(JSContext *ctx, JSValueConst this_val,
+                                  int argc, JSValueConst *argv,
+                                  int magic, JSValueConst *func_data)
+{
+    (void)this_val; (void)argc; (void)argv; (void)magic;
+    HlJsMpOwner *o = JS_GetOpaque(func_data[0], hl_mp_owner_class_id);
+    HlJS *js = (HlJS *)JS_GetContextOpaque(ctx);
+    if (!o || !o->raw || !js || !hl_req_life_live(o->life) ||
+        js->active_conn != o->conn || hl_js_run_foreign(js))
+        return JS_ThrowInternalError(ctx, "req.rawChunks(): the request is over");
+    if (o->iter_created)
+        return JS_ThrowTypeError(ctx, "req.rawChunks(): body already acquired");
+    JSValue obj = JS_NewObjectClass(ctx, (int)hl_mp_iter_class_id);
+    if (JS_IsException(obj)) return obj;
+    HlJsMpIter *it = hl_alloc_malloc(js->base.alloc, sizeof(*it));
+    if (!it) { JS_FreeValue(ctx, obj); return JS_ThrowOutOfMemory(ctx); }
+    memset(it, 0, sizeof(*it));
+    it->wrapper = o->wrapper;
+    it->raw = 1;
+    it->js = js;
+    it->alloc = js->base.alloc;
+    it->life = o->life;
+    hl_req_life_retain(it->life);
+    it->conn = o->conn;
+    it->req = o->req;
+    it->refs = 1;
+    JS_SetOpaque(obj, it);
+    if (JS_DefinePropertyValueStr(ctx, obj, "return",
+            JS_NewCFunction(ctx, js_raw_iter_return, "return", 0),
+            JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, obj);
+        return JS_EXCEPTION;
+    }
+    o->iter_created = 1;
+    return obj;
+}
+#endif
+
 /* ── Public installer ───────────────────────────────────────────────── */
 
 /*
@@ -1684,6 +1840,33 @@ int hl_js_request_install_multipart(JSContext *ctx, JSValue req_obj,
     return JS_DefinePropertyValueStr(ctx, req_obj, "multipart", fn,
                                      JS_PROP_C_W_E) < 0 ? -1 : 0;
 }
+
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+int hl_js_request_install_raw_chunks(JSContext *ctx, JSValue req_obj,
+                                      KlHttpBodyReader *body_reader,
+                                      HlReqLife *life, KlHttpConn *conn,
+                                      KlHttpRequest *req)
+{
+    if (hl_cap_raw_stream_state(body_reader) < 0) return 0;
+    JSValue owner = JS_NewObjectClass(ctx, (int)hl_mp_owner_class_id);
+    if (JS_IsException(owner)) return -1;
+    HlJsMpOwner *o = calloc(1, sizeof *o);
+    if (!o) { JS_FreeValue(ctx, owner); JS_ThrowOutOfMemory(ctx); return -1; }
+    o->wrapper = body_reader;
+    o->life = life;
+    hl_req_life_retain(life);
+    o->conn = conn;
+    o->req = req;
+    o->raw = 1;
+    JS_SetOpaque(owner, o);
+    JSValueConst func_data[1] = { owner };
+    JSValue fn = JS_NewCFunctionData(ctx, js_req_raw_chunks, 0, 0, 1, func_data);
+    JS_FreeValue(ctx, owner);
+    if (JS_IsException(fn)) return -1;
+    return JS_DefinePropertyValueStr(ctx, req_obj, "rawChunks", fn,
+                                     JS_PROP_C_W_E) < 0 ? -1 : 0;
+}
+#endif
 
 /* ── Class registration ─────────────────────────────────────────────── */
 
