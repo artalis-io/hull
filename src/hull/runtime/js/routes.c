@@ -124,6 +124,10 @@ static HlJSRoute *js_route_from_def(HlJS *js, JSValueConst def,
     JSValue id_val = JS_GetPropertyStr(ctx, def, "handler_id");
     JSValue mp_val = want_multipart ? JS_GetPropertyStr(ctx, def, "multipart")
                                     : JS_UNDEFINED;
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    JSValue raw_val = want_multipart ? JS_GetPropertyStr(ctx, def, "rawStream")
+                                     : JS_UNDEFINED;
+#endif
     const char *m = JS_ToCString(ctx, m_val);
     const char *p = JS_ToCString(ctx, p_val);
     int32_t hid = 0;
@@ -155,6 +159,13 @@ static HlJSRoute *js_route_from_def(HlJS *js, JSValueConst def,
         route->multipart_config = js_build_multipart_config(js, mp_val);
         if (!route->multipart_config) ok = 0;
     }
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    if (ok && !JS_IsUndefined(raw_val)) {
+        if (!JS_IsBool(raw_val) || JS_ToBool(ctx, raw_val) != 1 ||
+            route->multipart_config) ok = 0;
+        else route->raw_stream = 1;
+    }
+#endif
     if (ok && hl_js_track_route(js, route) != 0) ok = 0;
     if (!ok) {
         log_error("[hull] out of memory registering %s %s %s; refusing to start",
@@ -167,6 +178,9 @@ out:
     if (p) JS_FreeCString(ctx, p);
     if (m) JS_FreeCString(ctx, m);
     JS_FreeValue(ctx, mp_val);
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    JS_FreeValue(ctx, raw_val);
+#endif
     JS_FreeValue(ctx, id_val);
     JS_FreeValue(ctx, p_val);
     JS_FreeValue(ctx, m_val);
@@ -182,6 +196,17 @@ static int js_wire_register(KlHttpRouter *router, KlHttpServer *server,
 {
     switch (kind) {
     case JS_WIRE_ROUTE:
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+        if (r->raw_stream) {
+            return router
+                ? kl_http_router_add_streaming_async(router, r->method, r->pattern,
+                                                     hl_js_keel_handler, r,
+                                                     hl_cap_raw_stream_factory)
+                : kl_http_server_route_streaming_async(server, r->method, r->pattern,
+                                                       hl_js_keel_handler, r,
+                                                       hl_cap_raw_stream_factory);
+        }
+#endif
         if (r->multipart_config) {
             /* Recorded for serve.c's check against the server body limit. */
             hl_cap_multipart_note_route(r->multipart_config);

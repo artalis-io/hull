@@ -320,7 +320,13 @@ JSValue hl_js_make_request(JSContext *ctx, KlHttpRequest *req, struct HlReqLife 
     int is_multipart_stream =
         req->body_reader != NULL &&
         hl_cap_multipart_inner(req->body_reader) != NULL;
-    if (req->body_reader && !is_multipart_stream) {
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    int is_raw_stream = req->body_reader != NULL &&
+        hl_cap_raw_stream_state(req->body_reader) >= 0;
+#else
+    int is_raw_stream = 0;
+#endif
+    if (req->body_reader && !is_multipart_stream && !is_raw_stream) {
         const char *data;
         size_t len = hl_cap_body_data(req->body_reader, &data);
         if (len > 0) {
@@ -345,6 +351,12 @@ JSValue hl_js_make_request(JSContext *ctx, KlHttpRequest *req, struct HlReqLife 
         hl_js_request_install_multipart(ctx, obj, req->body_reader, life,
                                         kl_http_request_conn(req), req) != 0)
         bad = 1;
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    if (is_raw_stream && !bad &&
+        hl_js_request_install_raw_chunks(ctx, obj, req->body_reader, life,
+                                         kl_http_request_conn(req), req) != 0)
+        bad = 1;
+#endif
 
     /* ctx - per-request context object (middleware → handler).
      * If req->ctx carries a native JS ref, retrieve it directly;

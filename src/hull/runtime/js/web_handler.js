@@ -25,7 +25,18 @@
                     controller.abort(reason);
                 }
             };
-            const body = req.bodyBytes ?? (req.body ? new TextEncoder().encode(req.body) : null);
+            // Acquire only the scoped body iterator. A retained standard
+            // Request must not retain the native request or its authority.
+            const chunks = req.rawChunks?.();
+            const body = chunks ? new ReadableStream({
+                async pull(controller) {
+                    const {value, done} = await chunks.next();
+                    if (done) controller.close();
+                    else controller.enqueue(new Uint8Array(value));
+                },
+                cancel() { return chunks.return?.(); }
+            }, {highWaterMark:0}) :
+                (req.bodyBytes ?? (req.body ? new TextEncoder().encode(req.body) : null));
             const request = new Request(url, {method:req.method, body, signal:controller.signal});
             const data = requests.get(request);
             data.headers = guard(new Headers(req.headers), "immutable");

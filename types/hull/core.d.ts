@@ -33,7 +33,7 @@ declare namespace Hull {
         /**
          * The body decoded as UTF-8 text (invalid sequences become U+FFFD), `""` for an
          * empty body, `null` when the request carries no buffered body (a GET, a
-         * streaming-multipart route, an SSE endpoint).
+         * streaming-multipart or raw-stream route, an SSE endpoint).
          */
         body: string | null;
         /** The body's exact bytes; present only when the body is not valid UTF-8. */
@@ -50,12 +50,25 @@ declare namespace Hull {
          * "Streaming Multipart Uploads").
          */
         multipart?: () => MultipartIterator;
+        /** Opt-in raw incoming body chunks; acquired once per raw-stream route. */
+        rawChunks?: () => RawBodyChunks;
     }
 
     /** The request of a streaming-multipart route: `multipart()` is always there. */
     interface MultipartRequest extends Request {
         /** Iterate the streaming `multipart/form-data` body (the route has no `body`). */
         multipart: () => MultipartIterator;
+    }
+
+    /** A route registered with `{ rawStream: true }` in an enabled build. */
+    interface RawStreamRequest extends Request {
+        rawChunks: () => RawBodyChunks;
+    }
+
+    interface RawBodyChunks extends AsyncIterator<ArrayBuffer, undefined> {
+        next(): Promise<IteratorResult<ArrayBuffer, undefined>>;
+        return(): Promise<IteratorResult<ArrayBuffer, undefined>>;
+        [Symbol.asyncIterator](): RawBodyChunks;
     }
 
     /** One part of a streaming multipart body; invalid once the iterator steps past it. */
@@ -141,7 +154,16 @@ declare namespace Hull {
     interface RouteOptions {
         /** Make the route a streaming-multipart route (`req.multipart()`); caps in bytes / counts. */
         multipart?: MultipartCaps;
+        /** Opt-in raw request-body reader; requires HL_ENABLE_WEB_REQUEST_STREAM=1. */
+        rawStream?: boolean;
     }
+
+    interface RawStreamRouteOptions extends RouteOptions {
+        rawStream: true;
+        multipart?: never;
+    }
+
+    type RawStreamHandler = (req: RawStreamRequest, res: Response) => unknown;
 
     /** Options of a streaming-multipart route (`app.post(pattern, handler, { multipart })`). */
     interface MultipartRouteOptions extends RouteOptions {
@@ -154,6 +176,8 @@ declare namespace Hull {
 
     /** A route registration: `(pattern, handler, opts?)`; with `opts.multipart` the handler gets `req.multipart()`. */
     interface RouteMethod {
+        /** Register a raw incoming-body route. */
+        (pattern: string, handler: RawStreamHandler, opts: RawStreamRouteOptions): void;
         /** Register a streaming-multipart route. */
         (pattern: string, handler: MultipartHandler, opts: MultipartRouteOptions): void;
         /** Register a route. */

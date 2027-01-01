@@ -498,6 +498,9 @@ typedef struct {
     void *multipart_config;  /* (KlHttpMultipartConfig *), NULL = not streaming */
     char *method;            /* owned copy; Keel stores this pointer */
     char *pattern;           /* owned copy; Keel stores this pointer */
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    int raw_stream;           /* route opted into the incoming byte reader */
+#endif
 } HlJSRoute;
 
 /*

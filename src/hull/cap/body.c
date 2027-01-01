@@ -16,6 +16,7 @@
 #include "hull/cap/body.h"
 #include "hull/limits/core.h"
 #include <keel/http_body_reader_multipart.h>
+#include <keel/http_request.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -301,3 +302,157 @@ int hl_cap_multipart_park(KlHttpBodyReader *wrapper,
     w->resume_ctx = ctx;
     return 0;
 }
+
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+/* One outstanding transport chunk. The cap bounds memory even if a future
+ * Keel backend presents a larger read than its current socket read buffer. */
+#define HL_RAW_STREAM_CHUNK_MAX (256u * 1024u)
+
+typedef struct {
+    KlHttpBodyReader base;
+    KlAllocator *alloc;
+    const KlHttpRequest *req;
+    char *chunk;
+    size_t len;
+    HlMultipartResumeFn on_resume;
+    void *resume_ctx;
+    int ended;
+    int errored;
+} HlRawStreamReader;
+
+static void raw_fire(HlRawStreamReader *r, HlMultipartResumeReason reason)
+{
+    HlMultipartResumeFn fn = r->on_resume;
+    void *ctx = r->resume_ctx;
+    r->on_resume = NULL;
+    r->resume_ctx = NULL;
+    if (fn) fn(ctx, reason);
+}
+
+static int raw_on_data(KlHttpBodyReader *base, const char *data, size_t len)
+{
+    HlRawStreamReader *r = (HlRawStreamReader *)base;
+    if (r->chunk || r->ended || r->errored || len > HL_RAW_STREAM_CHUNK_MAX) {
+        r->errored = 1;
+        raw_fire(r, HL_MP_RESUME_ERROR);
+        return -1;
+    }
+    if (!len) return 0;
+    r->chunk = kl_malloc(r->alloc, len);
+    if (!r->chunk) {
+        r->errored = 1;
+        raw_fire(r, HL_MP_RESUME_ERROR);
+        return -1;
+    }
+    memcpy(r->chunk, data, len);
+    r->len = len;
+    kl_http_request_pause_body(r->req);
+    raw_fire(r, HL_MP_RESUME_DATA);
+    return 0;
+}
+
+static void raw_on_complete(KlHttpBodyReader *base)
+{
+    HlRawStreamReader *r = (HlRawStreamReader *)base;
+    r->ended = 1;
+    raw_fire(r, HL_MP_RESUME_DONE);
+}
+
+static void raw_on_error(KlHttpBodyReader *base)
+{
+    HlRawStreamReader *r = (HlRawStreamReader *)base;
+    r->errored = 1;
+    raw_fire(r, HL_MP_RESUME_ERROR);
+}
+
+static void raw_destroy(KlHttpBodyReader *base)
+{
+    HlRawStreamReader *r = (HlRawStreamReader *)base;
+    raw_fire(r, HL_MP_RESUME_CANCEL);
+    if (r->chunk) kl_free(r->alloc, r->chunk, r->len);
+    kl_free(r->alloc, r, sizeof(*r));
+}
+
+KlHttpBodyReader *hl_cap_raw_stream_factory(KlAllocator *alloc,
+                                             const KlHttpRequest *req,
+                                             void *user_data)
+{
+    (void)user_data;
+    if (!alloc || !req) return NULL;
+    HlRawStreamReader *r = kl_malloc(alloc, sizeof(*r));
+    if (!r) return NULL;
+    memset(r, 0, sizeof(*r));
+    r->base.on_data = raw_on_data;
+    r->base.on_complete = raw_on_complete;
+    r->base.on_error = raw_on_error;
+    r->base.destroy = raw_destroy;
+    r->alloc = alloc;
+    r->req = req;
+    return &r->base;
+}
+
+static HlRawStreamReader *raw_reader(KlHttpBodyReader *base)
+{
+    return base && base->on_data == raw_on_data ? (HlRawStreamReader *)base : NULL;
+}
+
+int hl_cap_raw_stream_state(KlHttpBodyReader *base)
+{
+    HlRawStreamReader *r = raw_reader(base);
+    if (!r) return -1;
+    if (r->errored) return 2;
+    return r->ended ? 1 : 0;
+}
+
+int hl_cap_raw_stream_peek(KlHttpBodyReader *base,
+                            const char **data, size_t *len)
+{
+    HlRawStreamReader *r = raw_reader(base);
+    if (!r || !data || !len) return -1;
+    *data = r->chunk;
+    *len = r->len;
+    return r->chunk ? 1 : 0;
+}
+
+int hl_cap_raw_stream_consume(KlHttpBodyReader *base)
+{
+    HlRawStreamReader *r = raw_reader(base);
+    if (!r || !r->chunk) return -1;
+    kl_free(r->alloc, r->chunk, r->len);
+    r->chunk = NULL;
+    r->len = 0;
+    if (!r->errored && !r->ended) kl_http_request_resume_body(r->req);
+    return 0;
+}
+
+int hl_cap_raw_stream_cancel(KlHttpBodyReader *base)
+{
+    HlRawStreamReader *r = raw_reader(base);
+    if (!r) return -1;
+    if (r->on_resume) return -2;
+    kl_http_request_pause_body(r->req);
+    if (r->chunk) kl_free(r->alloc, r->chunk, r->len);
+    r->chunk = NULL;
+    r->len = 0;
+    r->ended = 1;
+    /* The caller must first drop its parked continuation. Calling it from
+     * here would reenter the JS run while cancel() is still on its stack. */
+    return 0;
+}
+
+int hl_cap_raw_stream_park(KlHttpBodyReader *base,
+                            HlMultipartResumeFn on_resume, void *ctx)
+{
+    HlRawStreamReader *r = raw_reader(base);
+    if (!r) return -1;
+    if (on_resume) {
+        if (r->on_resume) return -2;
+        if (r->chunk) { on_resume(ctx, HL_MP_RESUME_DATA); return 0; }
+        if (r->errored) { on_resume(ctx, HL_MP_RESUME_ERROR); return 0; }
+        if (r->ended) { on_resume(ctx, HL_MP_RESUME_DONE); return 0; }
+    }
+    r->on_resume = on_resume;
+    r->resume_ctx = ctx;
+    return 0;
+}
+#endif

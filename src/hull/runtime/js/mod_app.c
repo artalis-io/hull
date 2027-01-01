@@ -175,6 +175,9 @@ static JSValue js_app_route(JSContext *ctx, JSValueConst this_val,
      * getter fails the call, rather than registering the route without it
      * and leaving the exception pending (audit 23). */
     JSValue mp = JS_UNDEFINED;
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    int raw_stream = 0;
+#endif
     if (has_opts) {
         mp = JS_GetPropertyStr(ctx, argv[2], "multipart");
         if (JS_IsException(mp)) {
@@ -190,6 +193,33 @@ static JSValue js_app_route(JSContext *ctx, JSValueConst this_val,
             }
             mp = plain;
         }
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+        JSValue raw = JS_GetPropertyStr(ctx, argv[2], "rawStream");
+        if (JS_IsException(raw)) {
+            JS_FreeValue(ctx, mp);
+            JS_FreeCString(ctx, pattern);
+            return JS_EXCEPTION;
+        }
+        if (!JS_IsUndefined(raw) && !JS_IsBool(raw)) {
+            JS_FreeValue(ctx, raw);
+            JS_FreeValue(ctx, mp);
+            JS_FreeCString(ctx, pattern);
+            return JS_ThrowTypeError(ctx, "opts.rawStream must be a boolean");
+        }
+        raw_stream = JS_ToBool(ctx, raw) == 1;
+        JS_FreeValue(ctx, raw);
+        if (raw_stream && JS_IsObject(mp)) {
+            JS_FreeValue(ctx, mp);
+            JS_FreeCString(ctx, pattern);
+            return JS_ThrowTypeError(ctx, "opts.rawStream and opts.multipart are exclusive");
+        }
+        if (raw_stream && (magic == 0 || magic == 5 || magic == 7)) {
+            JS_FreeValue(ctx, mp);
+            JS_FreeCString(ctx, pattern);
+            return JS_ThrowTypeError(ctx,
+                "opts.rawStream requires a body-capable HTTP method");
+        }
+#endif
     }
 
     JSValue store = hl_js_internals(ctx);
@@ -234,6 +264,9 @@ static JSValue js_app_route(JSContext *ctx, JSValueConst this_val,
             JS_FreeValue(ctx, mp);
         }
     }
+#ifdef HL_ENABLE_WEB_REQUEST_STREAM
+    if (raw_stream) app_put(ctx, def, "rawStream", JS_TRUE);
+#endif
 
     app_put_idx(ctx, defs, (uint32_t)idx, def);
 
