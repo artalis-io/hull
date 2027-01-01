@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--performance", action="store_true")
     parser.add_argument("--base64", action="store_true")
     parser.add_argument("--crypto", action="store_true")
+    parser.add_argument("--form-data-reader", action="store_true")
     parser.add_argument("--disabled", action="store_true")
     parser.add_argument("--tsc", default="tests/types/node_modules/.bin/tsc")
     args = parser.parse_args()
@@ -32,6 +33,8 @@ def main():
         expected.discard("web-base64.d.ts")
     if not args.crypto:
         expected.discard("web-crypto.d.ts")
+    if not args.form_data_reader:
+        expected.discard("fetch-form-data-reader.d.ts")
     if len(entries) != len(expected) or {k for k, _ in entries} != expected:
         raise SystemExit("Unexpected Web API declaration inventory")
     print(f"{args.build}: {len(entries)} Web API declarations")
@@ -49,6 +52,8 @@ def main():
             files.append(path)
         if args.handler:
             files.extend(Path("types/hull").rglob("*.d.ts"))
+        if args.form_data_reader:
+            files.append(Path("tests/web_platform/form_data_reader.ts"))
         subprocess.run([args.tsc, "--noEmit", "--strict", "--lib", "es2022",
                         "--ignoreConfig", *files, "tests/web_platform/composed_fetch.ts"],
                        check=True)

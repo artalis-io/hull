@@ -163,6 +163,13 @@ int main(int argc, char **argv)
     js.base.http_cfg = &http;
     js.server = &server;
     hl_js_run_tag_new(&js);
+    JSValue feature_global = JS_GetGlobalObject(js.ctx);
+#ifdef HL_ENABLE_FETCH_FORM_DATA
+    JS_SetPropertyStr(js.ctx, feature_global, "formDataReaderExpected", JS_TRUE);
+#else
+    JS_SetPropertyStr(js.ctx, feature_global, "formDataReaderExpected", JS_FALSE);
+#endif
+    JS_FreeValue(js.ctx, feature_global);
     if (limit) {
         JSValue global = JS_GetGlobalObject(js.ctx);
         JS_SetPropertyStr(js.ctx, global, "limit", JS_NewInt32(js.ctx, limit));

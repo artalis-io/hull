@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Experimental server profile. The native HTTP module retains all network checks.
-((guard, streams, boundary) => {
+((guard, streams, boundary, formDataReader) => {
     "use strict";
     const requests = new WeakMap(), responses = new WeakMap();
     const limit = 4 * 1024 * 1024;
@@ -99,7 +99,7 @@
         return out;
     }
     function bodyMethods(table) {
-        return {
+        const methods = {
             get body() { return record(table, this).body; },
             get bodyUsed() {
                 const body = record(table, this).body;
@@ -126,6 +126,9 @@
                 return result;
             }
         };
+        if (typeof formDataReader === "function")
+            methods.formData = async function formData() { return formDataReader(record(table, this), consume); };
+        return methods;
     }
     class Request {
         constructor(input, init = {}) {

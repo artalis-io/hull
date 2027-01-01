@@ -73,3 +73,50 @@ promise_test(async () => {
     assert_true(text.endsWith("--" + delimiter + "--\r\n"));
     assert_equals(bytes[bytes.indexOf(0)+1], 255);
 }, "Multipart encoding normalizes text, escapes names and preserves file bytes");
+
+promise_test(async t => {
+    const request = new Request("https://example.org", {method:"POST",
+        headers:{"content-type":"application/x-www-form-urlencoded; charset=UTF-8"},
+        body:"name=first&name=second&currency=%E2%82%AC&space=a+b"});
+    const form = await request.formData();
+    assert_array_equals(form.getAll("name"), ["first", "second"]);
+    assert_equals(form.get("currency"), "€");
+    assert_equals(form.get("space"), "a b");
+    assert_true(request.bodyUsed);
+    await promise_rejects_js(t, TypeError, request.formData());
+}, "Request.formData parses URL-encoded entries once");
+
+promise_test(async t => {
+    const source = new FormData();
+    source.append("name", "line\nb");
+    source.append("name", "second");
+    source.append("file", new File([new Uint8Array([0,255,13,10])], 'q".bin',
+        {type:"application/octet-stream"}));
+    const request = new Request("https://example.org", {method:"POST", body:source});
+    const copy = request.clone();
+    const form = await request.formData();
+    assert_array_equals(form.getAll("name"), ["line\r\nb", "second"]);
+    const file = form.get("file");
+    assert_equals(file.name, 'q".bin');
+    assert_equals(file.type, "application/octet-stream");
+    assert_array_equals(await file.bytes(), [0,255,13,10]);
+    assert_equals((await copy.formData()).get("name"), "line\r\nb");
+    await promise_rejects_js(t, TypeError, request.text());
+}, "Request.formData preserves duplicate fields and binary files");
+
+promise_test(async t => {
+    const make = (type, body) => new Request("https://example.org", {method:"POST",
+        headers:{"content-type":type}, body});
+    await promise_rejects_js(t, TypeError,
+        make("text/plain", "a=b").formData());
+    await promise_rejects_js(t, TypeError,
+        make("multipart/form-data; boundary=x", "--x\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nvalue")
+            .formData());
+    await promise_rejects_js(t, TypeError,
+        make("multipart/form-data; boundary=x", "--x\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nvalue\r\n--x--junk")
+            .formData());
+    const locked = make("application/x-www-form-urlencoded", "a=b");
+    const reader = locked.body.getReader();
+    await promise_rejects_js(t, TypeError, locked.formData());
+    reader.releaseLock();
+}, "Request.formData rejects unsupported, malformed and locked bodies");
