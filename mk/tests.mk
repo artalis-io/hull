@@ -1170,6 +1170,12 @@ test-web-handler-audit: $(BUILDDIR)/hull
 	python3 tests/web_platform/web_handler.py $(BUILDDIR)/hull
 	python3 tests/web_platform/web_handler.py $(BUILDDIR)/hull --vm-thread
 test: test-web-handler-audit
+ifeq ($(HL_ENABLE_FETCH_FORM_DATA),1)
+.PHONY: test-fetch-form-data-handler
+test-fetch-form-data-handler: $(BUILDDIR)/hull
+	python3 tests/web_platform/form_data_handler.py $(BUILDDIR)/hull
+test: test-fetch-form-data-handler
+endif
 endif
 
 # The Lua ownership regression is a vendored-engine control and can run in

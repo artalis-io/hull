@@ -1578,6 +1578,13 @@ ifeq ($(FETCH_ENABLED),1)
   endif
   CFLAGS += -DHL_ENABLE_FETCH
 endif
+HL_ENABLE_FETCH_FORM_DATA ?= 0
+ifeq ($(HL_ENABLE_FETCH_FORM_DATA),1)
+  ifneq ($(FETCH_ENABLED)$(FORM_DATA_ENABLED),11)
+    $(error Fetch formData requires Fetch and FormData)
+  endif
+  CFLAGS += -DHL_ENABLE_FETCH_FORM_DATA
+endif
 HL_ENABLE_WEB_HANDLER ?= 0
 ifeq ($(HL_ENABLE_WEB_HANDLER),1)
   ifneq ($(FETCH_ENABLED)$(HL_ENABLE_HTTP_SERVER),11)
@@ -2241,6 +2248,9 @@ endif
 ifneq ($(FETCH_ENABLED)$(FORM_DATA_ENABLED),11)
   TYPES_FILES := $(filter-out types/hwpp/fetch-form-data.d.ts,$(TYPES_FILES))
 endif
+ifneq ($(HL_ENABLE_FETCH_FORM_DATA),1)
+  TYPES_FILES := $(filter-out types/hwpp/fetch-form-data-reader.d.ts,$(TYPES_FILES))
+endif
 ifneq ($(FETCH_ENABLED),1)
   TYPES_FILES := $(filter-out types/hwpp/fetch.d.ts,$(TYPES_FILES))
 endif
@@ -2795,7 +2805,7 @@ INCLUDES := -I$(INCDIR) -I$(QJS_DIR) -I$(LUA_DIR) $(HL_KEEL_ALLOC_CFLAGS) -I$(KE
 BUILD_FINGERPRINT := \
   TEXT_ENCODER=$(HL_ENABLE_TEXT_ENCODER)|\
   TEXT_DECODER=$(HL_ENABLE_TEXT_DECODER)|\
-  FETCH=$(HL_ENABLE_FETCH)|WEB_HANDLER=$(HL_ENABLE_WEB_HANDLER)|\
+  FETCH=$(HL_ENABLE_FETCH)|FETCH_FORM_DATA=$(HL_ENABLE_FETCH_FORM_DATA)|WEB_HANDLER=$(HL_ENABLE_WEB_HANDLER)|\
   HEADERS=$(HL_ENABLE_HEADERS)|\
   URL_SEARCH_PARAMS=$(HL_ENABLE_URL_SEARCH_PARAMS)|\
   URL=$(HL_ENABLE_URL)|\
@@ -3798,6 +3808,11 @@ ifeq ($(FETCH_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/fetch_boot.h
 $(BUILDDIR)/fetch_boot.h: $(SRCDIR)/hull/runtime/js/fetch.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
 	@{ echo 'static const unsigned char fetch_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+ifeq ($(HL_ENABLE_FETCH_FORM_DATA),1)
+$(BUILDDIR)/js_runtime.o: $(BUILDDIR)/fetch_form_data_boot.h
+$(BUILDDIR)/fetch_form_data_boot.h: $(SRCDIR)/hull/runtime/js/fetch_form_data.js $(BUILD_CONFIG_FILE) | $(BUILDDIR)
+	@{ echo 'static const unsigned char fetch_form_data_boot[] = {'; cat $< | xxd -i; echo ', 0 };'; } > $@
+endif
 endif
 ifeq ($(HEADERS_ENABLED),1)
 $(BUILDDIR)/js_runtime.o: $(BUILDDIR)/headers_boot.h

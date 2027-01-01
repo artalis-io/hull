@@ -3,6 +3,9 @@
 #include "headers_boot.h"
 #ifdef HL_ENABLE_FETCH
 #include "fetch_boot.h"
+#ifdef HL_ENABLE_FETCH_FORM_DATA
+#include "fetch_form_data_boot.h"
+#endif
 #ifdef HL_ENABLE_WEB_HANDLER
 #include "web_handler_boot.h"
 
@@ -60,9 +63,18 @@ static int hl_js_install_headers(JSContext *ctx, JSValueConst readable_ops)
                            "<Fetch>", JS_EVAL_TYPE_GLOBAL);
     JSValue boundary = JS_IsException(init) ? JS_EXCEPTION :
         JS_NewCFunction(ctx, hl_js_form_boundary, "formBoundary", 0);
-    JSValue args[] = { result, readable_ops, boundary };
-    JSValue installed = JS_IsException(boundary) ? JS_EXCEPTION :
-        JS_Call(ctx, init, JS_UNDEFINED, 3, args);
+    JSValue form_reader = JS_UNDEFINED;
+#ifdef HL_ENABLE_FETCH_FORM_DATA
+    if (!JS_IsException(boundary))
+        form_reader = JS_Eval(ctx, (const char *)fetch_form_data_boot,
+                              sizeof fetch_form_data_boot - 1,
+                              "<FetchFormData>", JS_EVAL_TYPE_GLOBAL);
+#endif
+    JSValue args[] = { result, readable_ops, boundary, form_reader };
+    JSValue installed = JS_IsException(boundary) || JS_IsException(form_reader)
+        ? JS_EXCEPTION :
+        JS_Call(ctx, init, JS_UNDEFINED, 4, args);
+    JS_FreeValue(ctx, form_reader);
     JS_FreeValue(ctx, boundary);
     JS_FreeValue(ctx, init);
     JS_FreeValue(ctx, result);
