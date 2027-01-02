@@ -1195,6 +1195,22 @@ test-random-uuid: $(BUILDDIR)/hull
 test: test-random-uuid
 endif
 
+# The SubtleCrypto bridge is a separate opt-in increment.
+ifeq ($(HL_ENABLE_WEB_SUBTLE_CRYPTO),1)
+include tests/web_platform/subtle_crypto_lifetime.mk
+.PHONY: test-web-subtle-crypto
+test-web-subtle-crypto: $(BUILDDIR)/hull
+	python3 tests/web_platform/subtle_crypto.py $(BUILDDIR)/hull
+test: test-web-subtle-crypto
+test: test-web-subtle-crypto-lifetime
+ifneq ($(HL_ENABLE_HTTP_SERVER),0)
+.PHONY: test-web-subtle-crypto-http
+test-web-subtle-crypto-http: $(BUILDDIR)/hull
+	python3 tests/web_platform/subtle_crypto_http.py $(BUILDDIR)/hull
+test: test-web-subtle-crypto-http
+endif
+endif
+
 # The Lua ownership regression is a vendored-engine control and can run in
 # every profile that includes Lua, including the default combined profile.
 ifneq ($(RUNTIME),js)

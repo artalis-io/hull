@@ -138,6 +138,16 @@ typedef struct HlJS {
      * hold off the heap, copied on the pool threads (HlOffheapShared,
      * shared/offheap.h, audit 23). Atomic access only. */
     size_t          async_result_bytes;
+#ifdef HL_ENABLE_WEB_SUBTLE_CRYPTO
+    /* Native-backed CryptoKeys and queued/running Web Crypto jobs. The
+     * worker slot remains held until its terminal pool callback. */
+    size_t          web_crypto_key_bytes;
+    int             web_crypto_inflight;
+    /* C-only fault controls for the native-backed CryptoKey allocation
+     * fixture. Never exposed through standard objects or manifest grants. */
+    int             web_crypto_secret_fault_stage_for_test;
+    int             web_crypto_secret_fault_observed_for_test;
+#endif
     /* Capacity of every part.read() accumulator of this VM's multipart
      * readers (server allocator, off the QuickJS heap), capped in SUM at
      * max_heap_bytes (read_buf_append, audit 19: the cap was per part, so
