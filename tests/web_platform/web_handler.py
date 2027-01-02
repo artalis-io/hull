@@ -58,9 +58,14 @@ app.get("/chunks/:mode", web((req, context) => {
 '''
 
 
-def exercise(hull, options):
+def exercise(hull, options, redirect=False):
     with tempfile.TemporaryDirectory() as directory:
-        Path(directory, "app.js").write_text(APP)
+        source = APP
+        if redirect:
+            source = source.replace('app.get("/empty",',
+                'app.get("/redirect", web(() => Response.redirect("https://service.test/next", 303)));\n'
+                'app.get("/empty",')
+        Path(directory, "app.js").write_text(source)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -93,6 +98,9 @@ def exercise(hull, options):
             assert status == 201 and data == b"a\0\xff"
             assert h["x-url"] == "https://service.test/echo/43?a=1&a=%20"
             assert h["x-param"] == "43" and h["x-test"] == "value"
+            if redirect:
+                status, h, data = request("/redirect")
+                assert status == 303 and h["location"] == "https://service.test/next" and data == b""
             assert request("/empty")[0] == 204
             assert request("/bad")[0] == 500
             assert request("/framing")[0] == 500
@@ -140,4 +148,7 @@ def exercise(hull, options):
 
 
 if __name__ == "__main__":
-    exercise(Path(sys.argv[1]).resolve(), sys.argv[2:])
+    options = sys.argv[2:]
+    redirect = "--redirect" in options
+    options = [option for option in options if option != "--redirect"]
+    exercise(Path(sys.argv[1]).resolve(), options, redirect)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Experimental server profile. The native HTTP module retains all network checks.
-((guard, streams, boundary, formDataReader) => {
+((guard, streams, boundary, formDataReader, redirectEnabled) => {
     "use strict";
     const requests = new WeakMap(), responses = new WeakMap();
     const limit = 4 * 1024 * 1024;
@@ -194,6 +194,17 @@
             return new Response(text, {...init, headers});
         }
     }
+    if (redirectEnabled) Object.defineProperty(Response, "redirect", {value:function redirect(url, status = 302) {
+            // Hull has no document base URL, so redirect targets must be absolute.
+            const target = new URL(url).href;
+            const code = Math.trunc(+status) & 0xffff;
+            if (![301, 302, 303, 307, 308].includes(code))
+                throw new RangeError("Invalid redirect status");
+            const result = new Response(null, {status:code, headers:{location:target}});
+            guard(result.headers, "immutable");
+            record(responses, result).guard = "immutable";
+            return result;
+    }, configurable:true, writable:true});
     for (const [C, table] of [[Request,requests],[Response,responses]]) {
         Object.defineProperties(C.prototype, Object.getOwnPropertyDescriptors(bodyMethods(table)));
         for (const key of Object.keys(Object.getOwnPropertyDescriptors(C.prototype))) {

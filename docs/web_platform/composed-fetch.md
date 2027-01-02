@@ -59,6 +59,12 @@ headers are immutable through the Web interface. Response metadata is
 partial. Multipart decoding, Body.formData(), network streaming uploads,
 Unicode domain conversion and transferable streams remain open.
 
+With `HL_ENABLE_RESPONSE_REDIRECT=1`, `Response.redirect(absoluteURL, status)` constructs an immutable-header
+redirect response for a Web server handler. It accepts 301, 302 (default),
+303, 307 and 308. Hull has no document base URL, so relative targets are
+rejected. Constructing a redirect response does not make outbound `fetch`
+follow redirects.
+
 The local suite checks object semantics and the denied-module path. The
 loopback test below checks real network delivery through the Hull CLI. Do not treat
 these experimental APIs as a release-qualified browser environment.
