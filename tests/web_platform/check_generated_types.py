@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--performance", action="store_true")
     parser.add_argument("--base64", action="store_true")
     parser.add_argument("--crypto", action="store_true")
+    parser.add_argument("--random-uuid", action="store_true")
     parser.add_argument("--response-redirect", action="store_true")
     parser.add_argument("--form-data-reader", action="store_true")
     parser.add_argument("--disabled", action="store_true")
@@ -34,6 +35,8 @@ def main():
         expected.discard("web-base64.d.ts")
     if not args.crypto:
         expected.discard("web-crypto.d.ts")
+    if not args.random_uuid:
+        expected.discard("web-random-uuid.d.ts")
     if not args.response_redirect:
         expected.discard("fetch-redirect.d.ts")
     if not args.form_data_reader:
@@ -57,6 +60,8 @@ def main():
             files.extend(Path("types/hull").rglob("*.d.ts"))
         if args.form_data_reader:
             files.append(Path("tests/web_platform/form_data_reader.ts"))
+        if args.random_uuid:
+            files.append(Path("tests/web_platform/random_uuid.ts"))
         if args.response_redirect:
             files.append(Path("tests/web_platform/response_redirect.ts"))
         subprocess.run([args.tsc, "--noEmit", "--strict", "--lib", "es2022",

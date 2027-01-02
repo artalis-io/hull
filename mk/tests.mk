@@ -1188,6 +1188,13 @@ test: test-fetch-form-data-handler
 endif
 endif
 
+ifeq ($(HL_ENABLE_WEB_RANDOM_UUID),1)
+.PHONY: test-random-uuid
+test-random-uuid: $(BUILDDIR)/hull
+	python3 tests/web_platform/random_uuid.py $(BUILDDIR)/hull
+test: test-random-uuid
+endif
+
 # The Lua ownership regression is a vendored-engine control and can run in
 # every profile that includes Lua, including the default combined profile.
 ifneq ($(RUNTIME),js)

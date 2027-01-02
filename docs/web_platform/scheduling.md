@@ -10,6 +10,7 @@ explicit module declarations even when another module depends on them.
 | HL_ENABLE_WEB_PERFORMANCE | hull/time@1 | performance.now in monotonic milliseconds relative to VM installation |
 | HL_ENABLE_WEB_BASE64 | hull/encoding@1 | atob and btoa on binary strings |
 | HL_ENABLE_WEB_CRYPTO | hull/crypto@1 | crypto.getRandomValues for integer typed arrays up to 65,536 bytes |
+| HL_ENABLE_WEB_RANDOM_UUID | hull/crypto@1 and HL_ENABLE_WEB_CRYPTO | crypto.randomUUID for random v4 UUIDs |
 
 Base64 and random bytes also require the DOMException build flag. The Web
 decoder discards only Web-allowed whitespace and unused bits before invoking
