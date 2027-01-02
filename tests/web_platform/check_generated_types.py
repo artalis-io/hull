@@ -17,6 +17,7 @@ def main():
     parser.add_argument("--base64", action="store_true")
     parser.add_argument("--crypto", action="store_true")
     parser.add_argument("--random-uuid", action="store_true")
+    parser.add_argument("--response-redirect", action="store_true")
     parser.add_argument("--form-data-reader", action="store_true")
     parser.add_argument("--disabled", action="store_true")
     parser.add_argument("--tsc", default="tests/types/node_modules/.bin/tsc")
@@ -36,6 +37,8 @@ def main():
         expected.discard("web-crypto.d.ts")
     if not args.random_uuid:
         expected.discard("web-random-uuid.d.ts")
+    if not args.response_redirect:
+        expected.discard("fetch-redirect.d.ts")
     if not args.form_data_reader:
         expected.discard("fetch-form-data-reader.d.ts")
     if len(entries) != len(expected) or {k for k, _ in entries} != expected:
@@ -59,6 +62,8 @@ def main():
             files.append(Path("tests/web_platform/form_data_reader.ts"))
         if args.random_uuid:
             files.append(Path("tests/web_platform/random_uuid.ts"))
+        if args.response_redirect:
+            files.append(Path("tests/web_platform/response_redirect.ts"))
         subprocess.run([args.tsc, "--noEmit", "--strict", "--lib", "es2022",
                         "--ignoreConfig", *files, "tests/web_platform/composed_fetch.ts"],
                        check=True)

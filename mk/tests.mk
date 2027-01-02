@@ -1164,6 +1164,16 @@ endif
 
 # The adapter is available only in the opt-in Fetch + native-server profile.
 # Its disconnect regression is part of that profile's ordinary test target.
+ifeq ($(HL_ENABLE_RESPONSE_REDIRECT),1)
+.PHONY: test-response-redirect
+test-response-redirect: $(BUILDDIR)/hull
+	python3 tests/web_platform/response_redirect.py $(BUILDDIR)/hull
+ifeq ($(HL_ENABLE_WEB_HANDLER),1)
+	python3 tests/web_platform/web_handler.py $(BUILDDIR)/hull --redirect
+endif
+test: test-response-redirect
+endif
+
 ifeq ($(HL_ENABLE_WEB_HANDLER),1)
 .PHONY: test-web-handler-audit
 test-web-handler-audit: $(BUILDDIR)/hull
