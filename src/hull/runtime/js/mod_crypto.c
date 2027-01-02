@@ -2097,6 +2097,11 @@ int hl_js_install_web_crypto(JSContext *ctx)
     JSValue args[] = {
         JS_NewCFunction(ctx, web_crypto_check, "admit", 0),
         JS_NewCFunction(ctx, js_crypto_random, "js_crypto_random", 1),
+#ifdef HL_ENABLE_WEB_RANDOM_UUID
+        JS_TRUE,
+#else
+        JS_FALSE,
+#endif
     };
     int count = (int)(sizeof args / sizeof args[0]);
     int bad = 0;
