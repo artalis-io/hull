@@ -1,11 +1,14 @@
-# Hull Web Server Profile v1 candidate
+# Hull Web Server Profile v1
 
-Frozen on 22 December 2026 at tree `6ba41913a757f3c02f368e4926f6e2c53761a2c6`,
+Initial scope frozen on 22 December 2026 at tree `6ba41913a757f3c02f368e4926f6e2c53761a2c6`,
 based on main `15fcf8d5e8b2669833cfe7b7f313ce939b4d9dae`. Stabilization can
 correct the behavior below without expanding the surface. This experimental
 Hull compatibility profile makes no general Web Platform or ECMA-429 claim.
-All profile switches default to zero. The profile remains unavailable in
-that main revision and in the examined v0.30.5 release.
+All profile switches default to zero. The profile was unavailable in
+that historical main revision and in the examined v0.30.5 release.
+The [normative capability matrix](capability-matrix-v1.md) identifies current
+main-source availability, later extensions and explicit gaps without
+changing this frozen scope or its qualification attribution.
 
 ## Build and application contract
 
