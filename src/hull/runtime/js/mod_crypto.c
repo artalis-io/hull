@@ -2079,6 +2079,64 @@ int hl_js_init_crypto_module(JSContext *ctx, HlJS *js)
 
 #ifdef HL_ENABLE_WEB_CRYPTO
 #include "web_crypto_boot.h"
+#ifdef HL_ENABLE_WEB_SUBTLE_CRYPTO
+extern JSValue hl_js_web_crypto_submit(JSContext *, JSValueConst,
+                                       int, JSValueConst *);
+typedef struct {
+    size_t *total;
+    size_t len;
+    uint8_t bytes[];
+} HlWebSecret;
+
+static void web_secret_free(JSRuntime *rt, void *opaque, void *ptr)
+{
+    (void)ptr;
+    HlWebSecret *secret = opaque;
+    if (secret->total) {
+        *secret->total = *secret->total >= secret->len
+            ? *secret->total - secret->len : 0;
+    }
+    hl_secure_zero(secret, sizeof *secret + (secret->len ? secret->len : 1));
+    js_free_rt(rt, secret);
+}
+
+static JSValue web_secret_copy(JSContext *ctx, JSValueConst self,
+                               int argc, JSValueConst *argv)
+{
+    (void)self;
+    if (argc != 1) return JS_ThrowTypeError(ctx, "Expected raw key bytes");
+    size_t len = 0;
+    uint8_t *raw = JS_GetArrayBuffer(ctx, &len, argv[0]);
+    if (!raw) return JS_EXCEPTION;
+    if (len > 65536) return JS_ThrowRangeError(ctx, "Key material exceeds 65536 bytes");
+    HlJS *js = JS_GetContextOpaque(ctx);
+    if (!js || len > 1024 * 1024 - js->web_crypto_key_bytes)
+        return JS_ThrowRangeError(ctx, "Retained Web Crypto key budget exhausted");
+    if (js_crypto_charge(ctx, len)) return JS_EXCEPTION;
+    int fault = js->web_crypto_secret_fault_stage_for_test;
+    js->web_crypto_secret_fault_stage_for_test = 0;
+    if (fault == 1) {
+        js->web_crypto_secret_fault_observed_for_test = 1;
+        return JS_ThrowOutOfMemory(ctx);
+    }
+    HlWebSecret *secret = js_malloc(ctx, sizeof *secret + (len ? len : 1));
+    if (!secret) return JS_EXCEPTION;
+    secret->total = &js->web_crypto_key_bytes;
+    secret->len = len;
+    if (len) memcpy(secret->bytes, raw, len);
+    js->web_crypto_key_bytes += len;
+    if (fault == 2) {
+        js->web_crypto_secret_fault_observed_for_test = 2;
+        web_secret_free(JS_GetRuntime(ctx), secret, NULL);
+        return JS_ThrowOutOfMemory(ctx);
+    }
+    JSValue buffer = JS_NewArrayBuffer(ctx, secret->bytes, len,
+                                      web_secret_free, secret, false);
+    if (JS_IsException(buffer)) web_secret_free(JS_GetRuntime(ctx), secret, NULL);
+    return buffer;
+}
+
+#endif
 static JSValue web_crypto_check(JSContext *ctx, JSValueConst self,
                            int argc, JSValueConst *argv)
 {
@@ -2101,6 +2159,13 @@ int hl_js_install_web_crypto(JSContext *ctx)
         JS_TRUE,
 #else
         JS_FALSE,
+#endif
+#ifdef HL_ENABLE_WEB_SUBTLE_CRYPTO
+        JS_NewCFunction(ctx, hl_js_web_crypto_submit, "web_crypto_submit", 7),
+        JS_NewCFunction(ctx, web_secret_copy, "web_secret_copy", 1),
+#else
+        JS_UNDEFINED,
+        JS_UNDEFINED,
 #endif
     };
     int count = (int)(sizeof args / sizeof args[0]);
