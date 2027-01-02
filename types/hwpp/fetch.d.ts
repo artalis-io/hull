@@ -39,9 +39,10 @@ interface Response extends Body {
     readonly ok: boolean;
     clone(): Response;
 }
-declare var Response: {
+interface ResponseConstructor {
     readonly prototype: Response;
     new(body?: BodyInit | null, init?: ResponseInit): Response;
     json(data: unknown, init?: ResponseInit): Response;
-};
+}
+declare var Response: ResponseConstructor;
 declare function fetch(input: Request | URL | string, init?: RequestInit): Promise<Response>;

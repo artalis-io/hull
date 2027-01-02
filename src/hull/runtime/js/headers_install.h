@@ -70,10 +70,16 @@ static int hl_js_install_headers(JSContext *ctx, JSValueConst readable_ops)
                               sizeof fetch_form_data_boot - 1,
                               "<FetchFormData>", JS_EVAL_TYPE_GLOBAL);
 #endif
-    JSValue args[] = { result, readable_ops, boundary, form_reader };
+    JSValue args[] = { result, readable_ops, boundary, form_reader,
+#ifdef HL_ENABLE_RESPONSE_REDIRECT
+        JS_TRUE
+#else
+        JS_FALSE
+#endif
+    };
     JSValue installed = JS_IsException(boundary) || JS_IsException(form_reader)
         ? JS_EXCEPTION :
-        JS_Call(ctx, init, JS_UNDEFINED, 4, args);
+        JS_Call(ctx, init, JS_UNDEFINED, 5, args);
     JS_FreeValue(ctx, form_reader);
     JS_FreeValue(ctx, boundary);
     JS_FreeValue(ctx, init);
